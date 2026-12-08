@@ -16,6 +16,8 @@ import numpy as np
 
 from . import meshops, recognize, section as _section
 from ..plan import builder
+from ..plan import feature_state
+from ..plan import recovery as _recovery
 
 EXTRA_VOLUME_TOLERANCE = 0.10
 
@@ -2890,7 +2892,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
             plan_override=plan_override, prefer_class=prefer_class, source_path=source_path,
             stage=stage, carry=carry)
         if early is not None:
-            return early
+            return feature_state.attach(early)
     (units_report, effective_unit, converted_from, conversion_factor, base, base_digest, diag,
      partial_meta, work, repair_info, repair_status, _state_authorized, survey, scan_report,
      measured_mask, klass, plan, meta,
@@ -2908,6 +2910,33 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     stage("native_cad_construction")
     report = _apply(plan)
     if not report.get("success"):
+        # Workstreams C+E: a genuinely different native operation for the same
+        # feature intent, tried ONCE per failed feature inside the bounded
+        # recovery, before any drop — keeping the feature beats dropping it.  A
+        # failed alternative changes nothing: the builder's per-feature
+        # transaction has already rolled the document back to the last good
+        # feature and the original failure stands.
+        _failed_feat = next((f for f in plan["features"]
+                             if f.get("id") == report.get("feature_id")), None)
+        for _alt in _recovery.method_alternatives(plan, report.get("feature_id")):
+            _plan_alt = _recovery.substitute_in_plan(plan, _failed_feat,
+                                                     _alt["alternative_op"])
+            if _plan_alt is None:
+                continue
+            _retry = _apply(_plan_alt)
+            _alt_attempt = {"feature": _alt["feature"],
+                            "original_op": _alt["original_op"],
+                            "alternative_op": _alt["alternative_op"],
+                            "reason": _alt["reason"],
+                            "outcome": ("rebuilt" if _retry.get("success")
+                                        else f"failed: {_retry.get('error')}")}
+            meta.setdefault("recovery_attempts", []).append(_alt_attempt)
+            if _retry.get("success"):
+                meta["method_alternative"] = {key: _alt[key] for key in
+                                              ("feature", "original_op",
+                                               "alternative_op", "reason")}
+                plan, report = _plan_alt, _retry
+            break                           # ONE alternative, bounded by design
         # P1.1 recovery: a failed DRESSING never discards the successful base
         # build — retry without the failed op, then without any dressing, and
         # record what was dropped (the deviation rows carry the honest cost)
@@ -2995,7 +3024,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
                                           "note": "the original could not be digested"}
     if not report.get("success"):
         result["outcome"] = "reconstruction_failed"
-        return result
+        return _recovery.attach(result)
     from . import deviation
 
     # P5: a multi-part build reports every Body; the deviation gates measure the UNION
@@ -3005,7 +3034,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     if model_shape is None:
         result["outcome"] = "reconstruction_failed"
         result["build_error"] = "the build reported success without a Body to validate"
-        return result
+        return _recovery.attach(result)
     stage("geometric_validation")
     measured = deviation.registered_deviation(work, model_shape, a="scan", b=model_label,
                                               warn_mm=warn_mm, mask=measured_mask, pause=pause)
@@ -3229,4 +3258,4 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
         # not unmodelled, and the report must not call it so.
         meta["tilted_faces_by_other_features"] = meta.pop("unmodelled_tilted_faces")
     stage("finalization")
-    return result
+    return _recovery.attach(result)
