@@ -12,6 +12,16 @@ import time
 
 KIND = "recon_deviation"
 
+# `_points_to_mesh_exact` handles at most this many point-triangle pairs per chunk when a cooperative
+# GUI task pauses between chunks (measured on a 5.5k-facet scan: about 0.2 s per chunk), so a dense
+# mesh gets smaller chunks and the same longest pause instead of one 70-second call.
+_PAIRS_PER_CHUNK = 100_000
+
+# Tessellation deflection of the exact boundary oracle's candidate search (mm) - the band within
+# which the nearest face is looked for, never a tolerance of the reported distance (that is
+# Face.distToShape itself).
+_BOUNDARY_DEFLECTION = 0.01
+
 
 def _subdivide(P, F, spacing, cap=8000):
     """Barycentric 4-way subdivision of triangles with an edge above ``spacing``
@@ -86,8 +96,12 @@ def _mesh_points(mesh, dense=True, exclude_vertices=None):
     fac = np.array(mesh.Topology[1], dtype=int).reshape(-1, 3)
     drop = {int(i) for i in (exclude_vertices or ())}
     if drop:
-        pts = [p for k, p in enumerate(all_pts) if k not in drop]
+        kept = [k for k in range(len(all_pts)) if k not in drop]
+        pts = [all_pts[k] for k in kept]
         fac = fac[~np.isin(fac, sorted(drop)).any(axis=1)]
+        remap = np.full(len(all_pts), -1, dtype=int)      # the facets still name the OLD vertex
+        remap[kept] = np.arange(len(kept))                # indices: without this the subdivision below
+        fac = remap[fac]                                  # raised IndexError (swallowed) or mis-triangulated
     else:
         pts = list(all_pts)
     if dense:
@@ -110,7 +124,10 @@ def _shape_points(shape, max_points=30000):
     nearest-neighbour estimate at the same density."""
     import numpy as np
 
-    verts, facets = shape.tessellate(0.3)
+    try:
+        verts, facets = shape.tessellate(0.3)
+    except Exception:  # noqa: BLE001 - a null or untessellable shape has no surface samples
+        return []
     pts = [(p.x, p.y, p.z) for p in verts]
     try:
         dense = _subdivide(pts, np.array(facets, dtype=int).reshape(-1, 3),
@@ -128,6 +145,9 @@ def _shape_points(shape, max_points=30000):
     except Exception:  # noqa: BLE001 - edges are a bonus, never a blocker
         pass
     if len(pts) > max_points:
+        # a stride over the tessellation's own order picks different points from build to build (FreeCAD
+        # does not reproduce that order): stride over the cloud in canonical order
+        pts = sorted(pts, key=lambda p: (round(p[0], 4), round(p[1], 4), round(p[2], 4)))
         step = max(1, len(pts) // max_points)
         pts = pts[::step]
     return pts
@@ -146,6 +166,12 @@ def shape_points_and_normals(shape, max_points=30000, min_samples=1024):
     verts, facets = shape.tessellate(0.3)
     pts = [(p.x, p.y, p.z) for p in verts]
     tri = [(pts[a], pts[b], pts[c]) for a, b, c in facets]
+    # canonical order (by centroid, then first corner): the strides and the seeded extra samples below
+    # must not depend on the tessellation's own order, which FreeCAD does not reproduce between builds
+    tri = sorted(tri, key=lambda t: (round((t[0][0] + t[1][0] + t[2][0]) / 3.0, 4),
+                                     round((t[0][1] + t[1][1] + t[2][1]) / 3.0, 4),
+                                     round((t[0][2] + t[1][2] + t[2][2]) / 3.0, 4),
+                                     round(t[0][0], 4), round(t[0][1], 4), round(t[0][2], 4)))
     if len(tri) > max_points:
         step = max(1, len(tri) // max_points)
         tri = tri[::step]
@@ -253,30 +279,403 @@ def _measured_only_row(summary, a, b):
 
 # ------------------------------------------------------------- V-1: exact residuals
 MAX_EXACT_MODEL_SCAN_FACETS = 1_500  # laptop profile: avoid triangle-BRep sewing on larger scans
+# the model side of the exact pass measures EVERY surface sample up to this many (a count, so the
+# result cannot depend on the tessellation's vertex order); above it a canonical-order stride
+EXACT_MODEL_ALL_CENTROIDS = 4_000
 
 
-def _refine_exact(points, shape, clock=None, deadline=None, batch=8):
-    """Exact OCC distances (``Shape.distToShape``) for ``points`` against ``shape``
-    **[RT]** — the sampled rows' lower bounds become exact values here. Stops early at
-    the deadline (returns fewer), never raises."""
+class _BoundaryOracle:
+    """A shape's boundary as an exact distance oracle, fast enough for the validation passes.
+
+    ``Shape.distToShape`` on the whole reconstructed body costs O(edges) per point (measured on
+    FreeCAD 1.1.4: 28 ms a point on a 116-face body — 44.8 s for the 1,600 scan points of one
+    validation — and a single planar face carrying ~100 edges costs 11 ms by itself). That
+    distance is the minimum over the faces, so only the faces that can be the nearest need
+    evaluating, and only the way OCC itself would evaluate them:
+
+    * candidates — the shape is tessellated once (``_BOUNDARY_DEFLECTION``) and its triangles go
+      into one bounding-volume hierarchy (spatial.py); a point's candidates are the faces with a
+      triangle within ``d_tess + 4 x deflection``. A face's triangles lie within the deflection of
+      its surface and cover the face within the deflection, so the nearest face is always among
+      them and the minimum over the candidates IS the minimum over all faces;
+    * inside — for a plane, cylinder, cone or sphere the surface's own projection of the point
+      is exact and unique (planes: the foot; a cylinder's nearest line; the meridian foot of a
+      cone; the near pole of a sphere), so when it lies in the face's domain
+      (``Face.isPartOfDomain``) the distance is the analytic one;
+    * boundary — otherwise the nearest point of the closed face is on its boundary, so only the
+      edges whose bounding box reaches within the upper bound take ``Edge.distToShape``;
+    * anything else (a torus, a B-spline or extrusion surface, a face that could not be
+      tessellated, a bound the deflection guarantee would contradict) takes the whole
+      ``Face.distToShape`` call.
+
+    Every number is the one the whole-shape call gives (tests/test_recon_boundary.py: agreement
+    to 1e-9 with ``Face.distToShape`` over every face and point class).
+
+    One deliberate difference from the whole-shape call: a primitive solid (Part.makeBox & co.)
+    answers 0 for a point INSIDE it (OCC's "inner solution"), a boolean result answers its
+    boundary distance. The oracle always answers the distance to the boundary — what a
+    surface-to-surface comparison means, and what lets the residual classifier's "excess" sign
+    (a scan point inside the model) carry a real depth."""
+
+    _ANALYTIC = ("Cylinder", "Cone", "Sphere")     # surfaces whose nearest point of the unbounded
+    #                                              surface is unique and lands in the domain or not
+
+    def __init__(self, shape, deflection=_BOUNDARY_DEFLECTION):
+        import numpy as np
+        from . import spatial
+
+        self.margin = 4.0 * float(deflection)
+        try:
+            # Tessellating a shape REPLACES the triangulation cached on its faces, and the caller's
+            # own sampling reads that cache (``_shape_points``): the same model would yield a
+            # different point cloud after a validation than before it. Never the caller's shape.
+            work = shape.copy()
+            faces = list(work.Faces)
+            if not faces:
+                raise ValueError("the shape has no faces")
+        except Exception:  # noqa: BLE001 - a shape that cannot be copied is read as it is
+            work = shape
+            faces = list(shape.Faces)
+            if not faces:
+                raise ValueError("the shape has no faces")
+        try:
+            work.tessellate(float(deflection))        # mesh the whole shape once (shared edges)
+        except Exception:  # noqa: BLE001 - the per-face meshing below is the fallback
+            pass
+        self.face, self.plane, self.analytic = [], [], []
+        self.edges, self.elo, self.ehi = [], [], []
+        self.tri2d, self.bnd2d = [], []              # a planar face's triangles and boundary, in its plane
+        self.curves = []                             # a planar face's boundary as lines and arcs, or None
+        self.always = []                              # untessellable faces: every point
+        A, B, C, owner = [], [], [], []
+        for fi, face in enumerate(faces):
+            try:
+                verts, tris = face.tessellate(float(deflection))
+            except Exception:  # noqa: BLE001 - reported as an untessellable face
+                verts, tris = [], []
+            V = np.array([[v.x, v.y, v.z] for v in verts], dtype=float).reshape(-1, 3)
+            fan = []
+            for t in tris:
+                for k in range(1, len(t) - 1):        # triangles as they come; polygons fanned
+                    fan.append((int(t[0]), int(t[k]), int(t[k + 1])))
+            self.face.append(face)
+            kind = type(face.Surface).__name__
+            self.plane.append(self._plane_frame(face.Surface) if kind == "Plane" else None)
+            self.analytic.append(face.Surface if kind in self._ANALYTIC else None)
+            self.edges.append(face.Edges)
+            boxes = [e.BoundBox for e in face.Edges]
+            self.elo.append(np.array([[b.XMin, b.YMin, b.ZMin] for b in boxes], dtype=float).reshape(-1, 3))
+            self.ehi.append(np.array([[b.XMax, b.YMax, b.ZMax] for b in boxes], dtype=float).reshape(-1, 3))
+            self.tri2d.append(None)
+            self.bnd2d.append(None)
+            self.curves.append(self._planar_curves(face, self.plane[-1]) if self.plane[-1] is not None
+                               else None)
+            if not fan:
+                self.always.append(fi)
+                continue
+            T = np.array(fan, dtype=int)
+            A.append(V[T[:, 0]])
+            B.append(V[T[:, 1]])
+            C.append(V[T[:, 2]])
+            owner.extend([fi] * len(T))
+            if self.plane[-1] is not None:
+                # the face's own region in the plane, from its tessellation: the triangles' 2D
+                # corners and the segments that belong to one triangle (the region's boundary).
+                # Straight edges are exact; a chord of a curve lies within the deflection.
+                o, _n, xd, yd = self.plane[-1]
+                rel = V - o
+                V2 = np.column_stack((rel @ xd, rel @ yd))
+                self.tri2d[fi] = V2[T]
+                count = {}
+                for tri in T:
+                    for a_, b_ in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+                        count[(min(a_, b_), max(a_, b_))] = count.get((min(a_, b_), max(a_, b_)), 0) + 1
+                self.bnd2d[fi] = np.array([V2[[a_, b_]] for (a_, b_), n in count.items() if n == 1],
+                                          dtype=float).reshape(-1, 2, 2)
+        if not A and not self.always:
+            raise ValueError("no face of the shape could be tessellated")
+        self.A = np.concatenate(A) if A else np.zeros((0, 3))
+        self.B = np.concatenate(B) if B else np.zeros((0, 3))
+        self.C = np.concatenate(C) if C else np.zeros((0, 3))
+        self.owner = np.array(owner, dtype=np.intp)
+        self.index = spatial.TriangleSoupIndex(self.A, self.B, self.C)
+
+    @staticmethod
+    def _plane_frame(surf):
+        """``(origin, normal, x_dir, y_dir)`` numpy arrays of a Part.Plane: any orthonormal
+        in-plane frame serves the region test (the ambiguous cases go through the kernel's own
+        parametrisation)."""
+        import numpy as np
+
+        vec = lambda q: np.array([q.x, q.y, q.z], dtype=float)   # noqa: E731 - a 3-line helper
+        o, n = vec(surf.Position), vec(surf.Axis)
+        ref = np.array([0.0, 1.0, 0.0]) if abs(float(n[0])) > 0.9 else np.array([1.0, 0.0, 0.0])
+        xd = np.cross(n, ref)
+        xd /= np.linalg.norm(xd)
+        return o, n, xd, np.cross(n, xd)
+
+    @staticmethod
+    def _cross2(a, b):
+        return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+    def _planar_curves(self, face, frame):
+        """The boundary of a planar face as line segments and circular arcs in the plane frame —
+        ``{"seg": (L, 2, 2), "arc": (K, 6) = cx, cy, r, start angle, sweep, direction (+1 CCW in the
+        frame), "vert": (N, 2)}`` — or None when an edge is any other curve (that face keeps the
+        tessellation verdict and the kernel's classifier). Read from the edges' own geometry, so
+        the region and the distance to its boundary are exact, chords nowhere."""
+        import numpy as np
+
+        o, _n, xd, yd = frame
+
+        def p2(q):
+            rel = np.array([q.x, q.y, q.z], dtype=float) - o
+            return np.array([rel @ xd, rel @ yd])
+
+        segs, arcs, verts = [], [], []
+        tau = 2.0 * math.pi
+        for edge in face.Edges:
+            curve = edge.Curve
+            kind = type(curve).__name__
+            if kind in ("Line", "LineSegment"):
+                a, b = p2(edge.Vertexes[0].Point), p2(edge.Vertexes[-1].Point)
+                segs.append((a, b))
+                verts += [a, b]
+            elif kind == "Circle":
+                u0, u1 = float(edge.FirstParameter), float(edge.LastParameter)
+                c = p2(curve.Center)
+                P0, Pm, P1 = (p2(edge.valueAt(u)) for u in (u0, 0.5 * (u0 + u1), u1))
+                ang = lambda P: math.atan2(P[1] - c[1], P[0] - c[0])   # noqa: E731
+                t0, tm, t1 = ang(P0), ang(Pm), ang(P1)
+                d1, dm = (t1 - t0) % tau, (tm - t0) % tau
+                if d1 < 1e-9:
+                    sweep, sign = tau, 1.0             # a closed edge: the full circle
+                elif dm <= d1:
+                    sweep, sign = d1, 1.0              # counter-clockwise in the frame
+                else:
+                    sweep, sign = tau - d1, -1.0       # clockwise in the frame
+                arcs.append((c[0], c[1], float(curve.Radius), t0, sweep, sign))
+                verts += [P0, P1]
+            else:
+                return None
+        return {"seg": np.array(segs, dtype=float).reshape(-1, 2, 2),
+                "arc": np.array(arcs, dtype=float).reshape(-1, 6),
+                "vert": np.array(verts, dtype=float).reshape(-1, 2)}
+
+    _RAY_ANGLES = tuple(math.radians(a) for a in (0.0, 23.43, 51.77, 78.91, 108.13, 133.33, 161.23, 197.0))
+
+    def _planar_exact(self, q2, curves):
+        """``(inside, gap)`` for a projection ``q2`` of a planar face bounded by lines and arcs:
+        ``gap`` is the exact distance from the boundary curves; ``inside`` the parity of the
+        crossings of a ray with them (every wire, so holes and islands need no nesting logic).
+        A ray through a vertex or tangent to a circle is ambiguous and the next fixed direction
+        is used; ``None`` when every direction is (the caller then falls back to the kernel)."""
+        import numpy as np
+
+        seg, arc, vert = curves["seg"], curves["arc"], curves["vert"]
+        gap = math.inf
+        if len(seg):
+            s0, d = seg[:, 0], seg[:, 1] - seg[:, 0]
+            tt = np.clip(((q2 - s0) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-30), 0.0, 1.0)
+            r = s0 + tt[:, None] * d - q2
+            gap = float(np.sqrt((r * r).sum(-1)).min())
+        if len(arc):
+            c, r = arc[:, :2], arc[:, 2]
+            e = q2 - c
+            th = np.arctan2(e[:, 1], e[:, 0])
+            rel = np.where(arc[:, 5] > 0, th - arc[:, 3], arc[:, 3] - th) % (2.0 * math.pi)
+            t1 = arc[:, 3] + arc[:, 5] * arc[:, 4]
+            start = c + r[:, None] * np.column_stack((np.cos(arc[:, 3]), np.sin(arc[:, 3])))
+            stop = c + r[:, None] * np.column_stack((np.cos(t1), np.sin(t1)))
+            to_end = np.minimum(np.sqrt(((start - q2) ** 2).sum(-1)), np.sqrt(((stop - q2) ** 2).sum(-1)))
+            d_arc = np.where(rel <= arc[:, 4], np.abs(np.sqrt((e * e).sum(-1)) - r), to_end)
+            gap = min(gap, float(d_arc.min()))
+        for phi in self._RAY_ANGLES:
+            dv = np.array([math.cos(phi), math.sin(phi)])
+            w = vert - q2
+            along = w @ dv
+            if np.any((along > 0) & (np.abs(self._cross2(dv, w)) <= 1e-9 * (1.0 + np.abs(along)))):
+                continue                       # the ray runs through a vertex
+            crossings = 0
+            if len(seg):
+                d = seg[:, 1] - seg[:, 0]
+                s0, s1 = self._cross2(dv, seg[:, 0] - q2), self._cross2(dv, seg[:, 1] - q2)
+                sd = self._cross2(dv, d)
+                straddle = ((s0 > 0) & (s1 < 0)) | ((s0 < 0) & (s1 > 0))
+                t = self._cross2(seg[:, 0] - q2, d) / np.where(sd == 0, 1.0, sd)
+                crossings += int(np.count_nonzero(straddle & (t > 0)))
+            if len(arc):
+                f = self._cross2(dv, arc[:, :2] - q2)          # signed offset of the centre from the ray
+                if np.any(np.abs(np.abs(f) - arc[:, 2]) <= 1e-9 * arc[:, 2]):
+                    continue                   # tangent to a circle
+                base = (arc[:, :2] - q2) @ dv
+                disc = arc[:, 2] ** 2 - f ** 2
+                for sign in (-1.0, 1.0):
+                    t = base + sign * np.sqrt(np.maximum(disc, 0.0))
+                    ok = (disc > 0) & (t > 0)
+                    if not ok.any():
+                        continue
+                    x = q2 + t[ok][:, None] * dv
+                    e = x - arc[ok, :2]
+                    th = np.arctan2(e[:, 1], e[:, 0])
+                    rel = np.where(arc[ok, 5] > 0, th - arc[ok, 3], arc[ok, 3] - th) % (2.0 * math.pi)
+                    crossings += int(np.count_nonzero(rel <= arc[ok, 4]))
+            return bool(crossings % 2), gap
+        return None
+
+    def _planar_region(self, q2, fi):
+        """For a planar face's projection ``q2`` (plane coordinates): ``(verdict, gap)`` where
+        ``verdict`` is ``True`` (inside), ``False`` (outside) or ``None`` (within ``margin`` of the
+        region's boundary, where a chord's deflection could decide it either way) and ``gap`` the
+        distance from the boundary of the tessellated region."""
+        import numpy as np
+
+        tri = self.tri2d[fi]
+        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+        d1 = self._cross2(b - a, q2 - a)
+        d2 = self._cross2(c - b, q2 - b)
+        d3 = self._cross2(a - c, q2 - c)
+        inside = ((d1 >= 0) & (d2 >= 0) & (d3 >= 0)) | ((d1 <= 0) & (d2 <= 0) & (d3 <= 0))
+        seg = self.bnd2d[fi]
+        if not len(seg):
+            return bool(inside.any()), math.inf
+        s0, d = seg[:, 0], seg[:, 1] - seg[:, 0]
+        tt = np.clip(((q2 - s0) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-30), 0.0, 1.0)
+        r = s0 + tt[:, None] * d - q2
+        gap = float(np.sqrt((r * r).sum(-1)).min())
+        if gap > self.margin:
+            return bool(inside.any()), gap
+        return None, gap            # ambiguous under the chord deflection: the kernel decides
+
+    def _whole(self, p, fi):
+        import FreeCAD as App
+        import Part
+
+        return float(self.face[fi].distToShape(Part.Vertex(App.Vector(*map(float, p))))[0])
+
+    def _face_distance(self, p, fi, upper):
+        """The exact distance from ``p`` to face ``fi``, given that it is at most ``upper``
+        (the face's tessellation distance plus the margin)."""
+        import FreeCAD as App
+        import Part
+        import numpy as np
+
+        face = self.face[fi]
+        vertex = Part.Vertex(App.Vector(*map(float, p)))
+        plane, surf = self.plane[fi], self.analytic[fi]
+        if plane is None and surf is None:
+            return float(face.distToShape(vertex)[0])
+        v = App.Vector(*map(float, p))
+        if plane is not None:
+            o, nrm, xd, yd = plane
+            rel = p - o
+            d = float(rel @ nrm)
+            if abs(d) > upper:
+                return float(face.distToShape(vertex)[0])   # contradicts the bound: never guess
+            q2 = np.array([rel @ xd, rel @ yd])
+            curves = self.curves[fi]
+            if curves is not None:
+                exact = self._planar_exact(q2, curves)
+                if exact is not None:
+                    inside, gap = exact
+                    return abs(d) if inside else math.hypot(d, gap)
+            verdict, _gap = self._planar_region(q2, fi)
+            if verdict is None:
+                u, w = face.Surface.parameter(v - App.Vector(*map(float, nrm)) * d)
+                verdict = bool(face.isPartOfDomain(u, w))
+            if verdict:
+                return abs(d)
+        else:
+            u, w = surf.parameter(v)
+            dist = (v - surf.value(u, w)).Length
+            if dist > upper:
+                return float(face.distToShape(vertex)[0])
+            if face.isPartOfDomain(u, w):
+                return dist
+        # the nearest point is on the boundary: the edges whose box reaches within the bound
+        t = np.maximum(np.maximum(self.elo[fi] - p, p - self.ehi[fi]), 0.0)
+        lb = np.sqrt((t * t).sum(-1))
+        near = np.flatnonzero(lb <= upper + 1e-9)
+        if not len(near):
+            return float(face.distToShape(vertex)[0])
+        return min(float(self.edges[fi][ei].distToShape(vertex)[0]) for ei in near)
+
+    def distances(self, points, pause=None):
+        """The exact distance from every point to the boundary; ``nan`` for a point the kernel
+        refuses (one refusal never costs the others). ``pause`` is called between point blocks."""
+        import numpy as np
+
+        P = np.ascontiguousarray(np.asarray(points, dtype=float))
+        out = np.full(len(P), np.nan)
+        if not len(P):
+            return out
+        d_t = self.index.query(P, pause=pause)
+        cand = self.index.within(P, d_t + self.margin)
+        for k in range(len(P)):
+            if pause is not None and k and k % 256 == 0:
+                pause()                  # the per-point kernel calls: a breath every 256 points
+            p = P[k]
+            best = math.inf
+            try:
+                t = np.fromiter(cand[k], dtype=np.intp)
+                if len(t):
+                    vals = self.index._exact(P[k:k + 1], np.zeros(len(t), dtype=np.intp), t)
+                    own = self.owner[t]
+                    for fi in dict.fromkeys(own[np.argsort(vals, kind="stable")].tolist()):
+                        dt = float(vals[own == fi].min())
+                        if dt - self.margin > best:
+                            break          # the faces come in order of their nearest triangle
+                        best = min(best, self._face_distance(p, fi, dt + self.margin))
+                for fi in self.always:
+                    best = min(best, self._whole(p, fi))
+            except Exception:  # noqa: BLE001 - a kernel refusal degrades to skip, not crash
+                continue
+            out[k] = best
+        return out
+
+
+def _boundary_distances(points, shape, pause=None):
+    """``(distances, how)``: the exact distance from every point to ``shape``'s boundary — through
+    the oracle, or, when that cannot be built, the minimum of ``Face.distToShape`` over every face
+    (the same number, slower); ``(None, "")`` when the kernel refuses. ``pause`` is called between
+    point blocks. Deterministic: the result depends on ``points`` and ``shape`` only."""
     import FreeCAD as App
     import Part
 
+    if not len(points):
+        return [], "oracle"
+    try:
+        return list(_BoundaryOracle(shape).distances(points, pause=pause)), "oracle"
+    except Exception:  # noqa: BLE001 - the whole-face minimum below is the reference
+        pass
     out = []
-    for i, p in enumerate(points):
-        if deadline is not None and clock is not None and i and i % batch == 0 \
-                and clock() >= deadline:
-            break
+    for n, p in enumerate(points):
+        if n and n % 32 == 0 and pause is not None:
+            pause()
         try:
-            dist = float(shape.distToShape(Part.Vertex(App.Vector(*p)))[0])
+            vertex = Part.Vertex(App.Vector(float(p[0]), float(p[1]), float(p[2])))
+            out.append(min(float(face.distToShape(vertex)[0]) for face in shape.Faces))
         except Exception:  # noqa: BLE001 - a kernel refusal degrades to skip, not crash
-            continue
-        out.append((i, dist))
-    return out
+            out.append(math.nan)
+    return out, "every face"
+
+
+def _refine_exact(points, shape, clock=None, deadline=None, batch=8, pause=None):
+    """Exact OCC distances (``Face.distToShape``) for EVERY point of ``points`` against
+    ``shape`` **[RT]** — the sampled rows' lower bounds become exact values here.
+    Deterministic: the result depends on ``points`` and ``shape`` only. ``clock`` /
+    ``deadline`` are still accepted for callers that pass them but no longer cut the work:
+    a wall-clock budget used to stop the refinement early, so under CPU load fewer points
+    were refined and a smaller "exact maximum" could be reported for the same geometry.
+    ``pause`` (a cooperative GUI task's ``cad.dispatch.breathe``) is called between point
+    blocks; what it raises propagates. A kernel refusal on one point skips that point
+    (never raises). The distance is to the shape's BOUNDARY (see `_BoundaryOracle`)."""
+    dists = _boundary_distances(points, shape, pause=pause)[0]
+    return [(i, float(d)) for i, d in enumerate(dists) if d == d and not math.isinf(d)]
 
 
 def exact_residuals(mesh, shape, *, a="scan", b="model", warn_mm=0.3, worst_n=32,
-                    sample_cap=250, mask=None, budget_s=6.0, clock=None):
+                    sample_cap=250, mask=None, budget_s=6.0, clock=None, pause=None):
     """V-1: exact worst-point deviation + signed residual clusters.
 
     The sampled rows are nearest-neighbour approximations (their Hausdorff is a LOWER
@@ -294,14 +693,12 @@ def exact_residuals(mesh, shape, *, a="scan", b="model", warn_mm=0.3, worst_n=32
     Cluster areas are per-point-share ESTIMATES — uniform for uniformly sampled scans,
     crude when a side's planar faces tessellate sparsely (each model-side record carries
     that caveat). Additive to the sampled rows (both stay visible); masked points
-    (synthetic fills, missing regions) never take part. Budget-guarded. Returns
-    ``{"rows", "clusters", "refined"}``."""
-    import time as _time
-
+    (synthetic fills, missing regions) never take part. Deterministic: the capped sample
+    is seeded and the whole of it is always refined (``budget_s`` / ``clock`` are accepted
+    for compatibility and no longer cut the work). Returns ``{"rows", "clusters",
+    "refined"}``."""
     import numpy as np
 
-    clock = clock or _time.monotonic
-    deadline = clock() + max(1.0, float(budget_s))
     excl = [int(i) for i in (mask.get("scan_exclude_indices") or ())] if mask else []
     scan_pts = _mesh_points(mesh, dense=False, exclude_vertices=excl)
     model_pts = _shape_points(shape)
@@ -324,7 +721,7 @@ def exact_residuals(mesh, shape, *, a="scan", b="model", warn_mm=0.3, worst_n=32
 
     # scan side: exact distances for the capped sample, signs from the model solid
     scan_sample = _capped(scan_pts)
-    got = _refine_exact(scan_sample, shape, clock, deadline)
+    got = _refine_exact(scan_sample, shape, pause=pause)
     refined["scan"] = len(got)
     if got:
         worst = max(dist for _, dist in got)
@@ -370,10 +767,20 @@ def exact_residuals(mesh, shape, *, a="scan", b="model", warn_mm=0.3, worst_n=32
             why = f"{type(exc).__name__}: {exc}"[:120]
     centroids, normals = shape_points_and_normals(shape)
     if scan_shape is not None and len(centroids):
-        step_m = max(1, (len(centroids) + sample_cap - 1) // sample_cap)
-        idx_m = list(range(0, len(centroids), step_m))
+        # EVERY surface sample up to EXACT_MODEL_ALL_CENTROIDS. A stride by index inherits the
+        # tessellation's vertex order, which FreeCAD does not reproduce from build to build
+        # (`_model_to_scan`), so the exact maximum came from whichever 250 happened to be picked.
+        # Above the bound the stride runs over the samples in canonical order (1 µm buckets): that
+        # is independent of the vertex order, and of the kernel's ~3e-6 mm build round-off except
+        # for a sample sitting within that distance of a bucket edge (a residual, stated).
+        if len(centroids) <= max(sample_cap, EXACT_MODEL_ALL_CENTROIDS):
+            idx_m = list(range(len(centroids)))
+        else:
+            order = np.lexsort(np.asarray(centroids, dtype=float)[:, ::-1].round(3).T)
+            step_m = max(1, (len(centroids) + sample_cap - 1) // sample_cap)
+            idx_m = [int(i) for i in order[::step_m]]
         model_sample = [tuple(centroids[i]) for i in idx_m]
-        got_m = _refine_exact(model_sample, scan_shape, clock, deadline)
+        got_m = _refine_exact(model_sample, scan_shape, pause=pause)
         refined["model"] = len(got_m)
         if got_m:
             worst = max(dist for _, dist in got_m)
@@ -478,28 +885,37 @@ def _finish_clusters(offenders, kinds, per_point_area, caveat="", dists=None,
                   "points": len(member),
                   "area_mm2": round(len(member) * per_point_area, 2),
                   "centroid_mm": [round(float(x), 3) for x in pts[member].mean(axis=0)]}
+        has_d = dists is not None and len(dists) == len(offenders)
         if direction is not None:
             # localization feed (L-1): the direction the cluster was found IN and a capped
             # set of member coordinates — enough for bounding boxes and feature association
-            # without retaining every offender
-            sel = member if len(member) <= member_cap else member[::len(member) // member_cap + 1]
+            # without retaining every offender. Members are listed by POSITION (sorted), never in
+            # sample order: the model side's sample order is the tessellation's, which FreeCAD
+            # does not reproduce between builds, and the same clusters came back shuffled.
+            by_pos = sorted(member, key=lambda i: tuple(np.round(pts[i], 6).tolist()))
+            sel = by_pos if len(by_pos) <= member_cap else by_pos[::len(by_pos) // member_cap + 1]
             record["direction"] = direction
             record["member_points_mm"] = [[round(float(x), 3) for x in pts[i]] for i in sel]
-            if dists is not None and len(dists) == len(offenders):
+            if has_d:
                 record["member_dists_mm"] = [round(float(dists[i]), 4) for i in sel]
-        if dists is not None and len(dists) == len(offenders):
+        if has_d:
             member_d = [float(dists[i]) for i in member]
             record["mean_dist_mm"] = round(sum(member_d) / len(member_d), 4)
             record["max_dist_mm"] = round(max(member_d), 4)
         if caveat:
             record["note"] = caveat
         out.append(record)
-    out.sort(key=lambda c: -c["area_mm2"])
+    # biggest first, ties by member count, kind and position: a fixed order whatever the sample order
+    out.sort(key=lambda c: (-c["area_mm2"], -c["points"], c["kind"], c["centroid_mm"]))
     return out
 
 
 def _distances(from_points, to_points):
-    """Nearest-neighbour distances from_points → to_points, cKDTree when available."""
+    """Nearest-neighbour distances from_points → to_points, cKDTree when available. An empty side
+    gives no distances (never raises): the caller reports the comparison as unavailable."""
+    src_n, dst_n = len(from_points), len(to_points)
+    if not src_n or not dst_n:
+        return [], "no points on one side"
     try:
         from scipy.spatial import cKDTree
 
@@ -552,19 +968,28 @@ def _row(rid, metric, value, limit, status, detail, a, b):
             "limit": limit, "status": status, "detail": detail[:220]}
 
 
+def _methods_text(distances, n_scan, n_model):
+    """The reader-facing form of ``_methods``: which distance each direction's rows are
+    built from, exact or approximate, and how many points the exact pass covered."""
+    if distances is None:
+        return (f"scan points {n_scan}, model samples {n_model}; both directions: sampled "
+                "nearest-neighbour distances (approximate, not exact surface distance)")
+    d_scan, scan_engine, d_model, model_engine = distances
+
+    def one(values, engine, available):
+        how = "exact" if engine.startswith("exact") else "APPROXIMATE nearest-neighbour"
+        return f"{how} ({engine}), {len(values) if values is not None else 0} of {available} pts"
+
+    return (f"scan points {n_scan}, model samples {n_model}; scan→model: "
+            f"{one(d_scan, scan_engine, n_scan)}; model→scan: {one(d_model, model_engine, n_model)}")
+
+
 def _build_rows(scan_pts, model_pts, *, a, b, warn_mm, engine_note="", distances=None):
     """The shared metric core: identical rows for raw AND aligned comparisons (one sampling
     policy, one distance implementation — the registration mandate's parity requirement).
     ``distances`` may carry precomputed ``(d_scan, scan_engine, d_model, model_engine)``
     — the exact path (``_exact_raw_distances``) uses it so the PRIMARY rows stop
     inheriting cloud-spacing error on flat faces."""
-    rows = [_row("samples", "sample_counts", 0.0, 0, "PASS",
-                 f"scan points {len(scan_pts)}, model samples {len(model_pts)} "
-                 f"(sampled nearest-neighbour distances, not exact surface "
-                 f"distance){engine_note}", a, b)]
-    if len(scan_pts) == 0 or len(model_pts) == 0:
-        return rows + [_row("deviation", "unavailable", 0.0, warn_mm, "SKIP",
-                            "one side has no sample points", a, b)]
     if distances is not None:
         d_scan, scan_engine, d_model, model_engine = distances
         if d_scan is None:
@@ -574,56 +999,108 @@ def _build_rows(scan_pts, model_pts, *, a, b, warn_mm, engine_note="", distances
     else:
         d_scan, scan_engine = _distances(scan_pts, model_pts)
         d_model, model_engine = _distances(model_pts, scan_pts)
-    rows[0]["detail"] += f"; engine {scan_engine} / {model_engine}"
+    # the first row names the engines the rows below are ACTUALLY built from
+    rows = [_row("samples", "sample_counts", 0.0, 0, "PASS",
+                 _methods_text((d_scan, scan_engine, d_model, model_engine),
+                               len(scan_pts), len(model_pts)) + engine_note, a, b)]
+    if len(scan_pts) == 0 or len(model_pts) == 0:
+        return rows + [_row("deviation", "unavailable", 0.0, warn_mm, "SKIP",
+                            "one side has no sample points", a, b)]
+    exact_scan, exact_model = scan_engine.startswith("exact"), model_engine.startswith("exact")
     s1, s2 = _stats(d_scan), _stats(d_model)
     hausdorff = max(s1["max"], s2["max"])
-    for name, s, d in (("scan_to_model", s1, d_scan), ("model_to_scan", s2, d_model)):
+    for name, s, d, exact in (("scan_to_model", s1, d_scan, exact_scan),
+                              ("model_to_scan", s2, d_model, exact_model)):
+        what = ("exact distance (deterministic point subset)" if exact
+                else "sampled nearest-neighbour distance (approximate)")
         rows.append(_row(f"{name}.max", "max_mm", s["max"], warn_mm,
                          "PASS" if s["max"] <= warn_mm else "WARN",
-                         f"{name}: maximum sampled nearest-neighbour distance", a, b))
+                         f"{name}: maximum {what}", a, b))
         rows.append(_row(f"{name}.rms", "rms_mm", s["rms"], warn_mm,
                          "PASS" if s["rms"] <= warn_mm else "WARN",
-                         f"{name}: RMS of sampled nearest-neighbour distances", a, b))
+                         f"{name}: RMS of {what}", a, b))
         rows.append(_row(f"{name}.p95", "p95_mm", s["p95"], warn_mm,
                          "PASS" if s["p95"] <= warn_mm else "WARN",
-                         f"{name}: 95th percentile of sampled distances", a, b))
+                         f"{name}: 95th percentile of {what}", a, b))
         rows.append(_row(f"{name}.p99", "p99_mm", s["p99"], warn_mm,
                          "PASS" if s["p99"] <= warn_mm else "WARN",
-                         f"{name}: 99th percentile of sampled distances", a, b))
+                         f"{name}: 99th percentile of {what}", a, b))
         inlier_share = sum(1 for v in d if v <= warn_mm) / float(len(d))
         rows.append(_row(f"{name}.coverage", "inlier_share", round(inlier_share, 4), 1.0,
                          "PASS" if inlier_share >= 0.95 else "WARN",
-                         f"{name}: share of sampled points within {warn_mm} mm (sampled "
-                         "coverage; missing/extra geometry shows up here)", a, b))
+                         f"{name}: share of the compared points within {warn_mm} mm "
+                         "(coverage; missing/extra geometry shows up here)", a, b))
     rows.append(_row("hausdorff", "hausdorff_mm", hausdorff, warn_mm,
                      "PASS" if hausdorff <= warn_mm else "WARN",
-                     "two-sided estimate from sampled maxima (lower bound of the true "
-                     "Hausdorff distance)", a, b))
+                     ("two-sided maximum of exact distances over deterministic point subsets "
+                      "(exact per point; a lower bound of the true Hausdorff distance)"
+                      if exact_scan and exact_model else
+                      "two-sided estimate from sampled maxima (lower bound of the true "
+                      "Hausdorff distance)"), a, b))
     return rows
+
+
+class _TriBundle:
+    """``_mesh_tri``'s triangle corner arrays with the acceleration index built on first use (the
+    same mesh is queried many times: hole-rim probes, validation passes). Unpacks as ``(A, B, C)``,
+    so every caller that takes plain corner arrays takes it unchanged."""
+
+    __slots__ = ("A", "B", "C", "index", "fast")
+
+    def __init__(self, A, B, C):
+        self.A, self.B, self.C = A, B, C
+        self.index = None
+        self.fast = True
+
+    def __iter__(self):
+        return iter((self.A, self.B, self.C))
 
 
 def _mesh_tri(mesh):
     """The mesh's triangle corner arrays ``(A, B, C)`` for `_points_to_mesh_exact` —
     prepared ONCE by callers that probe the SAME mesh repeatedly (hole-rim probes:
     ~45 calls x a 34k-facet re-preparation each was a measured case-07 hotspot).
-    Byte-identical to the in-function preparation."""
+    Byte-identical to the in-function preparation; as a `_TriBundle` it also carries the
+    acceleration index from its first accelerated query."""
     import numpy as np
 
     V = np.array([[p.x, p.y, p.z] for p in mesh.Topology[0]], dtype=float)
     F = np.array(mesh.Topology[1], dtype=int).reshape(-1, 3)
-    return V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    return _TriBundle(V[F[:, 0]], V[F[:, 1]], V[F[:, 2]])
 
 
-def _points_to_mesh_exact(points, mesh, chunk=48, tri=None):
+# above this many point-triangle pairs the brute-force kernel is replaced by the accelerated
+# exact evaluation (spatial.py: the same minimum over the triangles that can be the nearest
+# one; about 0.1 s of kernel time at this size, against which the index build pays for itself)
+_ACCELERATE_ABOVE_PAIRS = 200_000
+
+
+def _points_to_mesh_exact(points, mesh, chunk=48, tri=None, pause=None, accelerate=True):
     """EXACT distance from every point to the mesh's triangle surface (pure
     numpy point-to-triangle, chunked). Replaces triangle-BRep sewing for the
     model→scan direction: sewing a mesh whose walls self-intersect (crossing
     holes) can hang the kernel outright, and the mesh IS the ground truth —
     its facets are exactly the measured surface. ``tri`` is a preprepared
-    `_mesh_tri(mesh)` bundle (identical numerics, no re-preparation)."""
+    `_mesh_tri(mesh)` bundle (identical numerics, no re-preparation).
+
+    ``pause`` (a cooperative GUI task's ``cad.dispatch.breathe``) is called after
+    every chunk, and the chunk is then sized to ``_PAIRS_PER_CHUNK`` point-triangle
+    pairs so no one chunk holds the GUI thread for long on a dense mesh. The chunk
+    size never changes a number: each point's distance is its own minimum over
+    the triangles.
+
+    With ``accelerate`` (the default) and more than ``_ACCELERATE_ABOVE_PAIRS`` pairs, the same
+    minimum is evaluated through the bounding-volume hierarchy of `spatial.py` — only on the
+    triangles that can still be the nearest one — and comes back bit for bit what the kernel
+    below returns (tests/test_recon_spatial.py); a prepared bundle keeps the index for its next
+    query. Any failure of that path falls back to this kernel, whose result is the reference.
+    ``accelerate=False`` is that reference itself, for the tests."""
     import numpy as np
 
     P = np.asarray(points, dtype=float)
+    if P.ndim == 1 and P.size == 0:
+        P = P.reshape(0, 3)
+    prepared = isinstance(tri, _TriBundle)
     if tri is not None:
         A, B, C = tri
         if not len(P) or not len(A):
@@ -634,7 +1111,23 @@ def _points_to_mesh_exact(points, mesh, chunk=48, tri=None):
         if not len(P) or not len(F):
             return None
         A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    if (accelerate and len(P) * len(A) > _ACCELERATE_ABOVE_PAIRS
+            and (tri is None or (prepared and tri.fast))):
+        try:
+            from . import spatial
+
+            if prepared:
+                if tri.index is None:
+                    tri.index = spatial.TriangleSoupIndex(A, B, C)
+                return tri.index.query(P, pause=pause)
+            return spatial.point_to_mesh_distance(P, A, B, C, pause=pause)
+        except Exception:  # noqa: BLE001 - a kernel refusal must not refuse the reference
+            if prepared:
+                tri.fast = False
+                tri.index = None
     out = np.full(len(P), np.inf)
+    if pause is not None:
+        chunk = max(4, min(int(chunk), _PAIRS_PER_CHUNK // max(1, len(A))))
 
     def _seg(p, x, d, l2):
         tt = np.clip(((p - x) * d).sum(-1) / np.maximum(l2, 1e-30), 0.0, 1.0)
@@ -642,6 +1135,8 @@ def _points_to_mesh_exact(points, mesh, chunk=48, tri=None):
         return np.sqrt(((p - q) ** 2).sum(-1))
 
     for s in range(0, len(P), chunk):
+        if pause is not None and s:
+            pause()
         p = P[s:s + chunk][:, None, :]                     # (c, 1, 3)
         a, b, c = A[None, :, :], B[None, :, :], C[None, :, :]
         ab, ac = b - a, c - a
@@ -657,10 +1152,18 @@ def _points_to_mesh_exact(points, mesh, chunk=48, tri=None):
         d11 = (ac * ac).sum(-1)
         d20 = (ab * (proj - a)).sum(-1)
         d22 = (ac * (proj - a)).sum(-1)
-        den = np.maximum(d00 * d11 - d01 * d01, 1e-30)
+        den_raw = d00 * d11 - d01 * d01
+        den = np.maximum(den_raw, 1e-30)
         vb = (d11 * d20 - d01 * d22) / den
         wc = (d00 * d22 - d01 * d20) / den
-        inside = (vb >= 0.0) & (wc >= 0.0) & (vb + wc <= 1.0)
+        # A degenerate (zero-area / collinear) triangle has no interior: its barycentric test is
+        # 0/0 and used to read vb = wc = 0 ("inside") with a plane distance of 0, so ANY point
+        # measured 0 mm from it — one sliver facet in a scan could not fail the model→scan
+        # comparison. Such a triangle now contributes only its edges (always a valid upper bound
+        # of the true distance). The test is relative (sin² of the corner angle), so ordinary
+        # triangles keep their exact numbers whatever the mesh's scale.
+        has_area = den_raw > 1e-12 * (d00 * d11)
+        inside = has_area & (vb >= 0.0) & (wc >= 0.0) & (vb + wc <= 1.0)
         de = np.minimum(
             np.minimum(_seg(p, a, ab, d00),
                        _seg(p, b, c - b, ((c - b) ** 2).sum(-1))),
@@ -670,23 +1173,28 @@ def _points_to_mesh_exact(points, mesh, chunk=48, tri=None):
     return out
 
 
-def _drop_phantom_max(model_pts, dists, shape):
+def _drop_phantom_max(model_pts, dists, shape, pause=None):
     """Exclude PHANTOM model samples from the worst-offender end: OCC's
     BRepMesh can shortcut a planar face's inner wire (a triangle whose three
     vertices sit on a hole rim and whose interior spans the open hole). Such a
     sample lies in mid-air — no material within a small probe on ANY side —
     while every real boundary point has material on one side. Only the worst
     offenders are probed (they are what drives the max); returns
-    (dists, dropped_count)."""
+    (dists, dropped_count). ``pause`` (a cooperative GUI task's
+    ``cad.dispatch.breathe``) is called before each probed point."""
     import FreeCAD as App
 
     if dists is None or not len(dists):
         return dists, 0
-    worst = sorted(range(len(dists)), key=lambda k: -dists[k])[:32]
+    worst = sorted(range(len(dists)),
+                   key=lambda k: (-round(float(dists[k]), 6),
+                                 tuple(round(float(c), 4) for c in model_pts[k])))[:32]
     drop = set()
     probes = ((0.05, 0, 0), (-0.05, 0, 0), (0, 0.05, 0),
               (0, -0.05, 0), (0, 0, 0.05), (0, 0, -0.05))
     for k in worst:
+        if pause is not None:
+            pause()
         p = model_pts[k]
         try:
             if not any(shape.isInside(
@@ -712,7 +1220,8 @@ def _importance_sample(scan_pts, model_pts, cap_fn, seed_top=64):
         import numpy as np
 
         d, _ = _distances(scan_pts, model_pts)
-        order = np.argsort(d)[::-1]
+        order = sorted(range(len(d)),                 # worst first; equal distances by the point's position
+                       key=lambda k: (-round(float(d[k]), 6), tuple(np.round(scan_pts[k], 4))))
         chosen = list(dict.fromkeys(int(i) for i in order[:seed_top]))
         rng = np.random.default_rng(0)
         rest = [i for i in rng.permutation(len(scan_pts)) if i not in set(chosen)]
@@ -723,9 +1232,47 @@ def _importance_sample(scan_pts, model_pts, cap_fn, seed_top=64):
         return base
 
 
+def _model_to_scan(model_pts, mesh, max_points, pause=None):
+    """Exact model→scan distances: over EVERY model sample when the accelerated kernel serves the
+    whole cloud, else over the stride subset with the reference kernel. Returns ``(distances or
+    None, points measured, engine)``.
+
+    The subset is the fallback, not the rule. Its points are picked by index from the model cloud,
+    and the cloud's order is the tessellation's vertex order — which FreeCAD does not reproduce from
+    build to build. The same plan built twice gives the same solid (centroids within 2e-6 mm) and a
+    different vertex order (measured 2026-11-29 on Base.STL: 28 of 5,858 positions equal), so the
+    strided rows read rms 0.1484 from one build and 0.1506 from another; reversing the cloud alone
+    does the same. Over the whole cloud the rows are functions of the geometry alone: the reversed
+    cloud gives bit-identical distances and 3e-6 mm of coordinate noise moves them by 1e-5. Cost on
+    Base.STL: 27,044 points in 1.4 s against 0.9 s for the 1,591-point subset."""
+    import numpy as np
+
+    if len(model_pts) > max_points:
+        try:
+            from . import spatial
+
+            exact = spatial.point_to_mesh_distance(np.asarray(model_pts, dtype=float),
+                                                   *_mesh_tri(mesh), pause=pause)
+            if exact is not None and len(exact) == len(model_pts):
+                return exact, list(model_pts), "exact point-to-mesh (numpy; every model sample)"
+        except Exception:  # noqa: BLE001 - the reference kernel on the subset remains
+            pass
+    used = _stride_subset(model_pts, max_points)
+    return _points_to_mesh_exact(used, mesh, pause=pause), used, "exact point-to-mesh (numpy)"
+
+
+def _stride_subset(points, max_points):
+    """The uniform cap: every ``stride``-th point of ``points`` (all of them when they fit)."""
+    if len(points) <= max_points:
+        return list(points)
+    stride = max(1, (len(points) + max_points - 1) // max_points)
+    return points[::stride]
+
+
 def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
-                         max_points=1600, max_sew_facets=200_000):
-    """EXACT point-to-surface distances where bounded, sampled NN otherwise.
+                         max_points=1600, max_sew_facets=200_000, pause=None):
+    """EXACT point-to-surface distances on a deterministic subset; sampled nearest-neighbour
+    only where the exact method is unavailable for a GEOMETRIC reason.
 
     Sampled nearest-neighbour carries a cloud-spacing error that no budget can
     remove from FLAT faces (OCC tessellates them as two giant triangles, and a
@@ -733,34 +1280,46 @@ def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
     millimetres on a geometrically exact model). ``distToShape`` has none: a
     point on the surface measures 0 whatever the tessellation. Scan→model is
     exact per point against the real shape; model→scan is exact per point
-    against the sewn scan solid (small meshes only — sewing is the expensive
-    step); anything beyond the bounds falls back to the sampled clouds."""
+    against the scan's own triangles (up to ``max_sew_facets``); anything beyond
+    those bounds, or refused by the kernel, falls back to the sampled clouds —
+    and the returned engine string says which it is.
+
+    Deterministic. ``budget_s`` is accepted for compatibility and NOT used: the
+    scan→model pass used to be abandoned after 15 s of wall-clock time and
+    silently replaced by sampled distances, so the same geometry reported a
+    maximum of 20.9 mm under CPU load and 5.3 mm on a quiet machine. Both passes
+    are bounded by counts, so their result depends on the geometry alone; only
+    the time it takes depends on the machine. ``pause`` (a cooperative GUI task's
+    ``cad.dispatch.breathe``) is called every 32 exact scan distances and between
+    the model-side chunks.
+
+    Scan→model measures the stride/importance subset (at most ``max_points`` scan
+    points). Model→scan measures EVERY model sample whenever the accelerated
+    kernel serves the whole cloud (`_model_to_scan`): the model cloud's order is
+    the tessellation's vertex order, which FreeCAD does not reproduce from build
+    to build, so a subset picked by index from it gave different rows for the
+    same solid."""
     d_scan = d_model = None
     eng_scan = eng_model = "sampled-NN"
 
-    def _subset(points):
-        if len(points) <= max_points:
-            return list(points)
-        stride = max(1, (len(points) + max_points - 1) // max_points)
-        return points[::stride]
-
     try:
-        import Part
-
-        sel = _importance_sample(scan_pts, model_pts, _subset)
-        out, t0 = [], time.monotonic()
-        for p in sel:
-            out.append(float(Part.Vertex(float(p[0]), float(p[1]),
-                                         float(p[2])).distToShape(shape)[0]))
-            if len(out) % 512 == 0 and time.monotonic() - t0 > budget_s:
-                out = None
-                break
-        if out is not None:
-            d_scan, eng_scan = out, "exact distToShape"
+        # the cap closes over THIS call's max_points (``_stride_subset`` takes it as an argument):
+        # a bare reference to the module function raised inside this try and silently degraded
+        # the rows to sampled distances — caught by test_tools_recon on 2026-12-03
+        sel = _importance_sample(scan_pts, model_pts,
+                                 lambda pts: _stride_subset(pts, max_points))
+        out, how = _boundary_distances(sel, shape, pause=pause)
+        out = [float(x) for x in out if x == x and not math.isinf(x)]
+        d_scan = out or None
+        eng_scan = ("exact distToShape to the model boundary (candidate faces by tessellation "
+                    "hierarchy)" if how == "oracle" else
+                    "exact distToShape to the model boundary (every face)")
     except Exception:  # noqa: BLE001 - the sampled fallback always remains
         d_scan = None
     if d_scan is None:
         d_scan, eng_scan = _distances(scan_pts, model_pts)
+        eng_scan += " (fallback: the exact pass was refused)"
+
     try:
         import numpy as np
 
@@ -769,29 +1328,45 @@ def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
         # 4,000-facet gate was that sewing gate — the sampled-NN fallback it
         # forced on big meshes read whole millimetres of phantom distance on
         # flat faces (case 07: m2s.max 7.5 mm while the exact s2m bound was
-        # 0.72). Chunks bound the memory; the budget bounds the time.
+        # 0.72). Chunks bound the memory; the facet count bounds the work.
         if int(getattr(mesh, "CountFacets", 10 ** 9)) <= max_sew_facets:
-            exact = _points_to_mesh_exact(_subset(model_pts), mesh)
+            exact, used, eng_model = _model_to_scan(model_pts, mesh, max_points, pause=pause)
             if exact is not None and np.all(np.isfinite(exact)):
-                sub = _subset(model_pts)
-                exact, dropped = _drop_phantom_max(sub, [float(x) for x in exact],
-                                                   shape)
+                exact, dropped = _drop_phantom_max(used, [float(x) for x in exact],
+                                                   shape, pause=pause)
                 d_model = list(exact)
-                eng_model = "exact point-to-mesh (numpy)"
                 if dropped:
                     eng_model += f"; {dropped} tessellation-phantom sample(s) excluded"
     except Exception:  # noqa: BLE001
         d_model = None
     if d_model is None:
         d_model, eng_model = _distances(model_pts, scan_pts)
-        d_model, dropped = _drop_phantom_max(model_pts, d_model, shape)
+        eng_model += (" (fallback: the scan has more than "
+                      f"{max_sew_facets:,} facets)" if int(getattr(mesh, "CountFacets", 0)) > max_sew_facets
+                      else " (fallback: the exact pass was refused)")
+        d_model, dropped = _drop_phantom_max(model_pts, d_model, shape, pause=pause)
         if dropped:
             eng_model += f"; {dropped} tessellation-phantom sample(s) excluded"
     return d_scan, eng_scan, d_model, eng_model
 
 
+def _methods(distances, scan_pts, model_pts):
+    """How each direction's distances were obtained, as data (value, method, exact or
+    approximate, how many points the exact pass covered) — the ``samples`` row's text
+    carries the same facts for the reader."""
+    d_scan, scan_engine, d_model, model_engine = distances
+
+    def one(values, engine, available):
+        return {"engine": engine, "exact": engine.startswith("exact"),
+                "points": len(values) if values is not None else 0, "available_points": len(available),
+                "completion": "complete" if values else "unavailable"}
+
+    return {"scan_to_model": one(d_scan, scan_engine, scan_pts),
+            "model_to_scan": one(d_model, model_engine, model_pts)}
+
+
 def deviation_rows(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budget_s=20.0,
-                   clock=None, mask=None) -> list:
+                   clock=None, mask=None, pause=None) -> list:
     """PASS/WARN deviation rows (never FAIL) comparing the source mesh with the reconstructed
     ``shape``: per-direction RMS / P95 / P99 / max and the two-sided Hausdorff estimate.
 
@@ -806,14 +1381,15 @@ def deviation_rows(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budget_s=20
     scan_pts, model_pts, masked = _apply_mask(scan_pts, model_pts, mask,
                                               excluded_scan=len(excl))
     rows = _build_rows(scan_pts, model_pts, a=a, b=b, warn_mm=warn_mm,
-                       distances=_exact_raw_distances(mesh, shape, scan_pts, model_pts))
+                       distances=_exact_raw_distances(mesh, shape, scan_pts, model_pts,
+                                                      pause=pause, budget_s=budget_s))
     if masked is not None:
         rows.append(_measured_only_row(masked, a, b))
     return rows
 
 
 def registered_deviation(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budget_s=20.0,
-                   max_icp_points=4000, clock=None, mask=None, register=True):
+                   max_icp_points=4000, clock=None, mask=None, register=True, pause=None):
     """Raw deviation + numpy ICP registration + aligned deviation, one sampling policy for
     both sides (registration mandate 2026-11-14). Returns ``{"raw", "aligned",
     "registration", "mask"}``; ``aligned`` is None whenever the registration is invalid or
@@ -830,43 +1406,38 @@ def registered_deviation(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budge
     rows are byte-identical to the registered call's."""
     import numpy as np
 
-    now = clock or time.monotonic
-    deadline = now() + max(1.0, float(budget_s))
+    # Deterministic: ``budget_s`` / ``clock`` are accepted for compatibility and not used. The
+    # registration used to be skipped when the raw rows had used up the wall-clock budget, so the
+    # same geometry had aligned rows on a quiet machine and none under load.
     excl = [int(i) for i in (mask.get("scan_exclude_indices") or ())] if mask else []
     scan_pts = _mesh_points(mesh, exclude_vertices=excl)
     model_pts = _shape_points(shape)
     scan_pts, model_pts, masked = _apply_mask(scan_pts, model_pts, mask,
                                               excluded_scan=len(excl))
-    raw = _build_rows(scan_pts, model_pts, a=a, b=b, warn_mm=warn_mm,
-                      distances=_exact_raw_distances(mesh, shape, scan_pts, model_pts))
+    distances = _exact_raw_distances(mesh, shape, scan_pts, model_pts, pause=pause)
+    methods = _methods(distances, scan_pts, model_pts)
+    raw = _build_rows(scan_pts, model_pts, a=a, b=b, warn_mm=warn_mm, distances=distances)
     if masked is not None:
         raw.append(_measured_only_row(masked, a, b))
     if not register:
-        return {"raw": raw, "aligned": None, "registration": None, "mask": masked}
+        return {"raw": raw, "aligned": None, "registration": None, "mask": masked, "methods": methods}
     from . import register
 
     if len(scan_pts) < 4 or len(model_pts) < 4:
-        return {"raw": raw, "aligned": None,
-                "registration": None, "mask": masked}
+        return {"raw": raw, "aligned": None, "registration": None, "mask": masked,
+                "methods": methods}
     stride = max(1, (len(scan_pts) + max_icp_points - 1) // max_icp_points)
     scan_sub = np.asarray(scan_pts[::stride], dtype=float)
     centroids, normals = shape_points_and_normals(shape)
     mstride = max(1, (len(centroids) + max_icp_points - 1) // max_icp_points)
     centroids, normals = centroids[::mstride], normals[::mstride]
-    if now() >= deadline:
-        return {"raw": raw, "aligned": None,
-                "registration": {"valid": False, "converged": False, "method": "skipped",
-                                 "warnings": ["the time budget ran out before registration"]},
-                "mask": masked}
     reg = register.icp_register(scan_sub, centroids, normals, method="auto")
     if not reg.get("valid"):
-        # planar-blind rescue: point-to-plane on face centroids cannot see in-plane sliding;
-        # the model's tessellation VERTICES (corners/edges) make point-to-point observable
         # planar-blind rescue: point-to-plane on the sampled surface cannot see in-plane
         # sliding (a box's flat faces); the DENSIFIED surface samples (issue #13 — raw
         # tessellation vertices are a prismatic solid's 8 corners, far too few) make
         # point-to-point observable and converge where the normal-only view cannot
-        retry = register.icp_register(scan_sub, centroids[::mstride], None,
+        retry = register.icp_register(scan_sub, centroids, None,
                                       method="point_to_point")
         if retry.get("valid"):
             retry["method"] = "point_to_plane→point_to_point(surface samples)"
@@ -875,20 +1446,19 @@ def registered_deviation(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budge
                                  + (reg.get("warnings") or []) + retry.get("warnings", []))
             reg = retry
     if not reg.get("valid"):
-        return {"raw": raw, "aligned": None, "registration": reg, "mask": masked}
+        return {"raw": raw, "aligned": None, "registration": reg, "mask": masked, "methods": methods}
     # Issue #13: a CONVERGED registration can still be one of several equally good alignments
     # (symmetric or degenerate geometry admits 180°-flip twins). The bounded PCA second
     # opinion marks it — the aligned rows stay (a lower bound of SOME good alignment) but are
     # reported unreliable; they never touch the outcome either way.
     try:
-        if now() < deadline:
-            _, amb = register._pca_init(scan_sub, centroids)
-            if amb.get("ambiguous"):
-                reg = dict(reg)
-                reg["ambiguous"] = True
-                reg["warnings"] = reg.get("warnings", []) + [
-                    "alignment AMBIGUOUS (symmetric or degenerate geometry): several rigid "
-                    "transforms fit equally well — the aligned numbers are unreliable"]
+        _, amb = register._pca_init(scan_sub, centroids)
+        if amb.get("ambiguous"):
+            reg = dict(reg)
+            reg["ambiguous"] = True
+            reg["warnings"] = reg.get("warnings", []) + [
+                "alignment AMBIGUOUS (symmetric or degenerate geometry): several rigid "
+                "transforms fit equally well — the aligned numbers are unreliable"]
     except Exception:  # noqa: BLE001 - the probe is advisory and never blocks the rows
         pass
     R, t = np.asarray(reg["R"]), np.asarray(reg["t"])
@@ -906,8 +1476,8 @@ def registered_deviation(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budge
         reg["warnings"] = reg.get("warnings", []) + [
             f"registration WORSENED the deviation ({raw_h:.3f} → {alg_h:.3f} mm Hausdorff; "
             "wrong local minimum) — aligned result discarded, raw stays authoritative"]
-        return {"raw": raw, "aligned": None, "registration": reg, "mask": masked}
-    return {"raw": raw, "aligned": aligned, "registration": reg, "mask": masked}
+        return {"raw": raw, "aligned": None, "registration": reg, "mask": masked, "methods": methods}
+    return {"raw": raw, "aligned": aligned, "registration": reg, "mask": masked, "methods": methods}
 
 
 def exact_iou(mesh, shape, *, facet_cap: int = 20000, a: str = "scan", b: str = "model") -> dict:

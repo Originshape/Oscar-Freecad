@@ -988,20 +988,6 @@ def _cell_text(sheet: Any, addr: str) -> str:
     return text[1:] if text.startswith("'") else text
 
 
-def _find_sheet(doc: Any, names: tuple[str, ...]) -> Any:
-    for name in names:
-        obj = doc.getObject(name)
-        if obj is not None and _attr(obj, "TypeId", "") == "Spreadsheet::Sheet":
-            return obj
-        try:
-            for cand in doc.getObjectsByLabel(name):
-                if _attr(cand, "TypeId", "") == "Spreadsheet::Sheet":
-                    return cand
-        except Exception:
-            pass
-    return None
-
-
 def _stage_params() -> set[str]:
     """Names of the kit parameters that rebuild a stage when edited (guarded: the kit may not exist yet)."""
     try:

@@ -37,6 +37,14 @@ the queue to the outer loop (or to the re-wake after an inline task), so a bridg
 ``commit`` never runs inside a script's open transaction, where the script's rollback would delete its work. A task
 dispatched with ``reentrant=True`` (a permission dialog, which holds no transaction) does not block the queue: other
 callers keep running while it waits for the user.
+
+Cooperative tasks. A document operation that must run here but takes long (a feature-tree build, a scan
+comparison) is dispatched with ``cooperative=True`` and calls ``breathe()`` between its steps. Each pause lets the
+event loop service what queued up (paint, input, timers, the panel's own slots), so the window keeps answering
+while the work goes on in slices; the queue stays blocked exactly as while any task runs. ``breathe()`` is also
+where such a task learns that its caller gave up on it (Stop, or the deadline): it then raises ``TaskCancelled``
+and the task's own ``finally`` / ``except`` blocks roll the document back. A cooperative task is therefore
+cancellable BETWEEN its steps — never inside the kernel call of a step, which is the honest limit.
 """
 
 import queue
@@ -57,15 +65,42 @@ _POLL_S = 0.25   # slice of the wait: how often ``should_stop`` is consulted
 # a failure: the model would retry it and the work would happen twice).
 _RUNNING_GRACE = 5.0
 
+# A cooperative task may call ``breathe()`` after every small step; the event loop is serviced only when this
+# much time passed since the previous pause, so fine-grained pause points cost nothing.
+_BREATHE_MIN_S = 0.1
+
+# P0-d (2026-12-04 brief): the machine-readable execution states of a dispatch call. The failure
+# dicts this module builds carry ``exec_state`` directly; a successful call returns the task's own
+# value, so use ``execution_state(result, failed)`` for the uniform view. The brief's lifecycle
+# words map: "requested"/"acknowledged"/"running" are the in-flight phases (the request is queued,
+# the cancel flag is set, the task is inside a step) that only the wait loop sees; what the CALLER
+# can observe after the fact is exactly these five.
+EXEC_COMPLETED = "completed"                    # the task returned (its value, failed=False)
+EXEC_FAILED = "failed"                          # the task raised (error text, failed=True)
+EXEC_CANCELLED = "cancelled"                    # never started (nothing ran), or a cooperative task cancelled at a pause point (rolled back)
+EXEC_CANCEL_REQUESTED = "cancel_requested"      # cooperative, started: the cancel flag is set; it cancels at its next breathe()
+EXEC_STILL_RUNNING = "still_running"            # plain, started: cannot be cancelled; do NOT re-run it (the brief's "execution state unknown" — the outcome is not yet knowable)
+EXEC_STATES = (EXEC_COMPLETED, EXEC_FAILED, EXEC_CANCELLED, EXEC_CANCEL_REQUESTED, EXEC_STILL_RUNNING)
+
+
+class TaskCancelled(BaseException):
+    """Raised by ``breathe()`` inside a cooperative task whose caller gave up on it (Stop, or the
+    deadline expired). ``BaseException`` on purpose: the ``except Exception`` recovery paths of a long
+    operation (a builder retry, an additive validation pass) must not mistake a cancellation for a
+    recoverable failure and carry on building; only cleanup code (``finally``, the task's own
+    ``except BaseException``) sees it."""
+
 
 class _Request:
     """One queued task. ``started`` / ``abandoned`` are decided under ``lock`` so a task either
     runs to completion or never starts: never both. ``reentrant`` tasks let the queue drain while they run
-    (see the module docstring)."""
+    (see the module docstring). ``cooperative`` tasks pause with ``breathe()``; ``cancel`` is set by the
+    caller's wait when it gave up on a task that has started, and the task sees it at its next pause."""
 
-    __slots__ = ("fn", "done", "result", "failed", "started", "abandoned", "lock", "reentrant")
+    __slots__ = ("fn", "done", "result", "failed", "started", "abandoned", "lock", "reentrant",
+                 "cooperative", "cancel")
 
-    def __init__(self, fn, reentrant: bool = False):
+    def __init__(self, fn, reentrant: bool = False, cooperative: bool = False):
         self.fn = fn
         self.done = threading.Event()
         self.result = None
@@ -74,15 +109,48 @@ class _Request:
         self.abandoned = False
         self.lock = threading.Lock()
         self.reentrant = bool(reentrant)
+        self.cooperative = bool(cooperative)
+        self.cancel = False
 
 
 # How many non-reentrant tasks are running on THIS thread (the GUI thread in the application). Thread-local because
 # re-entrancy happens on one thread, and the tests drain the queue from several stand-in GUI threads at once.
+# ``coop`` / ``request`` / ``last_breathe`` describe the cooperative task this thread is running (if any).
 _TLS = threading.local()
 
 
 def _depth() -> int:
     return getattr(_TLS, "depth", 0)
+
+
+def breathe() -> None:
+    """Pause point of a cooperative GUI task (``dispatch(..., cooperative=True)``).
+
+    Lets the event loop service what queued up — paint, input, timers, the panel's own signal slots —
+    so the window keeps answering while a long build or validation runs in slices, and raises
+    ``TaskCancelled`` when the task's caller gave up on it (Stop, or its deadline). Queued dispatcher
+    requests are NOT run here: ``drain_queue`` refuses them while this task holds the thread and the
+    outer drain takes them as soon as the task returns. A no-op everywhere else (a console session, a
+    plain task, code called directly), so the steps between two pause points need no thread knowledge."""
+    if not getattr(_TLS, "coop", False):
+        return
+    request = getattr(_TLS, "request", None)
+    if request is not None and request.cancel:
+        raise TaskCancelled("cancelled at a pause point (the caller gave up on this task)")
+    now = time.monotonic()
+    if now - getattr(_TLS, "last_breathe", 0.0) < _BREATHE_MIN_S:
+        return
+    app = QtWidgets.QApplication.instance()
+    if app is None or QtCore.QThread.currentThread() != app.thread():
+        return                         # only the thread that owns the event loop may service it
+    _TLS.last_breathe = now
+    _TLS.coop = False                 # nothing the nested loop starts may pause again inside it
+    try:
+        app.processEvents()
+    except Exception:  # noqa: BLE001 - a slot that failed inside the nested loop must not end the task
+        pass
+    finally:
+        _TLS.coop = True
 
 
 def _enter(reentrant: bool) -> None:
@@ -149,19 +217,28 @@ def drain_queue() -> None:
                 continue
             request.started = True
         _enter(request.reentrant)
+        if request.cooperative:
+            _TLS.coop, _TLS.request, _TLS.last_breathe = True, request, 0.0
         try:
             request.result = request.fn()
         except BaseException as e:  # noqa: BLE001
-            # BaseException: a SystemExit / KeyboardInterrupt escaping this Qt slot would take the whole
-            # application (unsaved documents and all) down with it; a script's sys.exit() comes back as an
-            # error result instead, and the loop keeps draining.
-            FreeCAD.Console.PrintError(
-                f"Oscar: GUI task failed: {type(e).__name__}: {e}\n"
-                f"{traceback.format_exc(limit=4)}"
-            )
-            request.result = f"{type(e).__name__}: {e}"
-            request.failed = True
+            if isinstance(e, TaskCancelled):
+                # its caller asked for this (Stop / the deadline) and the task rolled itself back: no error trace
+                request.result = f"cancelled: {e}"
+                request.failed = True
+            else:
+                # BaseException: a SystemExit / KeyboardInterrupt escaping this Qt slot would take the whole
+                # application (unsaved documents and all) down with it; a script's sys.exit() comes back as an
+                # error result instead, and the loop keeps draining.
+                FreeCAD.Console.PrintError(
+                    f"Oscar: GUI task failed: {type(e).__name__}: {e}\n"
+                    f"{traceback.format_exc(limit=4)}"
+                )
+                request.result = f"{type(e).__name__}: {e}"
+                request.failed = True
         finally:
+            if request.cooperative:
+                _TLS.coop, _TLS.request, _TLS.last_breathe = False, None, 0.0
             _leave(request.reentrant)
             request.done.set()
 
@@ -203,8 +280,18 @@ def _wake() -> None:
     _waker.rouse.emit()
 
 
-def _stopped_result() -> dict:
-    return {"success": False, "error": "stopped", "stopped": True}
+def _stopped_result(started: bool | None = None, cooperative: bool = False) -> dict:
+    """The Stop result. ``started``/``cooperative`` (known by every caller that built it) pick the
+    machine-readable ``exec_state`` (P0-d): not started ⇒ cancelled (nothing ran); a started
+    cooperative task ⇒ cancel_requested (it cancels at its next pause); a started plain task ⇒
+    still_running (it cannot be reached — do not re-run it). The legacy keys stay unchanged."""
+    if started is None or not started:
+        state = EXEC_CANCELLED
+    elif cooperative:
+        state = EXEC_CANCEL_REQUESTED
+    else:
+        state = EXEC_STILL_RUNNING
+    return {"success": False, "error": "stopped", "stopped": True, "exec_state": state}
 
 
 def _should_stop(should_stop: Callable[[], bool] | None) -> bool:
@@ -240,17 +327,53 @@ def failure_text(result, default: str = "the GUI thread did not answer") -> str:
     return str(result) if result not in (None, "") else default
 
 
-def _timeout_result(op: str, timeout: float, started: bool) -> dict:
+def execution_state(result, failed: bool) -> str:
+    """P0-d (2026-12-04 brief): the machine-readable state of ANY dispatch outcome — the uniform
+    view consumers (the tool layer, the log, the harness) read instead of parsing text. Failure
+    dicts built here carry ``exec_state`` directly; a cooperative task cancelled at its pause
+    point returns the ``"cancelled: ..."`` string; anything else that failed is ``failed``; a
+    value with ``failed=False`` is ``completed``."""
+    if isinstance(result, dict):
+        state = result.get("exec_state")
+        if isinstance(state, str) and state in EXEC_STATES:
+            return state
+    if failed:
+        if isinstance(result, str) and result.startswith("cancelled: "):
+            return EXEC_CANCELLED
+        return EXEC_FAILED
+    return EXEC_COMPLETED
+
+
+def _timeout_result(op: str, timeout: float, started: bool, cancelling: bool = False) -> dict:
     """The model-readable timeout result. The first sentence is the stable text callers match on
     (``did not complete within``); the second says whether the task is still running (it started and
-    cannot be cancelled: do NOT re-run it) or was cancelled before it started (nothing ran)."""
+    cannot be cancelled: do NOT re-run it), is being cancelled at its next pause point (a cooperative
+    task: do not re-run it either) or was cancelled before it started (nothing ran)."""
     text = f"'{op}' did not complete within {timeout:g}s (the GUI thread stayed busy)"
-    if started:
+    if started and cancelling:
+        state = EXEC_CANCEL_REQUESTED
+        text += (". It passed its deadline and is being cancelled at its next pause point (what it changed "
+                 "is rolled back there): do not re-run it; poll get_objects to see its effect")
+    elif started:
+        state = EXEC_STILL_RUNNING
         text += (". It is STILL RUNNING on the GUI thread and cannot be cancelled: do not re-run it; wait, then "
                  "poll get_objects to see its effect, or split the work into smaller steps")
     else:
+        state = EXEC_CANCELLED
         text += ". It never started and has been cancelled, so nothing ran; retry with a smaller step"
-    return {"success": False, "error": text, "timed_out": True, "still_running": started}
+    return {"success": False, "error": text, "timed_out": True, "still_running": started,
+            "exec_state": state}
+
+
+def _give_up(request: _Request, *, started: bool) -> None:
+    """The caller stops waiting: a task that has not started never will; a cooperative task that HAS started
+    is told to cancel, which it does at its next ``breathe()`` (a plain task keeps running: it cannot be
+    reached)."""
+    with request.lock:
+        if not started:
+            request.abandoned = True
+        elif request.cooperative:
+            request.cancel = True
 
 
 def _wait(request: _Request, timeout: float | None, op: str, should_stop):
@@ -272,14 +395,15 @@ def _wait(request: _Request, timeout: float | None, op: str, should_stop):
             with request.lock:
                 if request.done.is_set():
                     return request.result, request.failed
-                request.abandoned = True   # a task that has not started never will; one that has keeps running
-            return _stopped_result(), True
+                started = request.started
+            _give_up(request, started=started)   # not started: never will; started: cancels at its next pause
+            return _stopped_result(started, request.cooperative), True
     with request.lock:
         if request.done.is_set():
             return request.result, request.failed
         started = request.started
-        if not started:
-            request.abandoned = True
+    if not started:
+        _give_up(request, started=False)
     if started:
         # It had started when the time ran out: give it a short grace to deliver its real outcome (Stop
         # still cuts the wait short) rather than report a failure for work that is about to succeed.
@@ -291,14 +415,18 @@ def _wait(request: _Request, timeout: float | None, op: str, should_stop):
             if request.done.wait(min(_POLL_S, remaining)):
                 return request.result, request.failed
             if _should_stop(should_stop):
-                return _stopped_result(), True
+                _give_up(request, started=True)
+                return _stopped_result(True, request.cooperative), True
         if request.done.is_set():
             return request.result, request.failed
-    return _timeout_result(op, timeout or 0.0, started), True
+        if request.cooperative:
+            _give_up(request, started=True)
+    return _timeout_result(op, timeout or 0.0, started, request.cooperative), True
 
 
 def dispatch(fn, timeout: float = 60.0, op: str = "gui task", *,
-             should_stop: Callable[[], bool] | None = None, reentrant: bool = False):
+             should_stop: Callable[[], bool] | None = None, reentrant: bool = False,
+             cooperative: bool = False):
     """Run ``fn`` on the GUI thread; return ``(result, failed)``.
 
     Inline (console sessions, or the caller already is the GUI thread): ``fn`` runs at once, unless
@@ -312,25 +440,33 @@ def dispatch(fn, timeout: float = 60.0, op: str = "gui task", *,
     ``fn`` exceptions come back as ``("<Type>: <message>", True)``.
 
     ``reentrant=True`` is for a task that only waits for the user (a permission dialog): it holds no
-    transaction, so queued tasks may run inside its event loop. Every other task blocks the queue while it runs."""
+    transaction, so queued tasks may run inside its event loop. Every other task blocks the queue while it runs.
+
+    ``cooperative=True`` is for a long document task that calls ``breathe()`` between its steps: the event
+    loop keeps running between the steps (the queue stays blocked), and when this caller gives up on it —
+    ``should_stop()`` turns true, or the deadline passes — the task is cancelled at its next pause and
+    comes back as ``("cancelled: ...", True)`` instead of running on for minutes. Inline, it has no
+    effect (there is no event loop to hand back to)."""
     if _run_inline():
         if _should_stop(should_stop):
             return _stopped_result(), True
         return _inline(fn, reentrant)
 
     init()
-    request = _Request(fn, reentrant)
+    request = _Request(fn, reentrant and not cooperative, cooperative)
     _pending.put(request)
     _wake()
     return _wait(request, timeout, op, should_stop)
 
 
-def dispatch_stoppable(fn, timeout: float = 60.0, op: str = "gui task"):
+def dispatch_stoppable(fn, timeout: float = 60.0, op: str = "gui task", *, cooperative: bool = False):
     """``dispatch`` with the bound tool context's Stop signal (``bound_should_stop``): the CadEngine methods that
     can queue behind a long GUI task (reload, create / edit / delete, screenshots) use
     it, so Stop abandons work that has not started instead of leaving the worker thread blocked for up to the
-    timeout (600 s for ``apply_feature_plan``). Same return value as ``dispatch``."""
-    return dispatch(fn, timeout, op, should_stop=bound_should_stop())
+    timeout (600 s for ``apply_feature_plan``). Same return value as ``dispatch``.
+    ``cooperative=True`` (P0-c) is for the long document tasks that pause with ``breathe()`` between
+    their kernel stages — Stop then lands at the next stage boundary instead of after the whole task."""
+    return dispatch(fn, timeout, op, should_stop=bound_should_stop(), cooperative=cooperative)
 
 
 def run_stoppable(fn: Callable[[], Any], should_stop: Callable[[], bool] | None = None) -> Any:
@@ -356,7 +492,7 @@ def run_stoppable(fn: Callable[[], Any], should_stop: Callable[[], bool] | None 
         if not helper.is_alive():
             break
         if _should_stop(poll):
-            return {"error": "stopped"}
+            return {"error": "stopped", "exec_state": EXEC_CANCELLED}
     if "error" in box:
         raise box["error"]
     return box.get("value")

@@ -53,9 +53,40 @@ def _ladder_candidate(value, sigma, steps):
     return None
 
 
+INCH_MM = 25.4
+# 1 in ... 1/16 in. Not finer: a 1/64 in grid step is 0.4 mm, and almost any measurement then
+# sits "within band" of some inch multiple, which would defeat mm snapping altogether.
+INCH_FRACTIONS = (1.0, 0.5, 0.25, 0.125, 0.0625)
+
+
+def _inch_candidate(value, sigma):
+    """``_ladder_candidate`` on the inch-fraction grid, in millimetres; an exact inch multiple
+    comes back as a candidate of delta 0 (the ladder itself answers None for "already on-grid",
+    which here must be told apart from "nothing qualifies")."""
+    steps = tuple(INCH_MM * f for f in INCH_FRACTIONS)
+    for step in steps:
+        nominal = _round_step(value, step)
+        if abs(value - nominal) <= 1e-9:
+            return nominal, 0.0, 0.0
+    return _ladder_candidate(value, sigma, steps)
+
+
 def length_candidate(value, sigma):
-    """The coarsest length nominal within 2σ (integer → 0.5 → 0.1 mm)."""
-    return _ladder_candidate(value, sigma, LENGTH_STEPS)
+    """The coarsest length nominal within 2σ, on the grid the measurement sits nearest to: the
+    mm ladder (integer → 0.5 → 0.1 mm) or the inch fractions (1 in → 1/64 in).
+
+    A part designed in inches carries its intent in the same numbers (50.8 mm is 2 in). The mm
+    ladder alone read 50.8 as "51, a bit off" and moved it — an exact inch plate (50.8 x 25.4 x
+    12.7 mm) came out 51.0 x 25.5 x 13.0 mm and failed its own validation. An exact inch
+    multiple is already nominal and stays; otherwise the nearer in-band nominal of the two grids
+    wins (a tie keeps mm). An exact mm nominal is never moved either."""
+    mm = _ladder_candidate(value, sigma, LENGTH_STEPS)
+    inch = _inch_candidate(value, sigma)
+    if inch is not None and inch[1] <= 1e-9:
+        return None                        # an exact inch multiple is already nominal
+    if mm is None or inch is None:
+        return mm
+    return inch if inch[1] < mm[1] else mm
 
 
 def angle_candidate(value, sigma):

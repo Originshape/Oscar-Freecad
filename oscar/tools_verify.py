@@ -95,6 +95,8 @@ def fit_entry(row: dict) -> str:
         return "fit.ports"
     if kind == "reference_deviation":
         return "reference.deviation"
+    if kind == "recon_deviation":
+        return "recon.deviation"
     return ""
 
 
@@ -210,7 +212,8 @@ def _parametric_gate_errors(ctx: ToolContext, doc: str, touched: set[str]) -> li
     (no spreadsheet, or a spreadsheet nothing this task built or changed is bound to)."""
     state = _parametric_state(ctx, doc, touched)
     if state is None:
-        return []
+        return [_probe_failure_gate("PARAMETRIC_UNCHECKED", "the parametric state",
+                                    "the probe could not run — see the health_error line in Oscar's log")]
     how = ("build it with `apply_feature_plan`, or write the sheet with `set_parameters` and bind the dimensions "
            "by expression; if this model profile does not offer the plan tool, say plainly in the report that a "
            "fully parametric model was not achieved")
@@ -238,15 +241,29 @@ def _promoted_findings(report: HealthReport, baseline: set | None, touched: set[
 # ---------------------------------------------------------------------------------------------- GUI plumbing
 
 
-def _gui(ctx: ToolContext, task: Callable[[], Any], timeout: float, op: str) -> tuple[Any, str]:
-    """Run ``task`` on the GUI thread with the turn's Stop signal; ``(value, "")`` or ``(None, reason)``."""
+def _gui(ctx: ToolContext, task: Callable[[], Any], timeout: float, op: str, *,
+         cooperative: bool = False) -> tuple[Any, str]:
+    """Run ``task`` on the GUI thread with the turn's Stop signal; ``(value, "")`` or ``(None, reason)``.
+    ``cooperative=True`` (W6): the task pauses with ``dispatch.breathe()`` between its steps, so the
+    event loop keeps answering while it runs and Stop lands at the next pause — the reopen probe's shape."""
     try:
-        result, failed = _dispatch.dispatch(task, timeout=timeout, op=op, should_stop=ctx.should_stop)
+        result, failed = _dispatch.dispatch(task, timeout=timeout, op=op,
+                                             should_stop=ctx.should_stop, cooperative=cooperative)
     except Exception as e:  # noqa: BLE001 - a verification tool never crashes the turn
         return None, f"{type(e).__name__}: {e}"
     if failed:
         return None, _dispatch.failure_text(result)
     return result, ""
+
+
+def _probe_failure_gate(code: str, what: str, reason: str) -> dict:
+    """P0-e (2026-12-04 brief): a verification probe that could not run is never a vacuous pass.
+    The four probe-gated validations used to return ``[]`` when their scan failed ("Silent when
+    the scan cannot run"); this explicit gate error names what could not be checked, why, and the
+    retry — the honest 'not checked', never a pass."""
+    return {"severity": "error", "code": code, "object": "",
+            "message": f"{what} could not be checked ({reason}); call validate_model again — "
+                       "a check that did not run is never a pass"}
 
 
 def _open_doc(name: str):
@@ -281,22 +298,25 @@ def _gate_entry(f: Finding) -> dict:
 
 
 def _dfm(spec: dict | None) -> list[dict]:
-    """The kit's design-for-manufacture rows for ``spec`` (pure); ``[]`` without a spec, a kit or a known board."""
+    """The kit's design-for-manufacture rows for ``spec`` (pure) as ``(rows, error)``:
+    ``([], "")`` without a spec, a kit or a known board; ``([], reason)`` when the scan failed
+    (P0-e: the failure is stated in the validation text and ``dfm`` lands in ``not_validated``,
+    never silently empty — the rows are still advice, never a reason to fail the validation)."""
     if spec is None:
-        return []
+        return [], ""
     try:
         from .kit import checks as kit_checks
         from .kit import spec as kit_spec
 
         board = kit_spec.load_board(str(spec.get("board") or "rpi4b"))
-        return [dict(r) for r in (kit_checks.dfm_rows(spec, board) or []) if isinstance(r, dict)]
+        return [dict(r) for r in (kit_checks.dfm_rows(spec, board) or []) if isinstance(r, dict)], ""
     except ModuleNotFoundError as e:
         if e.name not in ("oscar.kit", "oscar.kit.checks", "oscar.kit.spec"):
             raise
-        return []
+        return [], ""
     except Exception as e:  # noqa: BLE001 - the DFM rows are advice, never a reason to fail the validation
         log_event("health_error", op="dfm_rows", doc="", error=f"{type(e).__name__}: {e}"[:200])
-        return []
+        return [], f"{type(e).__name__}: {e}"
 
 
 def _fit_part(ctx: ToolContext, doc: str, *, spec: dict | None, parts: list[str] | None = None,
@@ -328,14 +348,152 @@ def _fit_part(ctx: ToolContext, doc: str, *, spec: dict | None, parts: list[str]
     return {"rows": list(result.get("rows") or []), "coverage": list(result.get("coverage") or [])}
 
 
+def _expression_value(prop: str, obj) -> tuple:
+    """The evaluated value of ``prop`` on ``obj`` as a comparable spec — ("num", float) for
+    quantities and numbers (tolerance-compared), ("str"/"bool", value) for exact comparison,
+    ("raw", repr) when the type cannot be compared reliably. Nested property paths
+    ("Placement.Base.x") are walked; any read failure raises (the caller records it)."""
+    value = obj
+    for part in str(prop).split("."):
+        value = getattr(value, part)
+    if hasattr(value, "Value") and isinstance(getattr(value, "Value", None), (int, float)):
+        return ("num", float(value.Value))
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        return ("num", float(value))
+    if isinstance(value, str):
+        return ("str", value)
+    return ("raw", repr(value))
+
+
+def _expression_snapshot(doc_o) -> tuple:
+    """W2 follow-up (2026-12-05): every expression binding and every spreadsheet formula of a
+    document, keyed by the stable object name: ``{object: {"props": {prop: (text, value_spec)},
+    "cells": {addr: formula}}}``. Value specs: ("num", f) tolerance-compared, ("str"/"bool", v)
+    exact, ("unreadable", "") when the evaluated value cannot be read safely (sketch constraint
+    paths such as ``Constraints[3]`` are not plain attribute paths — their TEXT is still
+    compared exactly, which is the binding-preservation evidence; the unreadable value is
+    reported, never silently ignored). An object whose ``ExpressionEngine`` cannot even be
+    enumerated, or a sheet whose cells cannot be read, is collected as unreadable — that makes
+    the comparison inconclusive, never a silently absent binding."""
+    snap: dict = {}
+    unreadable: list = []
+    for obj in doc_o.Objects:
+        entry = {"props": {}, "cells": {}}
+        try:
+            engine = list(obj.ExpressionEngine or [])
+        except Exception as exc:  # noqa: BLE001 - recorded, never raised
+            unreadable.append(f"{obj.Name}.ExpressionEngine: {type(exc).__name__}")
+            engine = []
+        for item in engine:
+            prop, text = (str(item[0]), str(item[1]))
+            try:
+                spec = _expression_value(prop, obj)
+            except Exception:  # noqa: BLE001 - constraint paths and exotic properties
+                spec = ("unreadable", "")
+            entry["props"][prop] = (text, spec)
+        if getattr(obj, "TypeId", "") == "Spreadsheet::Sheet":
+            try:
+                for addr in obj.getUsedCells():
+                    contents = str(obj.getContents(addr) or "")
+                    if contents.startswith("="):
+                        entry["cells"][addr] = contents
+            except Exception as exc:  # noqa: BLE001
+                unreadable.append(f"{obj.Name} cells: {type(exc).__name__}")
+        if entry["props"] or entry["cells"]:
+            snap[obj.Name] = entry
+    return snap, unreadable
+
+
+def _expression_compare(before: dict, after: dict) -> dict:
+    """Conservative comparison of two expression snapshots: exact text (FreeCAD 1.1.4 preserves
+    expression text byte-identically across saveCopy/reopen — verified on 1.1.4), exact for
+    strings/booleans, 1e-6 relative tolerance ONLY for numbers and quantities. Bindings whose
+    evaluated value cannot be read on either side are counted in ``value_unreadable`` (reported
+    — the text comparison remains their preservation evidence); a value type that reads but
+    cannot be compared is also reported there, never treated as a pass."""
+    missing, added, changed, value_diffs, value_unreadable = [], [], [], [], []
+
+    def key(obj, k):
+        return (obj, k)
+
+    for name, entry in before.items():
+        other = after.get(name)
+        if other is None:
+            for prop in entry["props"]:
+                missing.append(key(name, prop))
+            for addr in entry["cells"]:
+                missing.append(key(name, f"cell {addr}"))
+            continue
+        for prop, (text, spec) in entry["props"].items():
+            if prop not in other["props"]:
+                missing.append(key(name, prop))
+                continue
+            a_text, a_spec = other["props"][prop]
+            if a_text != text:
+                changed.append((name, prop, text, a_text))
+            if "unreadable" in (spec[0], a_spec[0]):
+                value_unreadable.append(f"{name}.{prop}")
+            elif spec[0] == "num":
+                if abs(spec[1] - a_spec[1]) > 1e-6 * max(1.0, abs(spec[1])):
+                    value_diffs.append((name, prop, spec[1], a_spec[1]))
+            elif spec[0] in ("str", "bool") and spec != a_spec:
+                value_diffs.append((name, prop, spec[1], a_spec[1]))
+            elif spec[0] == "raw":
+                value_unreadable.append(f"{name}.{prop}")
+        for addr, formula in entry["cells"].items():
+            if addr not in other["cells"]:
+                missing.append(key(name, f"cell {addr}"))
+            elif other["cells"][addr] != formula:
+                changed.append((name, f"cell {addr}", formula, other["cells"][addr]))
+    for name, entry in after.items():
+        before_entry = before.get(name)
+        for prop in entry["props"]:
+            if before_entry is None or prop not in before_entry["props"]:
+                added.append(key(name, prop))
+        for addr in entry["cells"]:
+            if before_entry is None or addr not in before_entry["cells"]:
+                added.append(key(name, f"cell {addr}"))
+    return {"missing": missing, "added": added, "changed": changed,
+            "value_diffs": value_diffs, "value_unreadable": value_unreadable}
+
+
+def _probe_copy_dir() -> str:
+    """W6: where the probe writes its FCStd copy — Oscar's cache dir (``oscar.paths.cache_dir``).
+
+    Measured 2026-12-05 (design report §3): the SAME ``saveCopy`` costs ~0.08 s there against
+    ~5 s in the OS temp root on this machine — the temp-root per-file cost was ~85–90 % of the
+    D-18 GUI silence. ``""`` = the cache location cannot be created/used; the probe then falls
+    back to the OS temp (still correct, only slower)."""
+    try:
+        from .paths import cache_dir
+
+        return cache_dir("reopen_probe")
+    except Exception:  # noqa: BLE001 - an unusable cache location falls back to the OS temp
+        return ""
+
+
 def _reopen_probe(ctx: ToolContext, doc: str) -> dict:
-    """D-2 item 8, OPT-IN (OSCAR_VALIDATE_REOPEN=1): save a COPY of the document, reopen it and
-    verify the feature tree survives — the Tip volume and the parameter expressions are the
-    same. Default-off: the row then reports `not checked` (an opt-in check is never claimed).
+    """D-2 item 8, W2 (2026-12-05 brief) DEFAULT-ON (opt out with OSCAR_VALIDATE_REOPEN=0):
+    save a COPY of the document, reopen it and verify the feature tree survives — the solid
+    bodies, their total volume, the parameter expressions (counted AND recompute-clean: an
+    expression that broke in the round trip leaves its object in an error state after the
+    reopened document recomputes). An opted-out check reports ``skipped``; a probe that
+    could not run reports ``checked: False`` (inconclusive — never a pass).
     Evidence only for the text; a failure is a gate error (a model that cannot reopen is not
-    verified)."""
-    if os.environ.get("OSCAR_VALIDATE_REOPEN", "") != "1":
-        return {"checked": False, "note": "not checked (opt-in: OSCAR_VALIDATE_REOPEN=1)"}
+    verified).
+
+    W6 (2026-12-05 brief): the copy is written in Oscar's cache dir (see ``_probe_copy_dir`` —
+    the measured fix for the D-18 GUI-thread silence), and the task runs COOPERATIVELY:
+    ``breathe()`` between its phases services the event loop, and a Stop that lands mid-probe
+    cancels at the NEXT phase boundary (never inside a kernel call) — the ``finally`` blocks
+    close the reopened document and remove the file, and the probe reports not-checked
+    (inconclusive → the W2 cap applies; never a pass). Per-phase durations are returned in
+    ``timings`` and logged on the ``reopen_verification`` stage event."""
+    if os.environ.get("OSCAR_VALIDATE_REOPEN", "1") == "0":
+        return {"checked": False, "skipped": True,
+                "note": "not checked (opt-out: OSCAR_VALIDATE_REOPEN=0)"}
     import FreeCAD as App
 
     def task() -> dict:
@@ -344,8 +502,20 @@ def _reopen_probe(ctx: ToolContext, doc: str) -> dict:
         d = App.getDocument(doc) if doc in App.listDocuments() else None
         if d is None:
             return {"checked": False, "note": f"document '{doc}' is not open"}
-        fd, path = tempfile.mkstemp(suffix=".FCStd", prefix="oscar_reopen_")
+        try:
+            copy_dir = _probe_copy_dir()
+            fd, path = tempfile.mkstemp(suffix=".FCStd", prefix="oscar_reopen_",
+                                        dir=copy_dir or None)
+        except OSError:
+            if not copy_dir:
+                raise
+            fd, path = tempfile.mkstemp(suffix=".FCStd", prefix="oscar_reopen_")
         os.close(fd)
+        timings: dict[str, float] = {}
+
+        def _mark(name: str, since: float) -> None:
+            timings[name] = round(time.monotonic() - since, 3)
+
         try:
             def _solids(doc_o):
                 return [o.Name for o in doc_o.Objects
@@ -355,35 +525,136 @@ def _reopen_probe(ctx: ToolContext, doc: str) -> dict:
                 return sum(abs(float(o.Shape.Volume)) for o in doc_o.Objects
                            if getattr(o, "Shape", None) is not None and o.Shape.Solids)
 
+            _dispatch.breathe()
+            t = time.monotonic()
             bodies = _solids(d)
             vol_before = _volume(d)
-            sheets = [o for o in d.Objects if getattr(o, "TypeId", "") == "Spreadsheet::Sheet"]
-            expr_before = sum(len(o.ExpressionEngine) for o in d.Objects)
+            expr_before, expr_unreadable = _expression_snapshot(d)
+            _mark("snapshot", t)
+            _dispatch.breathe()
+            t = time.monotonic()
             d.saveCopy(path)
+            _mark("save", t)
+            _dispatch.breathe()
+            t = time.monotonic()
             reopened = App.openDocument(path)
+            _mark("open", t)
             try:
+                # the pause points INSIDE this try are covered by its finally: a cancel after the
+                # document opened always closes it, wherever it lands
+                _dispatch.breathe()
+                t = time.monotonic()
+                reopened.recompute()
+                _mark("recompute", t)
+                _dispatch.breathe()
+                t = time.monotonic()
                 r_bodies = _solids(reopened)
                 vol_after = _volume(reopened)
-                r_expr = sum(len(o.ExpressionEngine) for o in reopened.Objects)
+                expr_after, r_unreadable = _expression_snapshot(reopened)
+                _mark("inspect", t)
+                t = time.monotonic()
+                diff = _expression_compare(expr_before, expr_after)
+                _mark("compare", t)
+                unreadable = expr_unreadable + r_unreadable
+                # W2: an expression or feature that did not survive leaves its object in an
+                # error state after the reopened document recomputes — count only Error/Invalid
+                # (a freshly opened document may legitimately hold Touched objects)
+                broken = [o.Name for o in reopened.Objects
+                          if {"Invalid", "Error", "Invalid exception"} &
+                          set(getattr(o, "State", []) or [])]
+                bindings = sum(len(e["props"]) for e in expr_before.values())
+                formulas = sum(len(e["cells"]) for e in expr_before.values())
+                problems = (diff["missing"] + diff["added"] + diff["changed"]
+                            + diff["value_diffs"])
+                if unreadable:
+                    # bindings that cannot even be enumerated are never preserved ones: the
+                    # round trip is inconclusive, with what did run reported honestly
+                    geo_ok = (vol_before > 0
+                              and abs(vol_after - vol_before) <= 1e-6 * max(vol_before, 1.0)
+                              and len(r_bodies) == len(bodies) and not broken)
+                    return {"checked": False, "ok": False,
+                            "note": f"expression inspection failed ({', '.join(unreadable[:3])}); "
+                                    f"the geometric round trip (bodies/volume) itself was "
+                                    f"{'ok' if geo_ok else 'not ok'}",
+                            "expression_bindings": {"objects": len(expr_before),
+                                                    "bindings": bindings,
+                                                    "sheet_formulas": formulas,
+                                                    "problems": problems,
+                                                    "value_unreadable": diff["value_unreadable"],
+                                                    "uninspectable": unreadable},
+                            "timings": timings}
                 ok = (vol_before > 0 and vol_after > 0
                       and abs(vol_after - vol_before) <= 1e-6 * max(vol_before, 1.0)
-                      and r_expr >= expr_before and len(r_bodies) == len(bodies))
+                      and len(r_bodies) == len(bodies)
+                      and not broken and not problems)
+                note = ""
+                if not ok:
+                    bits = []
+                    if broken:
+                        bits.append(f"objects in error after reopen: {', '.join(broken[:4])}")
+                    if diff["missing"]:
+                        bits.append(f"expression(s) missing after reopen: "
+                                    f"{diff['missing'][:4]}")
+                    if diff["added"]:
+                        bits.append(f"unexpected expression(s) after reopen: "
+                                    f"{diff['added'][:4]}")
+                    if diff["changed"]:
+                        name, prop, t1, t2 = diff["changed"][0]
+                        bits.append(f"expression text changed: {name}.{prop}: {t1!r} -> {t2!r}")
+                    if diff["value_diffs"]:
+                        name, prop, v1, v2 = diff["value_diffs"][0]
+                        bits.append(f"evaluated value changed: {name}.{prop}: {v1} -> {v2}")
+                    if not bits:
+                        bits.append("the reopened copy differs (bodies or volume)")
+                    note = "the reopened copy differs (bodies, volume or expressions); " \
+                           + "; ".join(bits)
                 return {"checked": True, "ok": bool(ok),
-                        "volume_preserved": vol_after, "expressions": r_expr,
-                        "note": "" if ok else "the reopened copy differs (tip volume or expressions)"}
+                        "volume_preserved": vol_after,
+                        "expressions": bindings,
+                        "expression_bindings": {"objects": len(expr_before),
+                                                "bindings": bindings,
+                                                "sheet_formulas": formulas,
+                                                "problems": problems,
+                                                "value_unreadable": diff["value_unreadable"],
+                                                "uninspectable": unreadable},
+                        "objects_in_error": broken, "note": note,
+                        "timings": timings}
             finally:
+                t = time.monotonic()
                 App.closeDocument(reopened.Name)
+                _mark("close", t)
         except Exception as exc:  # noqa: BLE001 - a probe failure is reported, never raised
-            return {"checked": True, "ok": False, "note": f"{type(exc).__name__}: {exc}"[:160]}
+            return {"checked": True, "ok": False, "note": f"{type(exc).__name__}: {exc}"[:160],
+                    "timings": timings}
         finally:
             try:
                 os.remove(path)
             except OSError:
                 pass
+            # FreeCAD's backup: saving over the mkstemp file renames it to
+            # <stem>.<timestamp>.FCBak (the extension is dropped) — that sibling is this
+            # probe's too; leaving it would leak one file per verification (W6-07).
+            # Only OUR unique stem's backups.
+            stem = os.path.basename(path)
+            stem = stem[:-len(".FCStd")] if stem.endswith(".FCStd") else stem
+            folder = os.path.dirname(path) or "."
+            try:
+                for name in os.listdir(folder):
+                    if name.startswith(stem + ".") and name.endswith(".FCBak"):
+                        try:
+                            os.remove(os.path.join(folder, name))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
 
-    result, error = _gui(ctx, task, 60.0, "reopen probe")
+    result, error = _gui(ctx, task, 60.0, "reopen probe", cooperative=True)
     if error or not isinstance(result, dict):
-        return {"checked": False, "note": f"probe failed: {error or 'no result'}"}
+        note = f"probe failed: {error or 'no result'}"
+        if str(error or "").startswith("cancelled: "):
+            note = ("the reopen verification was cancelled before it completed — the result is "
+                    f"inconclusive, not a pass ({error})")
+        return {"checked": False, "note": note}
     return result
 
 
@@ -502,7 +773,7 @@ def _run_validation(ctx: ToolContext, doc_name: str | None, deep: bool, fit: boo
         except _ArgError:   # cannot happen without parts / reference; a vanished document is handled as an error
             fit_error = "the fit checks could not start"
     fit_ran = run_fit and not fit_error
-    dfm = _dfm(spec)
+    dfm, dfm_error = _dfm(spec)
     edit: dict = {}
     reopen: dict = {"checked": False, "note": "not checked"}
     if deep:
@@ -510,12 +781,15 @@ def _run_validation(ctx: ToolContext, doc_name: str | None, deep: bool, fit: boo
         gate.extend(_edit_gate_errors(edit))
         reopen = _reopen_probe(ctx, doc)
         if reopen.get("checked") and not reopen.get("ok", True):
-            gate.append(f"REOPEN {reopen.get('note') or 'failed'}")
+            gate.append({"severity": "error", "code": "REOPEN",
+                         "message": str(reopen.get("note") or "failed")})
     fail_rows = [r for r in rows if r.get("status") == "FAIL"]
     ran = _ran_ids(True, rows, fit_ran, dfm, edit)
     text = _compose_text(report, {f.key() for f in pre}, rows, fit_ran, dfm, edit)
     if fit_error:
         text += f"\nFIT checks did not run: {fit_error}"
+    if dfm_error:
+        text += f"\nDFM checks did not run: {dfm_error}"
     if deep:
         text += ("\nREOPEN: ok" if reopen.get("checked") and reopen.get("ok")
                  else f"\nREOPEN: {reopen.get('note') or 'failed'}")
@@ -621,6 +895,10 @@ def _validate(tool_name: str, doc_name: str, deep: bool, include_params: bool) -
                               after_step=_after_step(ctx), editability=edit)
     _persist(ctx, {k: v for k, v in result.to_dict().items()
                    if k in ("doc", "health", "gate_errors", "ran", "editability", "after_step")}, actual)
+    # F-3: the verdict record for the turn's outcome — trimmed (no whole-document health blob); run_tool moves
+    # ctx.state["extra"] into the tool outcome, and the agent counts only PASSED validations.
+    ctx.state.setdefault("extra", {})["validation"] = {
+        k: v for k, v in result.to_dict().items() if k not in ("health", "dfm", "coverage", "editability")}
     _apply_to_ledger(ctx, result, complete=not _fit_needed(ctx))
     if gate:
         raise ToolError(text)
@@ -731,6 +1009,10 @@ def _check_fit(doc_name: str, parts: list | None = None, reference: str | None =
     ran = _ran_ids(False, rows, True, [], {})
     _persist(ctx, {"doc": actual, "fit_rows": rows, "fit_ran": True, "fail_rows": fails, "ran": ran,
                    "after_step": _after_step(ctx)}, actual)
+    # F-3: the fit verdict record for the turn's outcome (same shape as validate_model's, trimmed the same way).
+    ctx.state.setdefault("extra", {})["validation"] = {
+        "ok": not fails, "doc": actual, "fit_rows": rows, "fit_ran": True, "fail_rows": fails, "ran": ran,
+        "after_step": _after_step(ctx), "text": text}
     if fails:
         ids_text = ", ".join(str(r.get("id")) for r in fails[:6])
         raise ToolError(text + f"\nFAIL rows ({ids_text}) are defects: fix the geometry or the parameter "
@@ -790,11 +1072,20 @@ def _leftover_cutters(doc, touched: set) -> list:
 
 
 def _params_unbound_gate_errors(ctx: ToolContext, doc_name: str) -> list:
-    """M1 F4 (RC5): a deliverable parameter sheet whose parameters bind NOTHING is decoration, not a
-    parametric model. When the document holds non-reference geometry but the reported parameter sheet
-    has zero expression bindings, validation fails. Only a sheet THIS TURN wrote counts (its name is
-    in the touched set): a user's or an earlier turn's sheet is never penalized here. Silent when the
-    scan cannot run, when there is no sheet or no geometry, and whenever anything at all is bound."""
+    """A requested parametric deliverable's parameter sheet must drive its dimensions.
+
+    Only a sheet THIS TURN wrote counts (its name is in the touched set): a user's or an earlier
+    turn's sheet is never penalized here. Ordinary CAD tasks may keep a documentation/kit parameter
+    sheet without binding every row into geometry, so this gate runs only when the user's request
+    explicitly asks for parametric/editable construction or reconstruction. Formula rows derive
+    from their source parameters, and kit stage/count rows are explicitly rebuilt by their owning
+    workflow. Silent when the scan cannot run, when there is no sheet or geometry, or when the
+    current turn did not write the sheet."""
+    from .flow_intent import is_reconstruction_request, parametric_requested
+
+    request = str(getattr(ctx, "request", "") or getattr(ctx.ledger, "request", "") or "")
+    if not (parametric_requested(request) or is_reconstruction_request(request)):
+        return []
     touched = _touched_names(ctx, doc_name)
     if not touched:
         return []
@@ -809,17 +1100,33 @@ def _params_unbound_gate_errors(ctx: ToolContext, doc_name: str) -> list:
             return {}
         if not [o for o in doc.Objects if health_eval.is_geometry(o) and not _fit.is_reference(o)]:
             return {}
+        unbound = [str(r.get("name") or "") for r in table["rows"]
+                   if int(r.get("bound") or 0) <= 0
+                   and not r.get("expr")
+                   and not r.get("needs_rebuild")]
         return {"sheet": table["sheet"], "params": len(table["rows"]),
-                "bound": sum(int(r.get("bound", 0)) for r in table["rows"])}
+                "bound": sum(int(r.get("bound", 0)) for r in table["rows"]),
+                "unbound": unbound}
 
     info, failure = _gui(ctx, task, 15.0, "params_unbound")
-    if failure or not info or info.get("bound") or info.get("sheet") not in touched:
+    if failure:
+        return [_probe_failure_gate("PARAMS_UNCHECKED", "the parameter-binding scan", failure)]
+    if not info or info.get("sheet") not in touched:
         return []
-    return [{"code": "PARAMS_UNBOUND", "object": info["sheet"],
-             "message": f"the parameter sheet {info['sheet']!r} holds {info['params']} parameter(s) but nothing "
-                        "is expression-bound to them: a populated spreadsheet is not a parametric model — build "
-                        "through apply_feature_plan (or bind_expression) so every driving dimension moves the "
-                        "geometry"}]
+    if info.get("unbound"):
+        names = ", ".join(repr(n) for n in info["unbound"][:8])
+        more = f" (+{len(info['unbound']) - 8} more)" if len(info["unbound"]) > 8 else ""
+        if not info.get("bound"):
+            message = (f"the parameter sheet {info['sheet']!r} holds {info['params']} parameter(s) but nothing "
+                       "is expression-bound to them: a populated spreadsheet is not a parametric model — build "
+                       "through apply_feature_plan (or bind_expression) so every driving dimension moves the "
+                       "geometry")
+        else:
+            message = (f"the parameter sheet {info['sheet']!r} has literal parameter(s) with no expression-bound "
+                       f"geometry: {names}{more}; bind each driving dimension to its named parameter or remove "
+                       "unused rows")
+        return [{"code": "PARAMS_UNBOUND", "object": info["sheet"], "message": message}]
+    return []
 
 
 def _non_parametric_gate_errors(ctx: ToolContext, doc_name: str) -> list:
@@ -860,7 +1167,9 @@ def _non_parametric_gate_errors(ctx: ToolContext, doc_name: str) -> list:
                 "bound": sum(int(r.get("bound", 0)) for r in table.get("rows", []))}
 
     info, failure = _gui(ctx, task, 15.0, "non_parametric")
-    if failure or not info or info.get("bound"):
+    if failure:
+        return [_probe_failure_gate("NON_PARAMETRIC_UNCHECKED", "the native-feature scan", failure)]
+    if not info or info.get("bound"):
         return []
     listing = ", ".join(info["names"][:6])
     return [{"code": "NON_PARAMETRIC_DELIVERABLE", "object": listing,
@@ -871,7 +1180,8 @@ def _non_parametric_gate_errors(ctx: ToolContext, doc_name: str) -> list:
 
 
 def _cutter_gate_errors(ctx: ToolContext, doc_name: str) -> list:
-    """Gate errors for leftover helper cutters (Issue 003 Area 5); silent when the scan cannot run."""
+    """Gate errors for leftover helper cutters (Issue 003 Area 5); a scan that cannot run is an
+    explicit ``CUTTERS_UNCHECKED`` gate error, never a silent pass (P0-e)."""
     touched = _touched_names(ctx, doc_name)
 
     def task() -> list:
@@ -879,7 +1189,9 @@ def _cutter_gate_errors(ctx: ToolContext, doc_name: str) -> list:
         return _leftover_cutters(doc, touched) if doc is not None else []
 
     names, failure = _gui(ctx, task, 30.0, "leftover_cutters")
-    if failure or not names:
+    if failure:
+        return [_probe_failure_gate("CUTTERS_UNCHECKED", "the leftover-cutter scan", failure)]
+    if not names:
         return []
     listing = ", ".join(names[:8])
     return [{"code": "LEFTOVER_CUTTERS", "object": listing,

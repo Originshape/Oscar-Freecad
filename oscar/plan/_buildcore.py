@@ -55,6 +55,14 @@ CAUSE_BOX_SHRANK = "box_shrank"           # an additive feature shrank the bound
 CAUSE_BOX_GREW = "box_grew"               # a cut / dressing grew the bounding box
 CAUSE_RECOMPUTE_FAILED = "recompute_failed"  # FreeCAD left a freshly built object in error
 CAUSE_DEPENDENTS_EXIST = "dependents_exist"  # a repair would orphan the features after it
+# N1 (2026-12-04 brief): the argument / reference failure families, so EVERY
+# failed plan result carries a code a caller can count attempts against (the
+# post-condition failures above already did; these cover the validation-time
+# and reference-resolution failures a model retry actually distinguishes)
+CAUSE_UNKNOWN_OP = "unknown_op"           # an op the builder cannot build
+CAUSE_MISSING_REFERENCE = "missing_reference"  # a feature the op names (sketch, plane, target, origin) is not built
+CAUSE_BAD_ARGUMENT = "bad_argument"       # a feature argument is malformed or out of range
+CAUSE_PARAMETER_WRITE = "parameter_write" # the Parameters spreadsheet rejected a write
 
 # what to try next, per cause (short, deterministic; the message carries the detail)
 RECOVERY_ALTERNATIVES: dict[str, tuple[str, ...]] = {
@@ -82,6 +90,12 @@ RECOVERY_ALTERNATIVES: dict[str, tuple[str, ...]] = {
                              "fix the feature's inputs and send the plan again"),
     CAUSE_DEPENDENTS_EXIST: ("reapply_plan_feature with rebuild_later=true",
                              "re-apply the whole plan"),
+    CAUSE_UNKNOWN_OP: ("fix the 'op' name; the message lists the ops the builder knows",),
+    CAUSE_MISSING_REFERENCE: ("build the named feature first (order the plan so it precedes this one)",
+                              "re-apply the whole plan"),
+    CAUSE_BAD_ARGUMENT: ("fix the named argument; the message says what it must be",),
+    CAUSE_PARAMETER_WRITE: ("rename the parameter (an alias cannot be a unit symbol, a cell "
+                            "address such as 'A1' or start with an underscore)",),
 }
 
 
@@ -200,11 +214,6 @@ def format_build_failure(result: dict) -> str:
 def valid_name(name: Any) -> bool:
     """True for a string usable as a FreeCAD object name / prefix as is."""
     return isinstance(name, str) and bool(_IDENT.match(name))
-
-
-def obj_name(prefix: str, feature_id: str) -> str:
-    """Object name of a plan feature: the id behind the prefix."""
-    return f"{prefix}{feature_id}"
 
 
 def ref_expr(sheet_name: str, value: Any) -> str | None:
@@ -331,9 +340,6 @@ def find_feature_object(doc, body, plan_id: str, feature_id: str, name: str):
 
 # ---------------------------------------------------------------------------
 # body metrics and per-feature post-conditions
-
-_ADDITIVE = ("pad", "revolution")
-_SUBTRACTIVE = ("pocket", "hole")
 
 
 def body_metrics(body) -> dict:
