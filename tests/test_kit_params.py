@@ -774,14 +774,30 @@ class BindAndTableTest(SheetTestBase):
         rows = p.table()
         self.assertEqual([r["name"] for r in rows], ["wall_t", "hook_count", "bottom_z"])
         for r in rows:
-            self.assertEqual(set(r), {"name", "value", "unit", "expr", "source", "note", "cell", "bound", "needs_rebuild"})
+            self.assertEqual(set(r), {"name", "value", "unit", "expr", "source", "note", "cell",
+                                       "bound", "needs_rebuild", "owners", "feeds"})
         wall = rows[0]
         self.assertEqual((wall["value"], wall["unit"], wall["expr"], wall["source"], wall["note"], wall["cell"]), (2.0, "mm", "", "user_requirement", "n", "B2"))
         self.assertEqual(wall["bound"], 3)
+        self.assertEqual(wall["owners"], ["A", "B"])      # the features an edit regenerates
+        self.assertEqual(wall["feeds"], [])
         self.assertEqual(rows[1]["bound"], 0)
+        self.assertEqual(rows[1]["owners"], [])
         self.assertTrue(rows[1]["needs_rebuild"])
         self.assertFalse(wall["needs_rebuild"])
         self.assertEqual(rows[2]["value"], -1.5)
+
+    def test_table_reports_sheet_internal_feeds(self):
+        """A parameter another parameter's FORMULA uses shows as its feed — the
+        sheet-internal dependents an object-binding count cannot see."""
+        p = self.sheet()
+        p.set("wall_t", 2.0)
+        p.set("outer_t", "=wall_t + 1.5 mm")
+        self.doc.recompute()
+        rows = {r["name"]: r for r in p.table()}
+        self.assertEqual(rows["wall_t"]["feeds"], ["outer_t"])
+        self.assertEqual(rows["outer_t"]["feeds"], [])
+        self.assertEqual(rows["outer_t"]["value"], 3.5)
 
     def test_bound_count_uses_word_boundaries(self):
         p = self.sheet()
