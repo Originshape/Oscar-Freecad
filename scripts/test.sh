@@ -32,8 +32,14 @@ sandbox() {   # a fresh FreeCAD user home with the addon linked in; prints its p
   echo "$scr"
 }
 use() {
-  export FREECAD_USER_HOME="$1/fchome" OSCAR_AI_SETTINGS="$1/settings.json" OSCAR_PROJECTS_DIR="$1/projects"
-  export OSCAR_LOG_DIR="$1/logs" OSCAR_CACHE_DIR="$1/cache" OSCAR_DOWNLOAD_DIR="$1/downloads"
+  # the sandbox locations cross into Windows-native FreeCAD as ENV VARS (no MSYS argv
+  # conversion): POSIX spellings (/tmp/...) reach Python as-is while the engine writes
+  # the Windows spelling of the same directory, so tests comparing paths against the
+  # env value see a mismatch. cygpath -w (C:\...) is the native form both sides then
+  # share; unchanged on macOS/Linux/CI where the sandbox path is already native.
+  local loc; loc="$(cygpath -w "$1" 2>/dev/null || echo "$1")"
+  export FREECAD_USER_HOME="$loc\\fchome" OSCAR_AI_SETTINGS="$loc\\settings.json" OSCAR_PROJECTS_DIR="$loc\\projects"
+  export OSCAR_LOG_DIR="$loc\\logs" OSCAR_CACHE_DIR="$loc\\cache" OSCAR_DOWNLOAD_DIR="$loc\\downloads"
   # model-written scripts are off by default and asked about per call; the suite (and the GUI smoke test) runs them unasked
   export OSCAR_ALLOW_CODE=1
   # no daily "is there a newer Oscar?" request to the OriginShape server from a test run
@@ -41,8 +47,14 @@ use() {
   # no AI model settings sync started by the panel or the dialog (its own tests run it against the fake server)
   export OSCAR_SETTINGS_SYNC=0
 }
+# a path the runner's Python can open on every platform: Git Bash hands Windows binaries
+# POSIX-style paths (/d/...) which open() cannot resolve, and a path embedded in the -c
+# string gets no MSYS argv conversion — cygpath -m (D:/...) when available, unchanged on
+# macOS/Linux/CI where $TESTS is already native
+TESTS_RUN="$(cygpath -m "$TESTS" 2>/dev/null || echo "$TESTS")"
+RUN_RECIPE="import sys; sys.argv=['run.py']; __file__='$TESTS_RUN/run.py'; exec(open(__file__, encoding='utf-8').read())"
 run_py() {    # run tests/run.py under freecadcmd with OSCAR_TEST_MODULES already set
-  "$FREECADCMD" -c "import sys; sys.argv=['run.py']; __file__='$TESTS/run.py'; exec(open(__file__, encoding='utf-8').read())"
+  "$FREECADCMD" -c "$RUN_RECIPE"
 }
 
 if [ "$MODE" = gui ]; then
@@ -78,24 +90,45 @@ fi
 if [ $# -gt 0 ]; then MODULES=("$@"); else
   MODULES=(); for f in "$TESTS"/test_*.py; do MODULES+=("$(basename "$f" .py)"); done
 fi
-FAILED=(); TOTAL=0
+# Fail-fast budgets (override per invocation): one test may take up to OSCAR_TEST_TIMEOUT
+# seconds before the in-process watchdog names it and kills the run (exit 4); one MODULE may
+# take up to OSCAR_MODULE_TIMEOUT seconds of wall clock before GNU timeout kills the process
+# (124/137) — that catches hangs the watchdog cannot see (native code holding the interpreter
+# lock, or a hang before the first test). A sweep can no longer stall indefinitely.
+export OSCAR_TEST_TIMEOUT="${OSCAR_TEST_TIMEOUT:-600}"
+MODULE_TIMEOUT="${OSCAR_MODULE_TIMEOUT:-1800}"
+TIMEOUTED=(); FAILED=(); TOTAL=0
 for m in "${MODULES[@]}"; do
   SCR="$(sandbox)"; use "$SCR"
   export OSCAR_TEST_MODULES="$m"
-  OUT="$(run_py 2>&1)"; CODE=$?
+  if command -v timeout >/dev/null 2>&1; then
+    OUT="$(timeout --kill-after=15 "$MODULE_TIMEOUT" "$FREECADCMD" -c "$RUN_RECIPE" 2>&1)"; CODE=$?
+  else
+    OUT="$(run_py 2>&1)"; CODE=$?
+  fi
   # not anchored at the line start: FreeCAD's progress output (stdout, no newline) can precede it on the same line
   LINE="$(printf '%s\n' "$OUT" | grep -oE 'OSCAR_TESTS: ran [0-9]+.*' | tail -n 1)"
+  TIMEOUT_LINE="$(printf '%s\n' "$OUT" | grep -oE 'OSCAR_TESTS: TIMEOUT: .*' | tail -n 1)"
   N="$(printf '%s' "$LINE" | sed -E 's/.*ran ([0-9]+).*/\1/')"; TOTAL=$((TOTAL + ${N:-0}))
-  printf '%-40s %s\n' "$m" "${LINE#OSCAR_TESTS: }"
+  # status vocabulary: PASS / FAIL / TIMEOUT / BLOCKED (2: nothing collected, 3: environment
+  # guard refused — never a product defect; 124/137: the outer budget killed the module)
+  case "$CODE" in
+    0)   STATUS=PASS ;;
+    2|3) STATUS=BLOCKED ;;
+    4|124|137) STATUS=TIMEOUT ;;
+    *)   STATUS=FAIL ;;
+  esac
+  printf '%-40s %-8s %s\n' "$m" "$STATUS" "${LINE#OSCAR_TESTS: }"
+  [ -n "$TIMEOUT_LINE" ] && printf '%s\n' "$TIMEOUT_LINE"
   # a failed module prints its COMPLETE captured output: the old FAIL:/ERROR: header grep hid the
   # tracebacks (unittest prints them inside the captured stream), which made CI failures
   # un-diagnosable from the logs alone. Successful modules stay one summary line.
   if [ "$CODE" -ne 0 ]; then
-    FAILED+=("$m")
-    printf '===== %s FAILED (exit %s) — full captured output =====\n' "$m" "$CODE"
+    case "$STATUS" in TIMEOUT) TIMEOUTED+=("$m") ;; *) FAILED+=("$m") ;; esac
+    printf '===== %s %s (exit %s) — full captured output =====\n' "$m" "$STATUS" "$CODE"
     printf '%s\n' "$OUT"
   fi
   [ "${OSCAR_TEST_KEEP:-0}" = 1 ] || rm -rf "$SCR"
 done
-echo "OSCAR_TESTS_TOTAL: $TOTAL tests in ${#MODULES[@]} modules; failed modules: ${FAILED[*]:-none}"
-[ ${#FAILED[@]} -eq 0 ]
+echo "OSCAR_TESTS_TOTAL: $TOTAL tests in ${#MODULES[@]} modules; failed modules: ${FAILED[*]:-none}; timeout modules: ${TIMEOUTED[*]:-none} (budgets: test ${OSCAR_TEST_TIMEOUT}s, module ${MODULE_TIMEOUT}s)"
+[ ${#FAILED[@]} -eq 0 ] && [ ${#TIMEOUTED[@]} -eq 0 ]
