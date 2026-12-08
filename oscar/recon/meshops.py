@@ -22,6 +22,15 @@ against explicit, scale-aware rules (K1 sigma + mean edge), and the operation is
 REJECTED (the trial copy is discarded — the mesh keeps the last good state), NEEDS_REVIEW, or
 FAILED. The output being closed or having fewer defects is never itself a reason to accept.
 
+``recommend`` (M5) turns a diagnosis into what may be done about it: one item per applicable
+kernel repair in one of five classes — safe automatic, conditional, user approval required —
+plus the manual actions and what FreeCAD cannot do; a healthy mesh is skipped with the reason
+said. The class comes from what each operation was MEASURED to do on FreeCAD 1.1.4
+(``_MEASURED_EFFECT``): ``removeNonManifolds``, ``fixSelfIntersections`` and ``removeComponents``
+repair by DELETING facets, so they never run unasked. ``repair`` records whether it SUCCEEDED
+from the re-diagnosis (never from an operation having returned), the quality verdict of the
+repaired mesh, and a checkpoint (the state before and after, bound to the mesh digests).
+
 Synthetic geometry: facets a fillupHoles added are identified by coordinate-keyed set
 difference and recorded per operation (with parameters and the before/after measurements), and
 registered as an in-mesh segment (``addSegment``) for THIS session. LIMITATION (verified):
@@ -44,11 +53,15 @@ SAFE_OPERATIONS = ("harmonizeNormals", "fixIndices", "removeDuplicatedPoints",
                    "removeDuplicatedFacets", "fixDegenerations")
 GATED_OPERATIONS = ("fillupHoles", "removeNonManifolds", "fixSelfIntersections",
                     "removeFoldsOnSurface")
-ALL_OPERATIONS = SAFE_OPERATIONS + GATED_OPERATIONS
 
 # ---- diagnostic limits (documented, configurable; all scale-aware where they judge geometry)
 MAX_INTERSECTION_PAIRS = 50       # pairs listed per report; the COUNT is always complete
-MAX_SELF_INTERSECTION_FACETS = 1_500  # laptop profile: bound the OCC pair search on the GUI thread
+# Measured on FreeCAD 1.1.4 (2026-12-01, read-only ``getSelfIntersections``): 0.016 s at 1,734
+# facets, 0.115 s at 5,458 (the owner's Base.STL — 7 pairs), 0.066 s at 7,232 and 0.393 s at
+# 29,472 facets. The former limit of 1,500 skipped the check on every real scan, so the owner's
+# part reported "skipped" while it carried confirmed self-intersecting facets. Above this bound
+# the check is still skipped — and said so — rather than blocking the GUI thread.
+MAX_SELF_INTERSECTION_FACETS = 150_000
 MAX_COMPONENT_DETAILS = 16        # per-component copies only for few components …
 MAX_DETAIL_FACETS = 200_000       # … and small meshes; otherwise the count only (read-only)
 MAX_LOOPS_LISTED = 20             # loops listed per report; counts are complete
@@ -71,6 +84,24 @@ FILL_ARG_EDGES = 1.5              # fillupHoles max-edge argument = 1.5·mean_ed
                                   # 20 mm box — Stage-1 probe)
 FILL_MAX_EDGES = 8                # G6: a fillable loop is TINY (<= 8 edges) and flat —
                                   # everything else is never auto-filled (missing_region)
+
+# ---- the recommendation vocabulary (M5): what may be done about each defect class, decided from
+# measured behaviour of the FreeCAD 1.1.4 kernel on synthetic meshes (2026-12-01, probes in
+# D:\tmp\mp-audit\audit3\fc_repair_behaviour.txt), never from a docstring
+RECOMMEND_CLASSES = ("safe_automatic", "conditional", "user_approval_required", "manual",
+                     "unsupported")
+# what each kernel operation was MEASURED to do to the geometry it repairs
+_MEASURED_EFFECT = {
+    "harmonizeNormals": "re-winds reversed facets in place (volume restored exactly)",
+    "fixIndices": "repairs neighbour indices; touches no coordinates",
+    "removeDuplicatedPoints": "merges points that share coordinates",
+    "removeDuplicatedFacets": "deletes a repeated facet (volume restored exactly)",
+    "fixDegenerations": "deletes zero-area facets (the mesh is otherwise unchanged)",
+    "fillupHoles": "adds flat facets over a hole (SYNTHETIC surface, recorded as such)",
+    "removeNonManifolds": "DELETES the facets that make an edge non-manifold (a flap is lost)",
+    "fixSelfIntersections": "DELETES the intersecting facets (their surface is lost)",
+    "removeFoldsOnSurface": "collapses folds by moving/deleting facets (no read-only detector)",
+}
 
 
 def _flags(mesh, *, check_self_intersections=True) -> dict:
@@ -218,12 +249,6 @@ def _facet_quality_arrays(pts, fac) -> dict:
     return out
 
 
-def facet_quality(mesh) -> dict:
-    """Scale-aware facet defect counts for a mesh (see ``_facet_quality_arrays``)."""
-    pts, fac = _arrays(mesh)
-    return _facet_quality_arrays(pts, fac)
-
-
 def _components_detail(mesh, facets: int):
     """Read-only component count always; per-component copies only for few/small meshes."""
     try:
@@ -312,6 +337,10 @@ def diagnose(mesh) -> dict:
         warnings.append(f"{bnd['junctions']} boundary junction vertex/vertices (>2 boundary "
                         "edges): loop/chain counts there are conservative")
     out.update(_facet_quality_arrays(pts, fac))
+    # a non-manifold EDGE is an edge three or more facets share; the kernel only answers the
+    # boolean ``hasNonManifolds`` (edges and points together), the count comes from the topology
+    _, _edge_use = _edge_face_counts(fac)
+    out["nonmanifold_edges"] = int((_edge_use >= 3).sum())
     out["self_intersection_pairs_count"] = intersection_count
     if intersection_pairs is not None:
         out["self_intersection_pairs"] = [((int(p[0]), int(p[1]))) for p in
@@ -331,6 +360,30 @@ def diagnose(mesh) -> dict:
         out["degenerate_facets"] = facets - degen["facets"]
     else:
         out["degenerate_facets"] = None
+    # read-only kernel integrity queries (FreeCAD 1.1.4: each is a question, nothing is repaired
+    # here). A query this kernel cannot answer stays None and is listed — never reported as "fine".
+    for key, name in (("invalid_points", "hasInvalidPoints"),
+                      ("invalid_neighbourhood", "hasInvalidNeighbourhood"),
+                      ("corrupted_facets", "hasCorruptedFacets"),
+                      ("facets_out_of_range", "hasFacetsOutOfRange"),
+                      ("points_out_of_range", "hasPointsOutOfRange")):
+        try:
+            out[key] = bool(getattr(mesh, name)())
+        except Exception:  # noqa: BLE001
+            out[key] = None
+            limitations.append(f"{key} could not be queried on this kernel")
+    try:
+        out["misoriented_facets"] = int(mesh.countNonUniformOrientedFacets())
+    except Exception:  # noqa: BLE001
+        out["misoriented_facets"] = None
+    if out["nonmanifold_edges"]:
+        warnings.append(f"{out['nonmanifold_edges']} non-manifold edge(s): three or more facets "
+                        "share them")
+    if base["self_intersections"] and intersection_count:
+        warnings.append(f"{intersection_count} confirmed self-intersecting facet pair(s)")
+    if any(out.get(k) for k in ("invalid_points", "invalid_neighbourhood", "corrupted_facets",
+                                "facets_out_of_range", "points_out_of_range")):
+        warnings.append("the mesh has corrupt data (invalid points, facets or indices)")
     if not base["closed"] and bnd["edges"]:
         warnings.append("open mesh: boundary loops are geometry information, not "
                         "automatically defects")
@@ -339,15 +392,156 @@ def diagnose(mesh) -> dict:
     return out
 
 
-def _duplicate_facet_count(mesh) -> int:
-    probe = mesh.copy()
+# ------------------------------------------------------------------ M5: the recommendation
+
+
+def _defect_present(diag: dict, op: str) -> bool:
+    """Is the defect ``op`` addresses present in a diagnosis? (None = not queried → not claimed.)"""
+    return {
+        "harmonizeNormals": bool(diag.get("inconsistent_normals") or diag.get("misoriented_facets")),
+        "fixIndices": bool(diag.get("facets_out_of_range") or diag.get("points_out_of_range")
+                           or diag.get("invalid_neighbourhood")),
+        "removeDuplicatedPoints": bool(diag.get("duplicate_points")),
+        "removeDuplicatedFacets": bool(diag.get("duplicate_facets")),
+        "fixDegenerations": bool(diag.get("degenerate_facets")),
+        "removeNonManifolds": bool(diag.get("non_manifold") or diag.get("nonmanifold_edges")),
+        "fixSelfIntersections": diag.get("self_intersections") is True,
+        "fillupHoles": bool(diag.get("boundary_edges")),
+        "removeFoldsOnSurface": False,          # no read-only detector: never claimed either way
+    }.get(op, False)
+
+
+def recommend(diag: dict, mean_edge=None) -> dict:
+    """M5: what may be done about what ``diagnose`` found — one item per applicable kernel repair,
+    each in one of ``RECOMMEND_CLASSES``, plus the actions a person must take and what FreeCAD
+    cannot do. A healthy mesh gets ``healthy`` True with the explicit reason why nothing is to be
+    done (the caller then skips repair and says so). The class of every operation comes from what it
+    was MEASURED to do to the geometry (``_MEASURED_EFFECT``): an operation that deletes surface or
+    invents it never runs unasked. Read-only: nothing here touches a mesh."""
+    items, manual, unsupported = [], [], []
+
+    def add(op, cls, reason):
+        items.append({"operation": op, "class": cls, "reason": reason,
+                      "effect": _MEASURED_EFFECT.get(op, ""),
+                      "spec": _predicted_spec(op, mean_edge)})
+
+    mis = diag.get("misoriented_facets")
+    if diag.get("inconsistent_normals") or mis:
+        add("harmonizeNormals", "safe_automatic",
+            f"{mis if mis else 'some'} facet(s) wound against their neighbours")
+    if diag.get("facets_out_of_range") or diag.get("points_out_of_range") \
+            or diag.get("invalid_neighbourhood"):
+        add("fixIndices", "safe_automatic", "facet or point indices out of range, or a broken "
+                                             "neighbourhood")
+    if diag.get("duplicate_points"):
+        add("removeDuplicatedPoints", "safe_automatic",
+            f"{diag['duplicate_points']} duplicated point(s)")
+    if diag.get("duplicate_facets"):
+        add("removeDuplicatedFacets", "safe_automatic",
+            f"{diag['duplicate_facets']} duplicated facet(s)")
+    if diag.get("degenerate_facets"):
+        add("fixDegenerations", "safe_automatic",
+            f"{diag['degenerate_facets']} degenerate (zero-area) facet(s)")
+    if diag.get("non_manifold") or diag.get("nonmanifold_edges"):
+        add("removeNonManifolds", "user_approval_required",
+            f"{diag.get('nonmanifold_edges') or 'some'} non-manifold edge(s) — the repair deletes "
+            "the facets on them, so the surface they carry is lost")
+    if diag.get("self_intersections") is True:
+        add("fixSelfIntersections", "user_approval_required",
+            f"{diag.get('self_intersection_pairs_count') or 'some'} self-intersecting facet "
+            "pair(s) — the repair deletes the intersecting facets")
+    if diag.get("boundary_edges"):
+        add("fillupHoles", "conditional",
+            f"{diag.get('boundary_loops') or 0} boundary loop(s), "
+            f"{diag.get('open_chains') or 0} open chain(s): only tiny (<= 8-edge) flat pinholes "
+            "are ever filled, and only after approval; every other opening is left as it is and "
+            "recorded as a missing region")
+        if diag.get("boundary_loops"):
+            manual.append("a large or non-flat opening cannot be closed without inventing surface: "
+                          "rescan that region or supply a patched mesh")
+            unsupported.append("closing a large or curved dropout natively (FreeCAD fills a hole "
+                               "with a flat patch only)")
+        if diag.get("open_chains"):
+            manual.append("open boundary chains (a torn scan): rescan or stitch the tear")
+    if (diag.get("components") or 1) > 1:
+        manual.append(f"{diag['components']} separate component(s) in the mesh: nothing is deleted "
+                      "unasked; remove a junk component in a mesh editor, or keep it")
+    if any(diag.get(k) for k in ("invalid_points", "corrupted_facets")):
+        manual.append("the mesh carries invalid points (NaN) or corrupt facets: re-export the "
+                      "scan from its source")
+    if diag.get("sliver_facets") or diag.get("small_facets"):
+        unsupported.append("folds on the surface: FreeCAD 1.1.4 has no read-only detector for "
+                           "them (removeFoldsOnSurface exists but runs only after a person saw one)")
+    classes = {i["operation"]: i["class"] for i in items}
+    healthy = not items and not manual
+    return {"healthy": healthy,
+            "skip_reason": ("no defect class FreeCAD can see was detected: the mesh is reported "
+                            "closed, consistently wound, free of non-manifold edges, "
+                            "self-intersections, duplicates and degenerate facets" if healthy else None),
+            "items": items, "manual": manual, "unsupported": unsupported, "classes": classes,
+            "needs_approval": sorted(i["operation"] for i in items
+                                     if i["class"] in ("user_approval_required", "conditional")),
+            "safe": sorted(i["operation"] for i in items if i["class"] == "safe_automatic")}
+
+
+def _repair_success(before: dict, after: dict, validation: list, recommendation_after: dict) -> tuple:
+    """M7: whether the repair SUCCEEDED, judged from the re-diagnosis — never from an operation
+    having returned without an exception. Every executed operation must have been ACCEPTED, every
+    defect an executed operation addresses must be gone in ``after``, and no defect an AUTOMATIC
+    repair addresses may remain. An operation that still needs a person's approval does not make
+    the repair a failure: it is reported separately as pending. Returns ``(success, reasons)``; a
+    repair with nothing to do is a success and says so."""
+    reasons = []
+    targeted = []
+    for rec in validation:
+        op = rec.get("operation")
+        if rec.get("verdict") in ("REJECTED", "FAILED"):
+            reasons.append(f"{op} was {rec['verdict']}: " + "; ".join(rec.get("reasons") or [])[:200])
+        elif rec.get("verdict") == "SKIPPED":
+            continue
+        elif _defect_present(before, op):
+            targeted.append(op)
+    for op in targeted:
+        if _defect_present(after, op):
+            reasons.append(f"{op} ran but left its defect in the mesh (re-diagnosed: "
+                           f"{_defect_evidence(after, op)})")
+    for item in (recommendation_after or {}).get("items") or []:
+        if item.get("class") == "safe_automatic":
+            reasons.append(f"{item['operation']} still applies after the repair: "
+                           f"{item.get('reason')}")
+    if reasons:
+        return False, reasons
+    if not targeted:
+        return True, ["nothing to repair: no executed operation addressed a detected defect"]
+    return True, [f"{', '.join(targeted)} verified by re-diagnosis"]
+
+
+def _defect_evidence(diag: dict, op: str) -> dict:
+    keys = {"harmonizeNormals": ("inconsistent_normals", "misoriented_facets"),
+            "fixIndices": ("facets_out_of_range", "points_out_of_range", "invalid_neighbourhood"),
+            "removeDuplicatedPoints": ("duplicate_points",),
+            "removeDuplicatedFacets": ("duplicate_facets",),
+            "fixDegenerations": ("degenerate_facets",),
+            "removeNonManifolds": ("non_manifold", "nonmanifold_edges"),
+            "fixSelfIntersections": ("self_intersections", "self_intersection_pairs_count"),
+            "fillupHoles": ("boundary_edges", "boundary_loops", "open_chains")}.get(op, ())
+    return {k: diag.get(k) for k in keys}
+
+
+def _requality(mesh, est) -> dict:
+    """M7: the scan-quality verdict AFTER repair (the same G5 report that gates the outcome)."""
     try:
-        probe.removeDuplicatedPoints()
-        before = int(probe.CountFacets)
-        probe.removeDuplicatedFacets()
-        return before - int(probe.CountFacets)
-    except Exception:  # noqa: BLE001
-        return 0
+        from .quality import scan_quality
+
+        report = scan_quality(mesh, est=est)
+        readiness = dict(report.get("readiness") or {})
+        comp = report.get("completeness") or {}
+        return {"readiness": readiness.get("verdict"), "reasons": readiness.get("reasons") or [],
+                "notes": readiness.get("notes") or [],
+                "boundary_loops": comp.get("boundary_loops"),
+                "open_chains": comp.get("open_chains")}
+    except Exception:  # noqa: BLE001 - the re-quality is evidence, never a blocker
+        return {"readiness": None, "reasons": ["scan quality could not be re-evaluated"]}
 
 
 # ------------------------------------------------------------------ K2-B: repair validation
@@ -366,6 +560,13 @@ def _snapshot(mesh) -> dict:
     except Exception:  # noqa: BLE001
         pass
     if mesh.isSolid():
+        # the volume of a mesh with facets wound against their neighbours is NOT the enclosed
+        # volume (measured 2026-12-01: one reversed facet of a 10 mm cube reads 666.7 instead of
+        # 1000 mm³): it is recorded, and the transition validation does not compare it
+        try:
+            snap["miswound"] = bool(mesh.hasNonUniformOrientedFacets())
+        except Exception:  # noqa: BLE001
+            snap["miswound"] = False
         snap["volume_mm3"] = float(mesh.Volume)
     return snap
 
@@ -393,6 +594,16 @@ def _validate_transition(op, before, after, sigma, mean_edge):
     edge = max(mean_edge or 0.0, 1e-9)
     reject = False
     review = False
+    # An operation that DELETES facets (removeNonManifolds, fixSelfIntersections, …) changes the
+    # bbox, the area and the volume by exactly the extent of what it removed. When every removed
+    # facet was itself a defective one (``_removed_facets_explained``), those changes are the
+    # defect's own and are not damage: the strict rules below are skipped for them and said so.
+    removal = before.get("_explained_removal") or {}
+    explained = bool(removal.get("removed")) and not removal.get("unexplained")
+    if explained:
+        reasons.append(f"removed {removal['removed']} defective facet(s) "
+                       f"({removal.get('how', 'verified against the defect')}) — bbox, area and "
+                       "volume changed by their extent only")
     # geometry must not move (all supported ops except none: fills add, they do not slide)
     if before["points"]:
         if after["points"] < 4 or after["facets"] < 4:
@@ -400,7 +611,7 @@ def _validate_transition(op, before, after, sigma, mean_edge):
             reject = True
     for i, axis in enumerate("xyz"):
         d = abs(after["size_mm"][i] - before["size_mm"][i])
-        if d > max(scale, 1e-6 * diag):
+        if d > max(scale, 1e-6 * diag) and not explained:
             reasons.append(f"bbox {axis} changed by {d:.4f} mm")
             reject = True
     if before.get("components") is not None and after.get("components") is not None:
@@ -426,14 +637,19 @@ def _validate_transition(op, before, after, sigma, mean_edge):
             reasons.append(f"fill added {a1 - a0:.1f} mm² — more than the closed loops can "
                            f"explain (isoperimetric cap {cap:.1f} mm²)")
             reject = True
-    elif abs(a1 - a0) > AREA_REJECT_REL * a0:
+    elif abs(a1 - a0) > AREA_REJECT_REL * a0 and not explained:
         reasons.append(f"area changed {a0:.3f}→{a1:.3f} mm² "
                        f"({100 * (a1 - a0) / a0:+.2f}%)")
         reject = True
-    elif abs(a1 - a0) > area_review:
+    elif abs(a1 - a0) > area_review and not explained:
         reasons.append(f"area changed {100 * (a1 - a0) / a0:+.2f}% beyond the noise band")
         review = True
-    if op != "fillupHoles" and "volume_mm3" in before and "volume_mm3" in after:
+    if op == "harmonizeNormals" and before.get("miswound"):
+        # the repair restores the winding; the volume it "changes" was computed from facets that
+        # pointed the wrong way — it is not evidence of damage, so it is not compared
+        reasons.append("volume not compared (facets were wound against their neighbours before "
+                       "the repair: that volume was meaningless)")
+    elif op != "fillupHoles" and "volume_mm3" in before and "volume_mm3" in after and not explained:
         v0, v1 = before["volume_mm3"], after["volume_mm3"]
         if abs(v1 - v0) > VOLUME_REJECT_REL * abs(v0):
             reasons.append(f"volume changed {v0:.3f}→{v1:.3f} mm³ "
@@ -442,7 +658,7 @@ def _validate_transition(op, before, after, sigma, mean_edge):
         elif abs(v1 - v0) > max(VOLUME_REVIEW_REL * abs(v0), 3.0 * scale * a0):
             reasons.append("volume moved beyond the noise band")
             review = True
-    else:
+    elif not explained:
         reasons.append("volume not compared (open mesh before or after — volume would be "
                        "meaningless)")
     if after["boundary_loops"] > before["boundary_loops"] or \
@@ -489,6 +705,80 @@ def _synthetic_facets(before_mesh, after_mesh):
     rows = tri.reshape(len(fa), -1)
     mask = np.array([tuple(r) not in before_keys for r in rows], dtype=bool)
     return np.nonzero(mask)[0].tolist()
+
+
+def _facet_key(pts, facet):
+    """A facet as its three vertex coordinates, rounded and sorted (renumbering-safe identity)."""
+    tri = np.round(np.asarray(pts)[np.asarray(facet)], 5)
+    order = np.lexsort((tri[:, 2], tri[:, 1], tri[:, 0]))
+    return tuple(map(tuple, tri[order]))
+
+
+def _removed_facets_explained(op, before_mesh, after_mesh) -> dict:
+    """For an operation that DELETES facets: how many facets it removed, and how many of those were
+    NOT defective facets of the kind this operation addresses (0 = every removal is explained by
+    the defect itself). The evidence is read from the mesh before the operation: a zero-area facet
+    for ``fixDegenerations``, a repeated facet for ``removeDuplicatedFacets``, a facet on an edge
+    three or more facets share for ``removeNonManifolds``, a facet of a confirmed intersecting pair
+    for ``fixSelfIntersections``. Anything else is unexplained — and the strict validation rules
+    then apply to it."""
+    if op not in ("removeNonManifolds", "fixSelfIntersections", "fixDegenerations",
+                  "removeDuplicatedFacets"):
+        return {"removed": 0, "unexplained": 0}
+    from collections import Counter
+
+    pts_b, fac_b = _arrays(before_mesh)
+    pts_a, fac_a = _arrays(after_mesh)
+    count_b = Counter(_facet_key(pts_b, f) for f in fac_b)
+    count_a = Counter(_facet_key(pts_a, f) for f in fac_a)
+    removed = []
+    for key, n in count_b.items():
+        gone = n - count_a.get(key, 0)
+        if gone > 0:
+            removed.extend([key] * gone)
+    if not removed:
+        return {"removed": 0, "unexplained": 0}
+    if op == "removeDuplicatedFacets":
+        # a key is removed only when it occurred more than once: the removed copies ARE the repeats
+        return {"removed": len(removed), "unexplained": 0,
+                "how": "each was a repeated facet"}
+    if op == "fixDegenerations":
+        bad = 0
+        for key in removed:
+            a, b, c = (np.asarray(v, dtype=float) for v in key)
+            area2 = float(np.linalg.norm(np.cross(b - a, c - a)))
+            longest = max(float(np.linalg.norm(b - a)), float(np.linalg.norm(c - b)),
+                          float(np.linalg.norm(a - c)), 1e-12)
+            if area2 > 1e-9 * longest * longest:
+                bad += 1
+        return {"removed": len(removed), "unexplained": bad, "how": "each had zero area"}
+    # index-based evidence: map the rounded coordinates back to the facet list before the operation
+    index_of = {_facet_key(pts_b, f): i for i, f in enumerate(fac_b)}
+    if op == "removeNonManifolds":
+        edges, counts = _edge_face_counts(fac_b)
+        shared = {tuple(int(v) for v in e) for e, n in zip(edges, counts) if n >= 3}
+        bad = 0
+        for key in removed:
+            i = index_of.get(key)
+            if i is None:
+                bad += 1
+                continue
+            a, b, c = (int(v) for v in fac_b[i])
+            if not any(tuple(sorted(e)) in shared for e in ((a, b), (b, c), (c, a))):
+                bad += 1
+        return {"removed": len(removed), "unexplained": bad,
+                "how": "each lay on an edge three or more facets share"}
+    # fixSelfIntersections: the kernel's confirmed pairs before the operation
+    try:
+        pairs = before_mesh.getSelfIntersections() or ()
+    except Exception:  # noqa: BLE001 - without the evidence nothing is explained
+        pairs = None
+    if pairs is None:
+        return {"removed": len(removed), "unexplained": len(removed)}
+    offending = {int(p[k]) for p in pairs for k in (0, 1)}
+    bad = sum(1 for key in removed if index_of.get(key) not in offending)
+    return {"removed": len(removed), "unexplained": bad,
+            "how": "each was one of the confirmed self-intersecting facets"}
 
 
 def _apply_op(mesh, op, mean_edge=None) -> dict:
@@ -565,7 +855,7 @@ def _fill_policy(mesh, sigma):
     return fillable, missing, loops
 
 
-def repair(mesh, authorized: "tuple | list" = ()) -> dict:
+def repair(mesh, authorized: "tuple | list" = (), pause=None) -> dict:
     """Repair a COPY of ``mesh``, one validated operation at a time.
 
     Safe operations always run; the gated, geometry-altering operations run only when named
@@ -591,6 +881,8 @@ def repair(mesh, authorized: "tuple | list" = ()) -> dict:
         sigma, mean_edge = est["sigma_mm"], est["mean_edge_mm"]
     except Exception:  # noqa: BLE001 - validation degrades to edge-scale thresholds
         est, sigma, mean_edge = {}, None, None
+    recommendation = recommend(before, mean_edge)      # M5: decided before anything runs
+    source_digest = provenance.mesh_digest(mesh)
     work = mesh.copy()
     actions: list[dict] = []
     validation: list[dict] = []
@@ -600,6 +892,12 @@ def repair(mesh, authorized: "tuple | list" = ()) -> dict:
     order = list(SAFE_OPERATIONS) + [op for op in GATED_OPERATIONS if op in set(authorized)]
     refused.extend(op for op in GATED_OPERATIONS if op not in set(authorized))
     for op in order:
+        if pause is not None:
+            # P0-b (2026-12-04 brief): between the independent operation trials — each trial is
+            # self-contained (its own copy, its own accept/reject), so this is a safe boundary:
+            # the cooperative task's breathe hands the event loop back and raises TaskCancelled
+            # when the caller gave up.
+            pause()
         start = (int(work.CountFacets), int(work.CountPoints))
         fill_policy = None
         if op == "fillupHoles":
@@ -647,6 +945,10 @@ def repair(mesh, authorized: "tuple | list" = ()) -> dict:
         snap_a = _snapshot(trial)
         pts_b, _ = _arrays(work)
         pts_a, _ = _arrays(trial)
+        try:
+            snap_b["_explained_removal"] = _removed_facets_explained(op, work, trial)
+        except Exception:  # noqa: BLE001 - without the evidence the strict rules apply
+            snap_b["_explained_removal"] = {"removed": 0, "unexplained": 0}
         if op == "fillupHoles":
             # fills may ADD vertices; the originals must still be there (before→after)
             disp = _displacement(pts_b, pts_a)
@@ -722,6 +1024,11 @@ def repair(mesh, authorized: "tuple | list" = ()) -> dict:
     if not after["closed"]:
         unresolved["not_closed"] = True
     ledger["mesh_digest"] = provenance.mesh_digest(work)   # complete-verification tier (H1)
+    # M7: success is judged from the re-diagnosis and the verdicts, never from "no exception"
+    after_recommendation = recommend(after, mean_edge)
+    success, success_reasons = _repair_success(before, after, validation, after_recommendation)
+    executed = [a["operation"] for a in actions if a.get("verdict") not in ("SKIPPED",)
+                and not a.get("error")]
     return {"mesh": work, "actions": actions, "before": before, "after": after,
             "resolved": resolved, "unresolved": unresolved, "refused": refused,
             "refused_specs": {op: _predicted_spec(op, mean_edge) for op in refused},
@@ -731,4 +1038,22 @@ def repair(mesh, authorized: "tuple | list" = ()) -> dict:
             "provenance_verification": provenance.verify_against_mesh(ledger, work),
             "quality": {"sigma_mm": sigma, "mean_edge_mm": mean_edge,
                         **({"note": "sigma estimation failed — edge-scale thresholds only"}
-                           if sigma is None else {})}}
+                           if sigma is None else {})},
+            # M5: what was recommended before, and what remains after
+            "recommendation": recommendation,
+            "recommendation_after": after_recommendation,
+            # M7: the quality verdict of the repaired mesh (the report that gates the outcome)
+            "quality_after": _requality(work, est if sigma is not None else None),
+            "success": bool(success), "success_reasons": success_reasons,
+            # what still needs a person's decision (an approval-gated repair that was not authorized)
+            "pending_approval": list(after_recommendation.get("needs_approval") or []),
+            # M8: the checkpoint record — the state before and after, bound to the two digests, so
+            # the repair can be compared with, or undone back to, the source at any time
+            "checkpoint": {"source_digest": source_digest,
+                           "working_digest": ledger["mesh_digest"],
+                           "changed": ledger["mesh_digest"] != source_digest,
+                           "authorized": sorted(set(authorized) or ()),
+                           "executed": executed,
+                           "verdicts": {a["operation"]: a.get("verdict") for a in actions},
+                           "diagnostics_before": before, "diagnostics_after": after,
+                           "success": bool(success)}}

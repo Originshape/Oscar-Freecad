@@ -28,6 +28,20 @@ from . import quality as _quality
 MIN_REGION_FACETS = 2               # a 2-triangle planar side face is still a plane
 PLANE_RMS_MM = 0.05
 CYLINDER_RMS_MM = 0.30            # curved walls carry tessellation chord error into the fit
+# R-5 (route honesty): a cylinder region may be ACCEPTED as evidence at the fit tolerance
+# above, but it may only CARRY the rotational route when the fit is genuinely good. A
+# curved tube's wall also fits one full-turn cylinder — at ~0.6 mm rms on a 3 mm tube —
+# and without this gate the survey calls a bent part rotational and the revolution route
+# builds a straight cylinder the deviation rows then honestly reject. Well-fit cylinders
+# (clean tessellations ~0.01 mm rms; real scans near their noise floor) stay far below
+# this; the gate only removes fits that never were a turned part.
+CYLINDER_CLASS_RMS_MM = 0.15
+# R-6 (route honesty, the plane side): a DESIGN face covers a meaningful share of the
+# part's surface. An under-tessellated curved wall (a 3 mm tube at 1.5 mm edges) grows
+# into dozens of 3-%-each "plane" regions whose raw sum reaches the prismatic share —
+# and the survey then calls a tube a plate. Only planes of at least this share may
+# carry the prismatic route; real plates (faces 5-30 % each) are untouched.
+PLANE_CLASS_SHARE = 0.04
 HOLE_RADIUS_MM = (1.5, 20.0)
 HOLE_MIN_TURN_DEG = 300.0
 DOMINANT_NORMAL_DEG = 20.0
@@ -211,7 +225,7 @@ def survey(mesh, diag: "dict | None" = None, quality: "dict | None" = None,
         mean_n = N.mean(axis=0)
         evidence = None
         if all_keys is not None:
-            sample = [all_keys[i] for i in idx[:20]]
+            sample = [all_keys[i] for i in idx]       # every facet: repaired ones are not always the last
             evidence = _provenance.evidence_class(sample, provenance)
         normal, center, rms = _fit_plane(P)
         if rms <= plane_tol and abs(float(mean_n @ normal)) > math.cos(math.radians(DOMINANT_NORMAL_DEG)):
@@ -232,7 +246,7 @@ def survey(mesh, diag: "dict | None" = None, quality: "dict | None" = None,
                      "point": np.asarray(f["point"]).tolist(), "radius": round(f["radius"], 4),
                      "rms_mm": round(f["rms"], 5), "turn_deg": round(f["turn_deg"], 1),
                      "axial_span": round(f["axial_span"], 3),
-                     "axial_mid": round(float((P @ _canonical(f["axis"])).mean()), 4),
+                     "axial_mid": _axial_mid(P, _canonical(f["axis"])),
                      "area_mm2": round(area, 3), "facets": len(idx)}
             if evidence and evidence != "original":
                 entry["evidence"] = evidence
@@ -294,25 +308,90 @@ def survey(mesh, diag: "dict | None" = None, quality: "dict | None" = None,
 
     region_pts = {id(r): pts[fac[r["_idx"]]].reshape(-1, 3) for r in regions
                   if "_idx" in r}
-    holes = _hole_features(cylinders, regions, planes, region_pts, mesh=mesh)
+    # A cylinder wall that faces AWAY from its axis is a boss, a pin or a shaft (material
+    # inside the cylinder), not a bore: it never becomes a hole candidate — but only when
+    # the mesh's own orientation is trustworthy (a bore is never dropped on a doubt). A
+    # wall whose share sits in the middle disagrees with itself: it is recorded as an
+    # AMBIGUOUS cylinder (PART 7) and still becomes a hole candidate — the user can settle
+    # the role, and the measured reading is the default.
+    ambiguous_cylinders: list = []
+    outward = set()
+    oriented = _outward_oriented(diag, pts, fac)
+    for c in cylinders:
+        share = _away_share(c, pts, fac, normals)
+        if share is None:
+            continue                    # an unreadable wall stays a candidate, unrecorded
+        if oriented and share >= 0.8:
+            outward.add(id(c))          # a boss: skipped as a bore
+        elif 0.35 <= share <= 0.65:
+            ambiguous_cylinders.append((c, share))
+    holes = _hole_features(cylinders, regions, planes, region_pts, mesh=mesh, skip=outward)
+    # F3: match each ambiguous cylinder to the hole it became (its index into the survey);
+    # an ambiguous cylinder that did not become a hole is not asked about
+    ambiguous = []
+    for c, share in ambiguous_cylinders:
+        for hi, h in enumerate(holes):
+            # a cylinder entry carries its axis point under "point" (fit_cylinder's
+            # dict), the hole under "center" (base_hole copies the same point) --
+            # measured: reading "center" off the cylinder crashed the survey on any
+            # scan with an ambiguous wall (a helical tube was the first fixture to
+            # produce one)
+            if (abs(float(h.get("radius") or 0.0) - float(c["radius"])) <= 1e-6
+                    and float(np.linalg.norm(np.asarray(h["center"], dtype=float)
+                                             - np.asarray(c["point"], dtype=float))) <= 1e-6):
+                ambiguous.append({"hole_index": hi, "radius": round(float(c["radius"]), 3),
+                                  "center": [round(float(x), 3) for x in c["point"]],
+                                  "away_share": round(float(share), 3)})
+                break
     dressings = _dressings(regions, region_pts, pts, fac, total_area)   # G7
+    # issue #56: slots, pockets, ribs and symmetry from the measured evidence, and
+    # structured per-feature confidence on every recognized feature
+    slots = _slot_features(holes, planes, plane_tol)
+    pockets = _pocket_features(planes, region_pts, sigma_val, total_area)
+    ribs = _rib_features(planes, region_pts, sigma_val, total_area)
+    symmetry = _symmetry_features(holes, (diag or {}).get("size_mm") or [])
+    ambiguous_hole_idx = {a["hole_index"] for a in ambiguous}
+    for h_i, h in enumerate(holes):
+        h["confidence_detail"] = {"fit": h.get("confidence"), "bore": True,
+                                  "ambiguous": h_i in ambiguous_hole_idx,
+                                  "through": bool(h.get("through"))}
+    for c in cylinders:
+        c["confidence_detail"] = _recognition_confidence(
+            c.get("rms_mm"), cylinder_tol, c.get("facets"))
+    for p in planes:
+        p["confidence_detail"] = _recognition_confidence(
+            p.get("rms_mm"), plane_tol, p.get("facets"))
 
     plane_area = sum(p["area_mm2"] for p in planes)
+    # R-6: only DESIGN-SIZED planes may carry the prismatic route (see
+    # PLANE_CLASS_SHARE); the raw share stays in the coverage report.
+    class_plane_area = sum(p["area_mm2"] for p in planes
+                           if p["area_mm2"] >= PLANE_CLASS_SHARE * max(total_area, 1e-9))
     cyl_area = sum(c["area_mm2"] for c in cylinders)
+    # R-5: only well-fit cylinders may carry the rotational route (see
+    # CYLINDER_CLASS_RMS_MM); the raw share stays in the coverage report.
+    class_cyl_area = sum(c["area_mm2"] for c in cylinders
+                         if float(c.get("rms_mm") or 0.0) <= CYLINDER_CLASS_RMS_MM)
     parallel_pairs = _parallel_plane_pairs(planes)
     sphere_area = sum(r["area_mm2"] for r in regions if r["type"] == "sphere")
-    classification = _classify(diag or {}, plane_area, cyl_area, unrecognized_area,
-                               total_area, parallel_pairs, cylinders, holes,
-                               sphere_area=sphere_area)
+    classification = _classify(diag or {}, class_plane_area, class_cyl_area,
+                               unrecognized_area, total_area, parallel_pairs, cylinders,
+                               holes, sphere_area=sphere_area)
     size = (diag or {}).get("size_mm") or []
     real_holes = [h for h in holes
                   if not size or h["radius"] < 0.45 * max(min(size), 1e-9)]
     classification["evidence"]["real_holes"] = len(real_holes)
     for r in regions:
-        r.pop("_idx", None)
-    return {"regions": regions, "holes": holes,
+        # a PLANE keeps its facet indices: the planner traces a tilted face's outline from them
+        # (recon.inclined); everything else is dropped, as before
+        if r.get("type") != "plane":
+            r.pop("_idx", None)
+    return {"regions": regions, "holes": holes, "ambiguous_cylinders": ambiguous,
             "parallel_planes": parallel_pairs,
+            "slots": slots, "pockets": pockets, "ribs": ribs, "symmetry": symmetry,
             "classification": classification,
+            "protruding_cylinders": [{"radius": c["radius"], "area_mm2": c.get("area_mm2"),
+                                      "facets": c.get("facets")} for c in cylinders if id(c) in outward],
             "coverage": {"planes": round(plane_area / total_area, 3),
                          "cylinders": round(cyl_area / total_area, 3),
                          "unrecognized": round(unrecognized_area / total_area, 3)},
@@ -428,14 +507,39 @@ def _split_tangent_region(idx, pts, fac, normals, plane_tol, sigma):
                         "area_mm2": _area(chosen)})
             plane_normals.append(nrm)
         else:
-            leftover.extend(chosen)
+            # several planar faces inside one normal cluster defeat one fit over it: take each connected
+            # set of facets that is coplanar with a seed facet, through the same gates
+            pieces, rest = _coplanar_pieces(chosen, pts, fac, normals, plane_tol)
+            for piece in pieces:
+                out.append(piece)
+                plane_normals.append(np.asarray(piece["normal"], dtype=float))
+            leftover.extend(rest)
     if plane_normals:
         # planar faces tessellate with slightly non-coplanar fans (measured 1-5° median
         # turns) that glue themselves onto curved strips and poison the cylinder refits:
-        # any curved-flagged facet whose normal matches a RECOVERED plane is fan noise
-        pn = np.asarray(plane_normals, dtype=float)
-        keep = [f for f in leftover
-                if float(np.max(np.abs(normals[f] @ pn.T))) < math.cos(math.radians(10.0))]
+        # a curved-flagged facet whose normal matches a RECOVERED plane is fan noise - UNLESS it lies in
+        # that plane: then it is the plane's own facet. A planar face's corner triangles are always flagged
+        # curved here (two of a corner triangle's neighbours sit across the face's edges, so its median
+        # neighbour dihedral is the edge angle), and dropping them left every face this split rebuilt
+        # without its corners (measured: one to three edges' worth of facets per corner).
+        recovered = [r for r in out if r.get("type") == "plane" and r.get("_idx")]
+        pn = np.asarray([r["normal"] for r in recovered], dtype=float)
+        pp = np.asarray([r["point"] for r in recovered], dtype=float)
+        keep = []
+        for f in leftover:
+            # the vertices decide: a facet whose three vertices lie in a recovered plane is that plane's,
+            # whatever its own (noisy, small-triangle) normal says
+            dist = np.abs(np.einsum("mvj,mj->mv", pts[fac[f]][None, :, :] - pp[:, None, :], pn)).max(axis=1)
+            best = int(np.argmin(dist))
+            if float(dist[best]) <= plane_tol:
+                piece = recovered[best]
+                piece["_idx"].append(int(f))
+                piece["facets"] = len(piece["_idx"])
+                piece["area_mm2"] = round(float(piece["area_mm2"]) + float(_tri_areas(pts, fac, [f]).sum()), 3)
+                continue
+            if float(np.max(np.abs(normals[f] @ pn.T))) >= math.cos(math.radians(10.0)):
+                continue                     # fan noise of a planar face, as before
+            keep.append(f)
         leftover = keep
     if leftover:
         # connected components of the leftover facets (shared vertex)
@@ -469,6 +573,55 @@ def _split_tangent_region(idx, pts, fac, normals, plane_tol, sigma):
             out.extend(_extract_cylinders(chosen, pts, fac, normals, plane_tol,
                                           sigma, _area, plane_normals))
     return out
+
+
+def _coplanar_pieces(chosen, pts, fac, normals, plane_tol, min_area=25.0):
+    """G7 helper: the planar pieces of a facet cluster whose one fit over all of it failed. Several planar
+    faces whose normals lie inside the cluster's 12 deg gate end up in one cluster - two inclined walls of
+    one part (measured: wedges of 29 and 37 deg, 8.5 deg apart; two alike likewise) - and no single plane
+    fits them. Each piece is grown from a seed facet (the first not yet taken, in canonical order of the
+    facets' centroids) through shared edges to the facets that lie in the seed's plane (within
+    ``plane_tol``) and are flush with it (within 1 deg - this splitter's clean-tessellation gate, so the
+    chord of a curved strip is never taken for a plane). A piece is returned only when it passes the plane
+    gates and the area floor; every facet not taken is a leftover for the caller's cylinder refits.
+    Deterministic: the seed order and the growth are fixed."""
+    k = len(chosen)
+    cen = np.array([pts[fac[f]].mean(axis=0) for f in chosen], dtype=float)
+    order = sorted(range(k), key=lambda i: tuple(float(x) for x in np.round(cen[i], 4)))
+    neighbours = {}
+    a, b = _adjacency(fac[chosen])
+    for i, j in zip(a.tolist(), b.tolist()):
+        neighbours.setdefault(i, set()).add(j)
+        neighbours.setdefault(j, set()).add(i)
+    flush = math.cos(math.radians(1.0))
+    taken = [False] * k
+    planes, rest = [], []
+    for seed in order:
+        if taken[seed]:
+            continue
+        n0 = normals[chosen[seed]]
+        piece, stack = [seed], [seed]
+        taken[seed] = True
+        while stack:
+            for j in sorted(neighbours.get(stack.pop(), ())):
+                if not taken[j] and float(normals[chosen[j]] @ n0) >= flush \
+                        and abs(float((cen[j] - cen[seed]) @ n0)) <= plane_tol:
+                    taken[j] = True
+                    piece.append(j)
+                    stack.append(j)
+        ids = [chosen[p] for p in sorted(piece)]
+        area = float(_tri_areas(pts, fac, ids).sum())
+        normal, center, rms = _fit_plane(pts[fac[ids]].reshape(-1, 3))
+        mean_n = normals[ids].mean(axis=0)
+        if area >= min_area and rms <= plane_tol \
+                and abs(float(mean_n @ normal)) > math.cos(math.radians(DOMINANT_NORMAL_DEG)):
+            nrm = _canonical(normal)
+            planes.append({"_idx": ids, "type": "plane", "normal": nrm.tolist(),
+                           "point": center.tolist(), "rms_mm": rms, "facets": len(ids),
+                           "area_mm2": round(area, 3)})
+        else:
+            rest.extend(ids)
+    return planes, rest
 
 
 def _split_by_gaps(piece, pts, fac, *, min_facets=30, depth=3):
@@ -539,6 +692,17 @@ def _curved_subset(piece, fac, normals):
     return sorted(out)
 
 
+def _axial_mid(P, axis_c):
+    """The region's axial extent midpoint — the centre that makes
+    ``[mid - span/2, mid + span/2]`` the measured extent. (The vertex MEAN was
+    density-biased: a shared corner vertex is counted once per incident facet, so
+    dense end rings shifted the centre by up to a facet pitch — ~0.3 mm on a 1.5 mm
+    scan — mis-placing every axial interval built from it: step boundaries, hole
+    depths, band edges.)"""
+    vals = P @ axis_c
+    return round(float((vals.min() + vals.max()) / 2.0), 4)
+
+
 def _emit_cylinder(out, member, f, pts, fac, normals, _area):
     axis_c = _canonical(f["axis"])
     P = pts[fac[member]].reshape(-1, 3)
@@ -549,7 +713,7 @@ def _emit_cylinder(out, member, f, pts, fac, normals, _area):
                 "rms_mm": round(f["rms"], 5),
                 "turn_deg": round(f["turn_deg"], 1),
                 "axial_span": round(f["axial_span"], 3),
-                "axial_mid": round(float((P @ axis_c).mean()), 4),
+                "axial_mid": _axial_mid(P, axis_c),
                 "facets": len(member), "area_mm2": _area(member)})
 
 
@@ -627,7 +791,7 @@ def _extract_cylinders(chosen, pts, fac, normals, plane_tol, sigma, _area,
                         "rms_mm": round(f["rms"], 5),
                         "turn_deg": round(f["turn_deg"], 1),
                         "axial_span": round(f["axial_span"], 3),
-                        "axial_mid": round(float((P @ axis_c).mean()), 4),
+                        "axial_mid": _axial_mid(P, axis_c),
                         "facets": len(member), "area_mm2": _area(member)})
             consumed = set(member)
             remaining = [f2 for f2 in remaining if f2 not in consumed]
@@ -671,16 +835,6 @@ def _extract_cylinders(chosen, pts, fac, normals, plane_tol, sigma, _area,
             _emit_cylinder(out, piece, got["fit"], pts, fac, normals, _area)
             consumed.update(piece)
             continue
-            out.append({"_idx": piece, "type": "cylinder",
-                        "axis": axis_c.tolist(),
-                        "point": np.asarray(f["point"]).tolist(),
-                        "radius": round(f["radius"], 4),
-                        "rms_mm": round(f["rms"], 5),
-                        "turn_deg": round(f["turn_deg"], 1),
-                        "axial_span": round(f["axial_span"], 3),
-                        "axial_mid": round(float((P @ axis_c).mean()), 4),
-                        "facets": len(piece), "area_mm2": _area(piece)})
-            consumed.update(piece)
         if consumed:
             remaining = [f2 for f2 in remaining if f2 not in consumed]
     if remaining:
@@ -724,31 +878,6 @@ def _dressings(regions, region_pts, pts, fac, total_area):
         for rj in neigh:
             pairs.add((min(ri, rj), max(ri, rj)))
 
-    def shared_boundary_points(ri, rj):
-        """Rough midpoint of the shared boundary: the midpoint of ri's points that lie
-        nearest to region rj's points (a boundary midpoint is all the angle test
-        needs). P4.5: a cKDTree replaces the O(n·m) pairwise matrix — this was
-        the recognition hotspot on multi-region meshes. (Also fixes a latent
-        bug: the old mask compared argmin INDICES against a distance
-        threshold instead of the nearest distance itself.)"""
-        Pi = region_pts.get(id(regions[ri]))
-        Pj = region_pts.get(id(regions[rj]))
-        if Pi is None or Pj is None or not len(Pi) or not len(Pj):
-            return None
-        try:
-            from scipy.spatial import cKDTree
-
-            k = min(4, len(Pj))
-            dist, _ = cKDTree(Pj).query(Pi, k=k)
-            dist = np.atleast_2d(dist)
-            d1, kth = dist[:, 0], dist[:, -1]
-        except Exception:  # noqa: BLE001 - no scipy: same math, just slower
-            d = np.sqrt(((Pi[:, None, :] - Pj[None, :, :]) ** 2).sum(2))
-            d1 = d.min(axis=1)
-            kth = np.sort(d, axis=1)[:, min(3, d.shape[1] - 1)]
-        near = Pi[d1 < max(float(np.median(kth)), 1e-9) * 2.0]
-        return near if len(near) else None
-
     def junction_angle_cyl_plane(cyl, plane, boundary=None):
         """Tangency of the FITTED cylinder to the FITTED plane, as an equivalent angle:
         a cylinder is tangent to a plane exactly when the distance from its AXIS LINE to
@@ -758,7 +887,6 @@ def _dressings(regions, region_pts, pts, fac, total_area):
         methods measure mid-arc angles on genuine fillets — measured 41-90 deg)."""
         if "normal" not in plane or "axis" not in cyl:
             return None                     # no fitted surface to measure against: skip honestly
-        a = np.asarray(cyl["axis"], dtype=float)
         point = np.asarray(cyl["point"], dtype=float)
         n = np.asarray(plane["normal"], dtype=float)
         p_plane = np.asarray(plane.get("point") or (0.0, 0.0, 0.0), dtype=float)
@@ -865,7 +993,8 @@ def _dressings(regions, region_pts, pts, fac, total_area):
             # a REAL chamfer meets both neighbours at a distinct intermediate angle; a
             # fillet fragment split out of a tangent arc meets its neighbours near
             # tangency (<= 25 deg) or at the full corner (>= 80 deg) — neither is one
-            if not (25.0 <= ang_a <= 90.0 + 1e-6 and 25.0 <= ang_b <= 90.0 + 1e-6):
+            if not (CHAMFER_ANGLE_RANGE[0] <= ang_a <= CHAMFER_ANGLE_RANGE[1] + 1e-6
+                    and CHAMFER_ANGLE_RANGE[0] <= ang_b <= CHAMFER_ANGLE_RANGE[1] + 1e-6):
                 continue
             # corner closure: the strip's two junction angles must ADD UP to the angle
             # between its two neighbours (the chamfer plane splits the corner). A fillet
@@ -962,9 +1091,47 @@ def _extend_wall_to_surface(mesh, a, bore, lo, hi, max_step=1.0, max_reach=25.0)
     return lo, hi
 
 
-def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None):
+def _outward_oriented(diag, pts, fac) -> bool:
+    """The mesh's facet normals are consistent (the diagnosis found no mixed orientation) and
+    point OUT of the material (a positive signed volume). Only then may a wall's facing decide
+    whether a cylinder is a bore or a protrusion."""
+    if not diag or diag.get("inconsistent_normals"):
+        return False
+    try:
+        tri = pts[fac]                                          # (n, 3, 3)
+        volume = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) / 6.0
+    except Exception:  # noqa: BLE001 - an undecidable orientation keeps every cylinder a candidate
+        return False
+    return volume > 0.0
+
+
+def _away_share(entry, pts, fac, normals) -> "float | None":
+    """The share of the cylinder's facets that face AWAY from its axis (a boss, a pin, a
+    shaft: the material lies inside the cylinder; a bore's facets face the axis), or None
+    when the wall cannot be read. The share — not only the side — is the evidence: a wall
+    around one half disagrees with itself and is recorded as an AMBIGUOUS cylinder
+    (PART 7, bore-or-boss), whatever the mesh's global orientation says."""
+    try:
+        idx = np.asarray(entry["_idx"], dtype=int)
+        axis = np.asarray(entry["axis"], dtype=float)
+        offset = pts[fac[idx]].mean(axis=1) - np.asarray(entry["point"], dtype=float)
+        radial = offset - (offset @ axis)[:, None] * axis
+        length = np.linalg.norm(radial, axis=1)
+        keep = length > 1e-9
+        if not keep.any():
+            return None
+        facing = (normals[idx][keep] * (radial[keep] / length[keep][:, None])).sum(axis=1)
+    except Exception:  # noqa: BLE001 - an unreadable wall keeps every cylinder a candidate
+        return None
+    return float((facing > 0.0).mean())
+
+
+def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None, skip=frozenset()):
     """Hole recognition from fitted geometry (R-3): through / blind / counterbore /
     countersink, every dimension MEASURED from the evidence — never invented.
+
+    ``skip`` holds the ``id()`` of the cylinder entries whose wall faces away from the axis
+    (a protrusion): they are not bores and never become holes.
 
     Through: two planes with normal ∥ the axis intersecting the wall's AXIAL INTERVAL
     (position-checked: the plate's far face beyond a blind bottom is NOT enclosing).
@@ -976,7 +1143,6 @@ def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None):
     diameter = 2*radius_max, angle = 2*half_angle (FreeCAD's included angle).
     Anything ambiguous stays separate plain holes — a step without coaxiality or
     significance is NOT a counterbore."""
-    cones = [r for r in regions if r["type"] == "cone"]
     holes = []
     used_cone = set()
 
@@ -1041,6 +1207,8 @@ def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None):
 
     groups = []
     for cyl in cylinders:
+        if id(cyl) in skip:
+            continue                          # a boss / pin / shaft, not a bore
         if not (HOLE_RADIUS_MM[0] <= cyl["radius"] <= HOLE_RADIUS_MM[1]):
             continue
         if cyl["turn_deg"] < HOLE_MIN_TURN_DEG:
@@ -1118,7 +1286,7 @@ def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None):
         exits = [pos for pos, p, _ in enc if p["area_mm2"] > 4.0 * cross]
         floors = [(pos, p) for pos, p, _ in enc
                   if p["area_mm2"] <= 4.0 * cross and _covers(p, bore, a)]
-        through = len(exits) >= 2 or (len(exits) >= 1 and False)
+        through = len(exits) >= 2
         if kind is None:
             kind = "through" if through else "blind"
         extras = dict(extra or {})
@@ -1139,7 +1307,6 @@ def _hole_features(cylinders, regions, planes, region_pts=None, mesh=None):
                 axis_pt = np.asarray(bore["point"], dtype=float)
                 extras["entry_point"] = (axis_pt + float(entry_pos -
                                                          float(axis_pt @ a)) * a).tolist()
-                near_end = min((abs(pos - entry_pos) for pos in (lo, hi)), default=0.0)
                 if floors:
                     floor_pos = floors[0][0]
                     extras["depth"] = round(abs(float(entry_pos - floor_pos)), 3)
@@ -1214,6 +1381,384 @@ def _parallel_plane_pairs(planes):
                               "area_mm2": round(min(p["area_mm2"], q["area_mm2"]), 3)})
     pairs.sort(key=lambda e: -e["area_mm2"])
     return pairs
+
+
+# --- issue #56: slots, pockets, ribs, symmetry, per-feature confidence -----------
+
+RIB_MAX_THICKNESS_MM = 12.0   # a rib's thickness is small in absolute terms
+SYM_MIN_SCORE = 0.8           # a symmetry is reported only when >= 80% of the bores map
+SYM_MATCH_TOL_MM = 1.0        # bore-to-bore match tolerance (scaled by part size)
+
+
+def _recognition_confidence(rms_mm, tol_mm, facets, notes=None):
+    """Structured per-feature confidence (issue #56): the fit against the survey's
+    own gate, the support behind it, and any flags — never a single invented number.
+    ``rms_mm`` may be None when the record carries no fit of its own."""
+    out = {}
+    if rms_mm is None or tol_mm is None:
+        out["fit"] = "no_fit_of_own"
+    else:
+        out["fit"] = "within_gate" if float(rms_mm) <= float(tol_mm) else "above_gate"
+        out["fit_rms_mm"] = round(float(rms_mm), 5)
+        out["gate_margin_mm"] = round(float(tol_mm) - float(rms_mm), 5)
+    out["support"] = ("adequate" if (facets or 0) >= 30 else
+                      "thin" if (facets or 0) >= 8 else "minimal")
+    out["facets"] = int(facets or 0)
+    if notes:
+        out.update(notes)
+    return out
+
+
+def _inplane_axes(normal):
+    """Two in-plane unit axes of a plane given its normal."""
+    a = np.asarray(normal, dtype=float)
+    ref = np.array([1.0, 0.0, 0.0]) if abs(float(a[0])) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u = np.cross(a, ref)
+    u = u / max(float(np.linalg.norm(u)), 1e-12)
+    v = np.cross(a, u)
+    return u, v
+
+
+def _slot_features(holes, planes, plane_tol):
+    """Slots (issue #56): two bores of equal radius with parallel axes, joined by
+    TWO parallel flank planes, each tangent to both bores (the perpendicular
+    distance from each bore's centre to the flank is about the bore radius). Two
+    bores alone are two bores — without flank evidence there is no slot and no
+    record is emitted."""
+    out = []
+    used = set()
+    for i in range(len(holes)):
+        if id(holes[i]) in used:
+            continue
+        for j in range(i + 1, len(holes)):
+            a, b = holes[i], holes[j]
+            if id(b) in used:
+                continue
+            ra, rb = float(a["radius"]), float(b["radius"])
+            rmin = min(ra, rb)
+            if rmin <= 0.0 or abs(ra - rb) > max(0.15 * rmin, 0.5):
+                continue
+            axis = np.asarray(a["axis"], dtype=float)
+            if abs(float(axis @ np.asarray(b["axis"], dtype=float))) < math.cos(math.radians(10.0)):
+                continue
+            ca = np.asarray(a["center"], dtype=float)
+            cb = np.asarray(b["center"], dtype=float)
+            d = cb - ca
+            lateral = d - float(d @ axis) * axis
+            dist = float(np.linalg.norm(lateral))
+            if dist < 4.0 * rmin:
+                continue                # overlapping or touching circles are not a slot's ends
+            flank_dir = np.cross(axis, lateral / max(dist, 1e-12))
+            flank_dir = flank_dir / max(float(np.linalg.norm(flank_dir)), 1e-12)
+            tan_tol = max(0.3, 0.2 * rmin, 3.0 * plane_tol)
+            sides = {}
+            for p in planes:
+                pn = np.asarray(p["normal"], dtype=float)
+                if abs(float(pn @ flank_dir)) < math.cos(math.radians(15.0)):
+                    continue            # a flank's normal is along the tangent direction
+                off_a = float((np.asarray(p["point"], dtype=float) - ca) @ flank_dir)
+                off_b = float((np.asarray(p["point"], dtype=float) - cb) @ flank_dir)
+                if abs(abs(off_a) - rmin) > tan_tol or abs(abs(off_b) - rmin) > tan_tol:
+                    continue            # not tangent to both bores
+                if (off_a > 0) != (off_b > 0):
+                    continue            # the flank must sit on ONE side of both bores
+                side = 1 if off_a > 0 else -1
+                cur = sides.get(side)
+                if cur is None or p["area_mm2"] > cur["area_mm2"]:
+                    sides[side] = p
+            if len(sides) < 2:
+                continue                # both flanks must be present
+            flank_planes = [sides[1], sides[-1]]
+            used.update((id(a), id(b)))
+            out.append({
+                "kind": "slot",
+                "ends": [[round(float(x), 4) for x in ca],
+                         [round(float(x), 4) for x in cb]],
+                "axis": a["axis"],
+                "radius_mm": round(rmin, 4),
+                "width_mm": round(2.0 * rmin, 3),
+                "length_mm": round(dist + 2.0 * rmin, 3),
+                "through": bool(a.get("through") and b.get("through")),
+                "flank_area_mm2": [round(float(f["area_mm2"]), 2) for f in flank_planes],
+                "confidence_detail": _recognition_confidence(
+                    max(float(f.get("rms_mm") or 0.0) for f in flank_planes), plane_tol,
+                    sum(int(f.get("facets") or 0) for f in flank_planes),
+                    notes={"bore_fit": [a.get("confidence"), b.get("confidence")],
+                           "tangency_tol_mm": round(tan_tol, 3)}),
+            })
+    return out
+
+
+def _pocket_features(planes, region_pts, sigma_val, total_area):
+    """Pockets (issue #56): a parallel plane pair whose smaller member (the FLOOR)
+    lies inside the larger one's in-plane footprint at a measurable depth, with
+    wall evidence — planes near-perpendicular to the floor positioned in the
+    floor-to-surround band. The floor must be design-sized and the depth above the
+    noise floor; a plain slab's equal-area faces never qualify."""
+    out = []
+    wtol = max(0.75, 2.0 * float(sigma_val or 0.0))
+    used = set()
+    # role-aware full pair loop: the survey emits planes in segmentation order, so
+    # a pocket's floor can appear AFTER its surround — the gates (parallel, larger
+    # surround, inset floor) decide which member is which, not the list order
+    for floor in planes:
+        if id(floor) in used or floor["area_mm2"] < 0.005 * total_area:
+            continue
+        fn = np.asarray(floor["normal"], dtype=float)
+        fpts = region_pts.get(id(floor))
+        if fpts is None:
+            continue
+        fpos = float(np.dot(np.asarray(floor["point"], dtype=float), fn))
+        for top in planes:
+            if top is floor or id(top) in used:
+                continue
+            tn = np.asarray(top["normal"], dtype=float)
+            if abs(float(fn @ tn)) < math.cos(math.radians(5.0)):
+                continue
+            if top["area_mm2"] <= 1.2 * floor["area_mm2"]:
+                continue            # the pocket's surround is meaningfully larger
+            depth = abs(float(np.dot(np.asarray(top["point"], dtype=float)
+                                     - np.asarray(floor["point"], dtype=float), fn)))
+            if depth < max(2.0 * float(sigma_val or 0.0), 1.0):
+                continue
+            tpts = region_pts.get(id(top))
+            if tpts is None:
+                continue
+            # the floor sits INSIDE the top's in-plane footprint (per axis, with a
+            # tessellation margin) and is strictly smaller in both extents
+            fu, fv = _inplane_axes(fn)
+            fs, fq = fpts @ fu, fpts @ fv
+            ts, tq = tpts @ fu, tpts @ fv
+            if not (fs.min() >= ts.min() - wtol and fs.max() <= ts.max() + wtol
+                    and fq.min() >= tq.min() - wtol and fq.max() <= tq.max() + wtol):
+                continue
+            if not ((fs.max() - fs.min()) <= (ts.max() - ts.min()) - 1.0
+                    and (fq.max() - fq.min()) <= (tq.max() - tq.min()) - 1.0):
+                continue
+            # the surround must have an OPENING over the floor: no points strictly
+            # inside the floor's in-plane footprint (shrunk 15% per axis) — the
+            # opposite face of a slab is solid there and never qualifies
+            shrink_s = 0.15 * max(fs.max() - fs.min(), 1e-6)
+            shrink_q = 0.15 * max(fq.max() - fq.min(), 1e-6)
+            inner = ((ts > fs.min() + shrink_s) & (ts < fs.max() - shrink_s)
+                     & (tq > fq.min() + shrink_q) & (tq < fq.max() - shrink_q))
+            if int(inner.sum()) > 0:
+                continue
+            tpos = float(np.dot(np.asarray(top["point"], dtype=float), fn))
+            lo_band, hi_band = min(fpos, tpos), max(fpos, tpos)
+            walls = 0
+            for p in planes:
+                if p is floor or p is top:
+                    continue
+                pn = np.asarray(p["normal"], dtype=float)
+                if abs(float(pn @ fn)) > math.cos(math.radians(75.0)):
+                    continue            # a wall is within 15 deg of the floor's plane
+                pos = float(np.dot(np.asarray(p["point"], dtype=float), fn))
+                if lo_band - 0.75 <= pos <= hi_band + 0.75:
+                    walls += 1
+            if walls < 2:
+                continue
+            used.update((id(floor), id(top)))
+            out.append({
+                "kind": "pocket",
+                "floor_normal": floor["normal"],
+                "floor_point": floor["point"],
+                "depth_mm": round(depth, 3),
+                "floor_area_mm2": round(float(floor["area_mm2"]), 2),
+                "surround_area_mm2": round(float(top["area_mm2"]), 2),
+                "walls": walls,
+                "confidence_detail": _recognition_confidence(
+                    None, None, 0,
+                    notes={"floor_rms_mm": round(float(floor.get("rms_mm") or 0.0), 5),
+                           "surround_rms_mm": round(float(top.get("rms_mm") or 0.0), 5),
+                           "wall_count": walls}),
+            })
+    return out
+
+
+def _rib_features(planes, region_pts, sigma_val, total_area):
+    """Ribs (issue #56): a thin protruding wall — two parallel side planes close
+    together (the thickness), joined by a cap plane that spans exactly that
+    thickness, standing on a BASE plane parallel to the cap and much larger than
+    it. The thickness, rise and areas are measured; a pair without cap AND base is
+    not a rib (a thin slab is not: its 'cap' has no larger parallel base)."""
+    out = []
+    wtol = max(0.5, 2.0 * float(sigma_val or 0.0))
+    used = set()
+    for i, s1 in enumerate(planes):
+        if id(s1) in used or s1["area_mm2"] < 0.002 * total_area:
+            continue
+        n1 = np.asarray(s1["normal"], dtype=float)
+        for s2 in planes[i + 1:]:
+            if id(s2) in used or s2["area_mm2"] < 0.002 * total_area:
+                continue
+            n2 = np.asarray(s2["normal"], dtype=float)
+            if abs(float(n1 @ n2)) < math.cos(math.radians(5.0)):
+                continue
+            u = n1
+            x1 = float(np.dot(np.asarray(s1["point"], dtype=float), u))
+            x2 = float(np.dot(np.asarray(s2["point"], dtype=float), u))
+            t = abs(x2 - x1)
+            if t < max(2.0 * wtol, 0.5) or t > RIB_MAX_THICKNESS_MM:
+                continue
+            p1, p2 = region_pts.get(id(s1)), region_pts.get(id(s2))
+            if p1 is None or p2 is None:
+                continue
+            rise_pts = np.vstack((p1, p2))
+            for top in planes:
+                if top is s1 or top is s2 or id(top) in used:
+                    continue
+                tn = np.asarray(top["normal"], dtype=float)
+                if abs(float(tn @ u)) > math.cos(math.radians(75.0)):
+                    continue            # the cap is near-perpendicular to the sides
+                tpts = region_pts.get(id(top))
+                if tpts is None or top["area_mm2"] < 0.001 * total_area:
+                    continue
+                xs = tpts @ u
+                lo, hi = float(xs.min()), float(xs.max())
+                if not (lo <= min(x1, x2) + wtol and hi >= max(x1, x2) - wtol
+                        and hi - lo <= t + 2.0 * wtol):
+                    continue            # the cap spans exactly the rib's thickness
+                rise_lo = float((rise_pts @ tn).min())
+                rise_hi = float((rise_pts @ tn).max())
+                tpos = float(np.dot(np.asarray(top["point"], dtype=float), tn))
+                if abs(tpos - rise_hi) > 2.0 * wtol:
+                    continue            # the cap sits at the top of the sides' rise
+                rise = rise_hi - rise_lo
+                if rise < 2.5 * t:
+                    continue            # a rib is much taller than it is thick
+                base = None
+                for b in planes:
+                    if b is top or b is s1 or b is s2:
+                        continue
+                    bn = np.asarray(b["normal"], dtype=float)
+                    if abs(float(bn @ tn)) < math.cos(math.radians(10.0)):
+                        continue
+                    if b["area_mm2"] < 2.0 * top["area_mm2"]:
+                        continue        # the base dwarfs the rib's cap
+                    bpos = float(np.dot(np.asarray(b["point"], dtype=float), tn))
+                    if bpos <= rise_lo + 2.0 * wtol:
+                        base = b
+                        break
+                if base is None:
+                    continue
+                used.update((id(s1), id(s2), id(top)))
+                out.append({
+                    "kind": "rib",
+                    "thickness_mm": round(t, 3),
+                    "rise_mm": round(rise, 3),
+                    "cap_area_mm2": round(float(top["area_mm2"]), 2),
+                    "base_area_mm2": round(float(base["area_mm2"]), 2),
+                    "cap_normal": top["normal"],
+                    "confidence_detail": _recognition_confidence(
+                        None, None, 0,
+                        notes={"side_rms_mm": [round(float(s1.get("rms_mm") or 0.0), 5),
+                                               round(float(s2.get("rms_mm") or 0.0), 5)],
+                               "cap_rms_mm": round(float(top.get("rms_mm") or 0.0), 5)}),
+                })
+                break
+    return out
+
+
+def _symmetry_features(holes, size_mm):
+    """Symmetry of the recognized bore set (issue #56): mirror candidates are the
+    three axis-aligned mid-planes through the bore centroids' bounding-box centre;
+    rotational candidates are n-fold rotations (2..8) about the bores' shared axis.
+    A symmetry is REPORTED only when >= 80% of the bores map onto other bores of
+    the same radius within the match tolerance — never invented."""
+    out = []
+    if len(holes) < 2:
+        return out
+    C = np.array([h["center"] for h in holes], dtype=float)
+    R = np.array([float(h["radius"]) for h in holes], dtype=float)
+    span = float(np.ptp(C, axis=0).max())
+    size = float(max(size_mm or [0.0])) or (span or 1.0)
+    tol = max(SYM_MATCH_TOL_MM, 0.02 * size)
+    centre = (C.min(axis=0) + C.max(axis=0)) / 2.0
+
+    def _same_radius(r1, r2):
+        return abs(r1 - r2) <= max(0.15 * min(r1, r2), 0.5)
+
+    def _score_mapped(points):
+        """How many of the MAPPED bore positions land on an original bore of the
+        same radius, and how many of those land on a DIFFERENT bore. A mirror plane
+        that contains every bore centre maps each bore onto itself — degenerate,
+        not symmetry: the record requires non-trivial matches."""
+        used, matched, other = set(), 0, 0
+        for i in range(len(points)):
+            best = None
+            for j in range(len(C)):
+                if j in used or not _same_radius(R[i], R[j]):
+                    continue
+                if float(np.linalg.norm(points[i] - C[j])) <= tol:
+                    best = j
+                    break
+            if best is not None:
+                used.add(best)
+                matched += 1
+                if best != i:
+                    other += 1
+        return matched, other
+
+    for ax in range(3):
+        pts = C.copy()
+        pts[:, ax] = 2.0 * centre[ax] - pts[:, ax]
+        matched, other = _score_mapped(pts)
+        if (other >= 2 and matched / len(holes) >= SYM_MIN_SCORE):
+            normal = [0.0, 0.0, 0.0]
+            normal[ax] = 1.0
+            out.append({"kind": "mirror", "normal": normal,
+                        "point": [round(float(x), 3) for x in centre],
+                        "matched": matched, "total": len(holes),
+                        "score": round(matched / len(holes), 3),
+                        "confidence_detail": _recognition_confidence(
+                            None, None, matched,
+                            notes={"match_tol_mm": round(tol, 3),
+                                   "basis": "bore centres, radius-checked"})})
+    axes = np.array([h["axis"] for h in holes], dtype=float)
+    mean_axis = axes.mean(axis=0)
+    na = float(np.linalg.norm(mean_axis))
+    if na < 1e-9:
+        return out
+    mean_axis = mean_axis / na
+    if float(np.abs(axes @ mean_axis).min()) < math.cos(math.radians(10.0)):
+        return out                 # the bores do not share an axis: no rotational check
+    e1, e2 = _inplane_axes(mean_axis)
+    P2 = np.stack((C @ e1 - float(centre @ e1), C @ e2 - float(centre @ e2)), axis=1)
+
+    def _score_rot(rotated):
+        used, matched, other = set(), 0, 0
+        for i in range(len(P2)):
+            for j in range(len(P2)):
+                if j in used or not _same_radius(R[i], R[j]):
+                    continue
+                if float(np.linalg.norm(rotated[i] - P2[j])) <= tol:
+                    used.add(j)
+                    matched += 1
+                    if j != i:
+                        other += 1
+                    break
+        return matched, other
+
+    best = None
+    for order in range(2, 9):
+        ang = 2.0 * math.pi / order
+        rot = np.array([[math.cos(ang), -math.sin(ang)],
+                        [math.sin(ang), math.cos(ang)]])
+        rotated = P2 @ rot.T
+        matched, other = _score_rot(rotated)
+        if other >= 2 and matched / len(holes) >= SYM_MIN_SCORE:
+            best = (order, matched)      # keep the LARGEST passing order
+    if best is not None:
+        order, matched = best
+        out.append({"kind": "rotational", "axis": mean_axis.tolist(),
+                    "order": order, "matched": matched, "total": len(holes),
+                    "score": round(matched / len(holes), 3),
+                    "confidence_detail": _recognition_confidence(
+                        None, None, matched,
+                        notes={"match_tol_mm": round(tol, 3),
+                               "basis": "bore centres, radius-checked, in-plane"})})
+    return out
 
 
 def _classify(diag, plane_area, cyl_area, unrecognized, total, pairs, cylinders, holes,
