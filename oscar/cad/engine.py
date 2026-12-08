@@ -635,12 +635,17 @@ def _stamp_source_hash(doc, names: list[str], source: str) -> None:
             continue
 
 
-def _meshes_to_solids(doc, names: list[str]) -> tuple[list[str], list[str], dict[str, dict[str, Any]]]:
+def _meshes_to_solids(doc, names: list[str], pause=None) -> tuple[list[str], list[str], dict[str, dict[str, Any]]]:
     """Each ``Mesh::Feature`` among ``names`` replaced by a ``Part::Feature`` solid of it (same label, the mesh
     removed): ``(names now, a note per mesh that stayed a mesh, {solid name: {from_triangles, valid}})``.
-    GUI-thread only."""
+    GUI-thread only. ``pause`` (P0-c: the cooperative task's ``dispatch.breathe``) is offered before each
+    mesh→solid conversion — each conversion is an OCC atomic on the GUI thread, but the boundary between
+    two conversions is safe: a cancellation it raises propagates and the surrounding import
+    transaction aborts, rolling the whole import back."""
     out, notes, made = [], [], {}
     for name in names:
+        if pause is not None:
+            pause()
         obj = doc.getObject(name)
         if obj is None or getattr(obj, "TypeId", "") != imported.MESH_TYPE:
             out.append(name)
@@ -1382,6 +1387,20 @@ class CadEngine:
                             "message": "document already open",
                         }
                 doc = App.openDocument(source)
+                try:
+                    # P0-c (2026-12-04 brief): one safe boundary between the two kernel
+                    # stages (open, recompute) — the event loop gets a breath between the
+                    # atomics, and a Stop/deadline cancels here instead of after the
+                    # recompute. No-op outside a cooperative GUI task.
+                    dispatch.breathe()
+                except dispatch.TaskCancelled:
+                    # the open was cancelled before its recompute: close it again — the
+                    # file is on disk, so the session stays exactly as it was
+                    try:
+                        App.closeDocument(doc.Name)
+                    except Exception:  # noqa: BLE001 - best effort; the file is safe either way
+                        pass
+                    raise
                 doc.recompute()
                 return {
                     "success": True,
@@ -1389,7 +1408,8 @@ class CadEngine:
                     "objects": [o.Name for o in doc.Objects],
                 }
 
-            result, _ = dispatch.dispatch_stoppable(open_task, timeout=120.0, op="import_file")
+            result, _ = dispatch.dispatch_stoppable(open_task, timeout=120.0, op="import_file",
+                                                    cooperative=True)
             return result if isinstance(result, dict) else {"success": False, "error": str(result)}
 
         def _importer():
@@ -1457,10 +1477,17 @@ class CadEngine:
                 doc.recompute()
             except Exception as e:
                 return {"success": False, "error": f"import failed: {type(e).__name__}: {e}"}
+            # P0-c (2026-12-04 brief): a safe boundary between the independent kernel stages
+            # (import+recompute done, mesh→solid sewing next): the event loop gets a breath
+            # and a Stop/deadline cancels the task here, inside the transaction — the abort
+            # rolls the whole import back, so nothing half-imported is left. No-op outside
+            # a cooperative GUI task.
+            dispatch.breathe()
             created = [o.Name for o in doc.Objects if o.Name not in before]
             solid_notes, made = [], {}
             if as_solid and ext in imported.MESH_EXTENSIONS:
-                created, solid_notes, made = _meshes_to_solids(doc, created)
+                created, solid_notes, made = _meshes_to_solids(doc, created,
+                                                               pause=dispatch.breathe)
 
             # Make imported geometry SHOW UP: activate the document and fit
             # the 3D view to it. Console sessions have no view — that's fine.
@@ -1496,6 +1523,7 @@ class CadEngine:
             txn_task(task, "Oscar: import_file", doc_name or None),
             timeout=180.0,
             op="import_file",
+            cooperative=True,
         )
         return result if isinstance(result, dict) else {"success": False, "error": str(result)}
 

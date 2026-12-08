@@ -32,12 +32,7 @@ import dataclasses
 import hashlib
 import os
 
-# The entry fields, in display order.
-ENTRY_FIELDS = ("timestamp", "turn_id", "op", "title", "explanation", "status", "result_text",
-                "error_text", "snapshot_path", "detail", "group")
-
 STATUSES = ("running", "completed", "failed", "warning", "skipped")
-GROUPS = ("analysis", "plan", "build", "verify", "export")
 
 GROUP_LABELS = {
     "analysis": "Analysis",
