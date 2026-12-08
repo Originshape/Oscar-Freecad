@@ -1483,6 +1483,48 @@ def _recommendation_lines(recommendation: "dict | None") -> list:
     return out
 
 
+def _recovery_lines(result: dict) -> list:
+    """Workstream D (recovery & failure intelligence): what failed, which
+    features were affected, what recovery was attempted, whether the previous
+    valid geometry was preserved and whether the user must intervene — from the
+    reconstruction's own recovery record and feature-state rows (PRs #61/#65
+    produce them). Absent keys produce no lines: the report never invents."""
+    record = result.get("recovery")
+    rows = result.get("feature_states") or []
+    out: list = []
+    if isinstance(record, dict) and record.get("outcome"):
+        parts = [f"RECOVERY: {record['outcome']}"]
+        if record.get("failed"):
+            parts.append(f"failed feature '{record['failed']}'")
+        if record.get("downstream"):
+            parts.append("affected: " + ", ".join(str(f) for f in record["downstream"][:6]))
+        if isinstance(record.get("preserved"), (list, tuple)):
+            parts.append(f"{len(record['preserved'])} feature(s) preserved")
+        if record.get("rolled_back"):
+            parts.append("the previous valid model was restored (rollback)")
+        if record.get("manual_intervention"):
+            parts.append("manual intervention required")
+        out.append(" — ".join(parts))
+        for attempt in (record.get("attempts") or [])[:4]:
+            if not isinstance(attempt, dict):
+                continue
+            method = attempt.get("alternative_op") or attempt.get("strategy") or "retry"
+            out.append(f"  attempted {method} for '{attempt.get('feature')}': "
+                       f"{attempt.get('outcome')}")
+    for row in rows:
+        if not isinstance(row, dict) or row.get("state") not in (
+                "FAILED", "INVALIDATED", "ROLLED_BACK"):
+            continue
+        history = row.get("history") or []
+        last = history[-1] if history and isinstance(history[-1], dict) else {}
+        reason = last.get("reason") or row.get("failure") or ""
+        out.append(f"  feature '{row.get('feature_id')}' ({row.get('feature_type')}): "
+                   f"{row.get('state')} — {reason}")
+        if len(out) > 12:
+            break
+    return out
+
+
 def _outcome_lines(result: dict) -> list:
     """The honest outcome (SUCCESS / PARTIAL / FAILURE with structured reasons), the eight-point
     failure report when it failed, and the review list (M11, M13)."""
@@ -1494,6 +1536,7 @@ def _outcome_lines(result: dict) -> list:
         out.append("FAILURE REPORT:")
         for key in sorted(report):
             out.append(f"  {key.replace('_', ' ')}: {report[key]}")
+    out.extend(_recovery_lines(result))
     for item in _review_items(result, status):
         out.append(f"REVIEW: {item}")
     vref = result.get("validation_reference") or {}
@@ -2085,6 +2128,14 @@ def _reconstruct_mesh(doc_name: str, object: str | None = None, mode: str = "par
             holes = result.get("survey") or {}
             if isinstance(holes.get("holes"), list):
                 facts["holes"] = len(holes["holes"])
+            record = result.get("recovery")
+            if isinstance(record, dict) and record.get("outcome"):
+                facts["recovery_outcome"] = str(record.get("outcome"))
+                if record.get("failed"):
+                    facts["recovery_failed"] = str(record.get("failed"))
+                if isinstance(record.get("downstream"), (list, tuple)):
+                    facts["recovery_affected"] = len(record["downstream"])
+                facts["rolled_back"] = bool(record.get("rolled_back"))
             ctx.state.setdefault("extra", {})["reconstruction_verdict"] = verdict
             ctx.state.setdefault("extra", {})["reconstruction_facts"] = facts
     payload = result.pop("analysis_payload", None)

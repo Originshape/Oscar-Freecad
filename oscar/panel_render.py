@@ -1336,6 +1336,12 @@ def _reconstruction_chip(facts: dict | None) -> str:
     holes = facts.get("holes")
     if isinstance(holes, int):
         bits.append(f"{holes} hole{'s' if holes != 1 else ''}")
+    recovery = facts.get("recovery_outcome")
+    if isinstance(recovery, str) and recovery:
+        affected = facts.get("recovery_affected")
+        bits.append(f"recovery: {recovery}"
+                    + (f" ({affected} affected)" if isinstance(affected, int) else "")
+                    + (" — rolled back" if facts.get("rolled_back") else ""))
     return (f" <span style='color:{color};font-size:small;'>"
             f"{' · '.join(bits)}</span>")
 
