@@ -5,8 +5,6 @@ and add ``("stop_info", {"reason": <normalized>, ...})``. The agent loop and the
 the two functions below, so there is exactly one mapping.
 """
 
-STOP_REASONS = ("end_turn", "tool_use", "max_tokens", "refusal", "content_filter", "error", "unknown")
-
 _MAP = {
     # Anthropic
     "end_turn": "end_turn", "stop_sequence": "end_turn", "pause_turn": "end_turn",
@@ -20,7 +18,7 @@ _MAP = {
 
 
 def normalize_stop_reason(raw) -> str:
-    """Map any provider stop/finish reason to one of ``STOP_REASONS`` ("" / None -> "unknown")."""
+    """Map any provider stop/finish reason to a normalized one ("" / None -> "unknown")."""
     return _MAP.get(str(raw or "").strip().lower(), "unknown")
 
 

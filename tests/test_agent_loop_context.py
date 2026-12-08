@@ -22,7 +22,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, tools  # noqa: E402
+from oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, task_spec, tools  # noqa: E402
 from oscar.flow import AgentConfig, Ledger  # noqa: E402
 from oscar.models import ModelCaps  # noqa: E402
 from oscar.providers import Message, ToolResult  # noqa: E402
@@ -457,6 +457,56 @@ class PlanLineTest(LoopCase):
         self.assertEqual(agent_ctx.inject_plan_line(once, "PLAN (intent x, phase INTAKE)\n[ ] S1 a"), once)
         self.assertTrue(once.index("Open documents") < once.index("PLAN (intent") < once.index("</workspace_state>"))
         self.assertEqual(agent_ctx.inject_plan_line(content, ""), content)
+
+
+class TaskSpecInMessageTest(LoopCase):
+    """The turn's task specification rides in the first message's workspace block: AFTER the document
+    snapshot and as the specification of THIS request. ``init_wiring`` also runs from the constructor and
+    from ``_refresh_caps``, where no request is known; while those calls attached a specification, the block
+    was created with the EMPTY request's ahead of the snapshot, the snapshot then attached nothing (every turn
+    lost its "Open documents" state) and the turn's own specification was refused as already present
+    (measured 2026-11-29). Documents are real."""
+
+    REQUEST = "make a plate 50 x 30 x 5 mm with four 5 mm holes"
+
+    def open_document(self, name):
+        import FreeCAD as App
+
+        App.newDocument(name)
+        self.addCleanup(lambda: App.closeDocument(name) if name in App.listDocuments() else None)
+
+    def first_user(self):
+        return self.provider.requests[0].messages[0].content
+
+    def spec_of(self, text):
+        block = text[text.index("<cad_task_spec>"):text.index("</cad_task_spec>")]
+        return json.loads(block[len("<cad_task_spec>"):].strip())
+
+    def test_the_constructor_attaches_the_live_state_and_no_specification(self):
+        self.open_document("SpecCtor")
+        self.build(self.REQUEST, [say("Done.")])
+        stored = self.history[0].content
+        self.assertIn("Open documents:", stored)
+        self.assertIn("SpecCtor", stored)
+        self.assertNotIn("<cad_task_spec>", stored)
+
+    def test_snapshot_plan_and_this_turns_specification_share_one_block_in_that_order(self):
+        self.open_document("SpecDoc")
+        self.run_turn(self.REQUEST, [calls(call("create_object")), say("Done.")])
+        text = self.first_user()
+        marks = ("Open documents:", "SpecDoc", "PLAN (intent", "<cad_task_spec>", "</cad_task_spec>",
+                 "</workspace_state>")
+        at = {mark: text.index(mark) for mark in marks}
+        self.assertEqual(sorted(at, key=at.get), list(marks), text)
+        self.assertEqual(text.count("<cad_task_spec>"), 1)
+        self.assertEqual(self.history[0].content, text)               # what the model saw is what is stored
+        spec = self.spec_of(text)
+        self.assertEqual(spec["task"]["original_prompt"], "")         # the request is the message itself, not a field
+        expected = task_spec.for_turn(self.REQUEST)
+        expected["task"]["original_prompt"] = ""                      # everything else is this request's reading
+        self.assertEqual(spec, expected)
+        self.assertNotEqual(spec["dimensions"], task_spec.for_turn("")["dimensions"])
+        self.assertTrue(spec["dimensions"], spec)
 
 
 class CapsWiringTest(LoopCase):
@@ -927,3 +977,53 @@ class ReconstructionPlaybookSelectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpecGuidanceTest(unittest.TestCase):
+    """The conversational brief: the unit/plausibility/priority guidance rides the specification
+    block itself — conditionally (a fully-stated simple request pays nothing) — while the static
+    CORE prompt stays within its token budget (unchanged)."""
+
+    def test_a_fully_stated_request_carries_no_guidance(self):
+        from oscar import agent_ctx
+
+        spec = task_spec.build(
+            "Create a rectangular mounting plate, 100 mm long, 80 mm wide and 10 mm thick, with four 8 mm holes.")
+        self.assertEqual(agent_ctx._spec_guidance(spec), "")
+
+    def test_unqualified_numbers_add_the_units_question_note(self):
+        from oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick and 120 long.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("numbers lack units", guidance)
+        self.assertIn("mm, cm, m, inch, ft, or auto-detect", guidance)
+        self.assertIn("never reinterpreted", guidance)
+
+    def test_plausibility_rows_add_the_confirmation_note(self):
+        from oscar import agent_ctx
+
+        spec = task_spec.build("Make the plate 1000 inches long.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("plausibility notes are confirmation questions", guidance)
+        self.assertIn("built exactly as stated", guidance)
+
+    def test_several_open_items_add_the_priority_order(self):
+        from oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick with a 150 mm hole.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("prioritise questions", guidance)
+        self.assertIn("missing critical dimensions", guidance)
+
+    def test_the_guidance_is_injected_into_the_block_tail(self):
+        from oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick and 120 long.")
+        text = agent_ctx.inject_task_spec("the request", spec)
+        self.assertIn("authoritative. numbers lack units", text)
+        self.assertIn("</cad_task_spec>", text)
+        plain = agent_ctx.inject_task_spec(
+            "the request", task_spec.build("Create a 100 mm long, 80 mm wide and 10 mm thick plate."))
+        self.assertIn("authoritative.\n", plain)
+        self.assertNotIn("numbers lack units", plain)

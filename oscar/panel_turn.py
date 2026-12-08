@@ -41,15 +41,17 @@ from PySide import QtCore, QtWidgets
 
 from . import panel_theme as _theme
 from .panel_blocks import Block, Step, ThumbCache, _accent, _font_size, _muted
-from .panel_render import (TurnView, account_problem_card, artifacts_strip_html, header_text, make_turn_meta,
-                           outcome_badge, parse_clarification, plan_strip_html, split_build_summary,
-                           trim_turn_metas, unique_call_id)
+from .turnlog import log_event
+from .panel_render import (RECON_STAGE_WORDS, TurnView, account_problem_card, artifacts_strip_html,
+                           header_text, make_turn_meta, outcome_badge, parse_clarification,
+                           plan_strip_html, split_build_summary, trim_turn_metas, unique_call_id)
 
 # Status texts that only mean "busy": the first streamed text supersedes them. Anything else (waiting
 # for an approval, pausing, stopping, a tool name) stays until the next status change.
 _GENERIC_STATUS = ("Thinking", "Working…")
 _PROVIDER_ACTIVITIES = ("thinking", "writing", "tool_args")   # Act now only makes sense while a provider call is open
 _MAX_THUMB_LOADS_PER_PASS = 2                                 # decode at most this many PNGs in one render pass
+_HEARTBEAT_STALL_S = 2.5                                      # a 1 s timer this late = the event loop was stalled (P0-a)
 
 
 class TurnMixin:
@@ -62,6 +64,7 @@ class TurnMixin:
     def _init_turn_state(self) -> None:
         self._turn_view: TurnView | None = None
         self._turn_seq = 0                              # keys rows and thumbnails of one turn apart from every other turn
+        self._beat_at: float | None = None              # P0-a: last heartbeat fire; a late fire = an event-loop stall
         self._steps_by_call: dict[str, Step] = {}
         self._thumbs = ThumbCache()
         self._thumb_retry = False
@@ -261,7 +264,24 @@ class TurnMixin:
 
     def _update_heartbeat(self) -> None:
         """Show a short, user-facing description derived from the worker's current progress state — shown
-        in the running turn's chat only (another chat's screen is idle)."""
+        in the running turn's chat only (another chat's screen is idle).
+
+        P0-a (2026-12-04 brief) — production event-loop stall monitor: this slot is driven by a 1 s
+        QTimer on the GUI thread, so a fire that arrives late means the loop could not run (a plain
+        GUI task, a kernel call, a modal). One ``gui_stall`` event per stall — the late fire itself
+        resets the baseline — naming the activity and the length; nothing is logged while no turn is
+        active. This is the GUI harness's longest-silence measurement shipped as a permanent,
+        log-visible guard."""
+        now = time.monotonic()
+        previous, self._beat_at = getattr(self, "_beat_at", None), now
+        if previous is not None:
+            gap = now - previous
+            if gap > _HEARTBEAT_STALL_S and self.worker is not None:
+                view = self._turn_view
+                activity = ""
+                if view is not None and isinstance(view.progress, dict):
+                    activity = str(view.progress.get("activity") or "")
+                log_event("gui_stall", seconds=round(gap, 1), activity=activity)
         busy = self.worker is not None and self._turn_chat_shown()
         self.heartbeat_row.setVisible(busy)
         self.activity_dot.setVisible(busy)
@@ -284,6 +304,8 @@ class TurnMixin:
             text = "Oscar is retrying the current step…"
         elif activity == "validating" or phase == "VERIFY":
             text = "Oscar is validating the geometry…"
+        elif activity in RECON_STAGE_WORDS:      # a mesh reconstruction stage (tools_recon progress)
+            text = f"Oscar is {RECON_STAGE_WORDS[activity]}…"
         elif activity == "running_tool":
             text = ("Oscar is building the model…" if phase == "BUILD" else
                     "Oscar is checking the source model…" if phase == "SOURCE" else

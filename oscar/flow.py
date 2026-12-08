@@ -43,7 +43,6 @@ _PHASE_INDEX = {p: i for i, p in enumerate(PHASES)}
 OUTCOMES = ("answered", "validated", "unverified", "failed", "capped", "stopped", "needs_help", "needs_input")
 
 STEP_STATUSES = ("pending", "running", "done", "blocked", "skipped", "changed")
-REQ_STATUSES = ("pending", "done", "blocked", "skipped", "changed")
 TERMINAL = frozenset({"done", "blocked", "skipped", "changed"})
 _NOTE_REQUIRED = frozenset({"blocked", "skipped", "changed"})
 
@@ -59,7 +58,7 @@ ENCLOSURE_REQUIRED_PARAMS = ("wall_t", "floor_t", "lid_t", "clearance", "standof
 # the one fact it needs from the tool matrix; test_agent_loop (it needs FreeCAD) cross-checks it against the live registry.
 _TOOL_CATEGORY = {
     "list_documents": "read", "get_objects": "read", "get_object": "read", "get_view": "read",
-    "get_parts_list": "read", "get_async_status": "read",
+    "get_parts_list": "read", "get_async_status": "read", "list_capabilities": "read",
     "plan_set": "plan", "plan_update": "plan", "record_note": "plan", "enclosure_spec": "plan",
     "create_document": "session", "reload_document": "session", "ask_user": "session",
     "import_file": "source", "find_reference_part": "source", "source_reference_part": "source",
@@ -397,6 +396,10 @@ class Ledger:
             ledger.version = cls.VERSION
         ledger.open_problems = [str(x) for x in d.get("open_problems") or []]
         ledger.param_names = [str(x) for x in d.get("param_names") or []]
+        if d.get("mesh_digest"):
+            ledger.mesh_digest = d["mesh_digest"]
+        if isinstance(d.get("mesh_live"), dict):
+            ledger.mesh_live = dict(d["mesh_live"])
         ledger.waivers = [dict(w) for w in d.get("waivers") or [] if isinstance(w, dict)]
         step_fields = set(LedgerStep.__dataclass_fields__)
         for raw in d.get("steps") or []:
@@ -436,6 +439,9 @@ class Ledger:
             "validated_after_step": self.validated_after_step, "last_geometry_step": self.last_geometry_step,
             "health_ok": self.health_ok, "open_problems": list(self.open_problems), "spec_ok": self.spec_ok,
             "param_names": list(self.param_names),
+            "mesh_digest": getattr(self, "mesh_digest", None),
+            "mesh_live": (dict(getattr(self, "mesh_live", None))
+                          if isinstance(getattr(self, "mesh_live", None), dict) else None),
         }
 
     def to_json(self) -> str:
@@ -797,10 +803,6 @@ class Ledger:
                 self._set_running(step)
                 changed = True
         return changed
-
-    def _first_open(self, phase: str, owner: str | None = None) -> LedgerStep | None:
-        return next((s for s in self.steps if s.phase == phase and s.required and s.status not in TERMINAL
-                     and (owner is None or s.owner == owner)), None)
 
     def _on_source(self, outcome, extra: dict) -> bool:
         result = extra.get("reference_result") if isinstance(extra, dict) else None
@@ -1342,6 +1344,7 @@ class TurnState:
 
     is_work_turn: bool = False
     geometry_ok: int = 0                 # geometry-tool calls this turn whose HANDLER succeeded
+    validation_ok: int = 0               # verification-tool calls this turn whose validation PASSED (F-3)
     deliver_ok: int = 0                  # successful category == "deliver" calls this turn
     open_errors: list[str] = field(default_factory=list)   # "<tool>: <first line>" of unresolved errors of the last tool round
     last_script_fail: str = ""           # failure line of the last successful execute_code output, "" if none or superseded
@@ -1362,10 +1365,6 @@ class GateVerdict:
     tool_choice: str | None = None                       # None | "<tool name>" | "required" (second NO_WORK nudge)
     outcome_hint: str = ""                               # "" | "needs_input" | "claims"
     exhausted: bool = False                              # budget spent: finish with unverified / failed
-
-
-GATE_CODES = ("NO_WORK", "DELIVERABLE_MISSING", "OPEN_ERRORS", "HEALTH_FAIL", "SCRIPT_FAIL", "FIT_FAIL",
-              "STEPS_PENDING", "CLAIM_ONLY", "REFERENCE_UNRESOLVED", "RECONSTRUCTION_UNVERIFIED")
 
 
 def _step_label(s: LedgerStep) -> str:
@@ -1414,8 +1413,12 @@ def finish_gate(ledger: "Ledger", state: TurnState, cfg: "AgentConfig", *, reply
 
     owes_work = bool(ledger.pending_required() or ledger.claimed_only_steps()
                      or max(state.last_geometry_step, ledger.last_geometry_step) == 0)
+    # F-3: a validation-review turn (intent "inspect") whose validation PASSED does not owe geometry: the request's
+    # work WAS the validation. Any genuinely owed work still shows through its own codes (STEPS_PENDING keeps
+    # nudging unfinished steps); only the wrong "this request needs geometry" NO_WORK text is scoped away.
+    validation_review = intent == "inspect" and state.validation_ok > 0
     if (state.geometry_ok == 0 and intent != "deliver" and (intent in WORK or ledger.has_open_required_steps())
-            and owes_work):
+            and owes_work and not validation_review):
         add("NO_WORK", "the model made no change in the document although the request needs geometry",
             f"you made no change in the model; this request needs geometry (next: {now})")
     if intent == "deliver" and state.deliver_ok == 0:

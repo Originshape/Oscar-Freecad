@@ -292,6 +292,20 @@ def _export_model(doc_name: str, objects: list | None = None, formats: list | No
     if not result.files:
         detail = "; ".join(result.errors[:4]) or "nothing was produced"
         raise ToolError(f"export_model: no file was written ({detail}); check the document with get_objects.")
+    # P0-e (2026-12-04 brief): a re-import MISMATCH is a failed export, never a success whose Note
+    # the model might skip — the call fails, naming the mismatched files and the ones that were
+    # written. SKIPPED stays an honest Note (a check that did not run is not a failure).
+    mismatched = [item for item in result.files if (item.verified or {}).get("verdict") == "MISMATCH"]
+    if mismatched:
+        names = ", ".join(os.path.basename(item.path) for item in mismatched)
+        others = [item.rel for item in result.files
+                  if (item.verified or {}).get("verdict") != "MISMATCH"]
+        raise ToolError(
+            "export_model: re-import MISMATCH — " + names + " differ(s) from the model beyond "
+            "tolerance (volume/bbox, or mesh deviation for STL); the file(s) were written "
+            "but do not match the geometry. "
+            + (f"Other files were written: {', '.join(others[:6])}. " if others else "")
+            + "Check the document (validate_model) and re-export.")
     lines = []
     for item in result.files:
         solids = f"{item.solids} solid" + ("" if item.solids == 1 else "s")
@@ -310,6 +324,11 @@ def _export_model(doc_name: str, objects: list | None = None, formats: list | No
     notes += [f"{os.path.basename(item.path)}: re-import EQUAL" for item in result.files
               if (item.verified or {}).get("verdict") == "EQUAL"]
     lines += [f"Note: {note}." for note in notes[:4]]
+    if isinstance(result.delivery, dict):
+        d = result.delivery
+        lines.append(f"Delivery: {d.get('status')} - {d.get('verified')} verified, "
+                     f"{d.get('failed')} failed, {d.get('skipped')} skipped of "
+                     f"{d.get('files_created')} file(s).")
     folder = os.path.dirname(result.files[0].path)
     lines.append(f"Folder: {folder}")
     return "\n".join(lines)
