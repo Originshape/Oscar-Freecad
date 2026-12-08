@@ -161,5 +161,73 @@ class MeshRecognitionTest(unittest.TestCase):
                 self.assertIsInstance(r["confidence_detail"]["facets"], int)
 
 
+class ConfidenceDimensionsTest(unittest.TestCase):
+    """Workstream B (reconstruction-intelligence campaign): the separated
+    confidence dimensions — geometric fit, feature recognition, design intent,
+    construction, validation — each with its own evidence, never a blended
+    number, and never borrowing credibility across dimensions."""
+
+    DIMENSIONS = {"geometric_fit", "recognition", "design_intent",
+                  "construction", "validation"}
+
+    def _slotted(self):
+        plate = Part.makeBox(60.0, 30.0, 8.0, V(0, 0, 0))
+        ends = Part.makeCylinder(4.0, 20.0, V(22.0, 15.0, -6.0), V(0, 0, 1))
+        ends = ends.fuse(Part.makeCylinder(4.0, 20.0, V(38.0, 15.0, -6.0), V(0, 0, 1)))
+        ends = ends.fuse(Part.makeBox(16.0, 8.0, 20.0, V(22.0, 11.0, -6.0)))
+        return _survey(_mesh(plate.cut(ends)), (60.0, 30.0, 8.0))
+
+    def _symmetric(self):
+        plate = Part.makeBox(60.0, 40.0, 6.0, V(0, 0, 0))
+        bores = None
+        for (x, y) in ((15.0, 10.0), (45.0, 10.0), (15.0, 30.0), (45.0, 30.0)):
+            c = Part.makeCylinder(3.0, 20.0, V(x, y, -7.0), V(0, 0, 1))
+            bores = c if bores is None else bores.fuse(c)
+        return _survey(_mesh(plate.cut(bores), 1.2), (60.0, 40.0, 6.0))
+
+    def test_every_recognized_feature_carries_separated_dimensions(self):
+        got = self._slotted()
+        slot = got["slots"][0]
+        self.assertEqual(set(slot["confidence_dimensions"]), self.DIMENSIONS)
+        dims = slot["confidence_dimensions"]
+        self.assertEqual(dims["geometric_fit"]["status"], "within_gate")
+        self.assertGreaterEqual(dims["geometric_fit"]["rms_mm"], 0.0)
+        self.assertEqual(dims["recognition"]["status"], "supported")
+        self.assertTrue(dims["recognition"]["evidence"])
+        self.assertEqual(dims["recognition"]["facets"],
+                         slot["confidence_detail"]["facets"])
+
+    def test_design_intent_is_independent_of_geometric_fit(self):
+        slot = self._slotted()["slots"][0]["confidence_dimensions"]
+        mirror = next(s for s in self._symmetric()["symmetry"]
+                      if s["kind"] == "mirror")["confidence_dimensions"]
+        # the slot's geometry is a within-gate fit, yet it claims NO design intent;
+        # the mirror relationship IS design intent on the same kind of evidence
+        self.assertEqual(slot["geometric_fit"]["status"], "within_gate")
+        self.assertEqual(slot["design_intent"]["status"], "not_assessed_by_recognition")
+        self.assertEqual(mirror["design_intent"]["status"], "supported")
+        self.assertIn("mirror", mirror["design_intent"]["evidence"])
+
+    def test_recognition_confidence_does_not_imply_construction(self):
+        for got in (self._slotted(), self._symmetric()):
+            records = got["slots"] + got["pockets"] + got["ribs"] + got["symmetry"]
+            for record in records:
+                dims = record["confidence_dimensions"]
+                self.assertEqual(dims["construction"]["status"],
+                                 "not_assessed_by_recognition", record["kind"])
+                self.assertIn("capability check",
+                              dims["construction"]["note"])
+                self.assertEqual(dims["validation"]["status"],
+                                 "not_assessed_by_recognition", record["kind"])
+                self.assertIn("never a confidence", dims["validation"]["note"])
+
+    def test_confidence_detail_is_preserved_unchanged(self):
+        slot = self._slotted()["slots"][0]
+        detail = slot["confidence_detail"]
+        self.assertIn(detail["fit"], {"within_gate", "above_gate"})
+        self.assertIn(detail["support"], {"adequate", "thin", "minimal"})
+        self.assertIn("facets", detail)          # the issue #56 contract stands
+
+
 if __name__ == "__main__":
     unittest.main()

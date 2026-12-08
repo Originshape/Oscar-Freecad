@@ -386,6 +386,11 @@ def survey(mesh, diag: "dict | None" = None, quality: "dict | None" = None,
         # (recon.inclined); everything else is dropped, as before
         if r.get("type") != "plane":
             r.pop("_idx", None)
+    for _records in (slots, pockets, ribs, symmetry):
+        for _record in _records:
+            _record.setdefault("confidence_dimensions", _confidence_dimensions(
+                _record, _DIMENSION_EVIDENCE.get(_record.get("kind"), []),
+                design_intent=_DESIGN_INTENT_EVIDENCE.get(_record.get("kind"))))
     return {"regions": regions, "holes": holes, "ambiguous_cylinders": ambiguous,
             "parallel_planes": parallel_pairs,
             "slots": slots, "pockets": pockets, "ribs": ribs, "symmetry": symmetry,
@@ -1407,6 +1412,75 @@ def _recognition_confidence(rms_mm, tol_mm, facets, notes=None):
     if notes:
         out.update(notes)
     return out
+
+
+_DIMENSION_EVIDENCE = {
+    "slot": ["two equal-radius bores with parallel axes",
+             "two parallel flank planes, each tangent to both bores",
+             "without the flank pair two bores are two bores, not a slot"],
+    "pocket": ["a parallel plane pair with the smaller floor inside the "
+               "surround's in-plane footprint",
+               "wall planes near-perpendicular to the floor in the "
+               "floor-to-surround band",
+               "the floor is design-sized and the depth clears the noise floor"],
+    "rib": ["two parallel side planes close together (the thickness)",
+            "a cap plane spanning exactly that thickness",
+            "a base plane parallel to the cap and much larger than it"],
+    "mirror": ["a mid-plane candidate mapping bores onto same-radius bores",
+               "at least 80% of the bores map within the match tolerance"],
+    "rotational": ["an n-fold rotation candidate about the bores' shared axis",
+                   "at least 80% of the bores map onto same-radius bores"],
+}
+
+_DESIGN_INTENT_EVIDENCE = {
+    "pocket": {"status": "supported",
+               "evidence": "the design-sized floor gate is intended-dimension evidence"},
+    "mirror": {"status": "supported",
+               "evidence": "a mirror relationship is design intent: the paired bores "
+                           "support an intended symmetric layout"},
+    "rotational": {"status": "supported",
+                   "evidence": "an n-fold bore pattern is design intent: the bores "
+                               "support an intended circular layout"},
+}
+
+
+def _confidence_dimensions(record, evidence, design_intent=None):
+    """The separated confidence dimensions (reconstruction-intelligence campaign,
+    Workstream B): geometric fit, feature recognition, design intent, construction
+    and validation — each carrying only the evidence the recognizer actually has.
+
+    ``confidence_detail`` (issue #56) is preserved unchanged; the fit dimension
+    re-states its measured facts. Dimensions mesh-side recognition cannot assess
+    say so explicitly instead of borrowing credibility: a within-gate primitive
+    fit never proves a mechanical feature, recognition confidence never proves
+    design intent, and validation is a status of the CONSTRUCTED model, never a
+    confidence. Nothing is blended into one number and no evidence is invented."""
+    detail = record.get("confidence_detail") or {}
+    fit = {"status": detail.get("fit", "no_fit_of_own"),
+           "evidence": "per-region fit residual against the survey's tolerance gate"}
+    if "fit_rms_mm" in detail:
+        fit["rms_mm"] = detail["fit_rms_mm"]
+        fit["gate_margin_mm"] = detail["gate_margin_mm"]
+    recognition = {"status": "supported", "evidence": list(evidence)}
+    if "support" in detail:
+        recognition["support"] = detail["support"]
+    if "facets" in detail:
+        recognition["facets"] = detail["facets"]
+    return {
+        "geometric_fit": fit,
+        "recognition": recognition,
+        "design_intent": design_intent or {
+            "status": "not_assessed_by_recognition",
+            "note": "relationships and intended dimensions are inferred elsewhere; "
+                    "this record's mesh evidence is geometric only"},
+        "construction": {"status": "not_assessed_by_recognition",
+                         "note": "the strategy's capability check decides "
+                                 "constructability before any build"},
+        "validation": {"status": "not_assessed_by_recognition",
+                       "note": "validation measures the constructed model "
+                               "(deviation gates) — a status, never a confidence"},
+    }
+
 
 
 def _inplane_axes(normal):
