@@ -20,6 +20,9 @@
   way to go for a task from the workspace and as an option for a chat in FreeCAD. A workspace attachment's
   `repaired_from` (the original's name) is read.
 ### Changed
+- **The OriginShape account's models are shown by their own names**: Claude Sonnet 5.5 and Claude Opus 5.5
+  (they were Origin1 and Origin1 Super), and Sarvam-105B when your account offers it. Nothing else changes: the
+  same models, at the same credits. A Sarvam-105B choice made on the website now stays when Oscar syncs.
 - **Every provider profile has a stable id** in `oscar_settings.json`, and the profile in use is remembered by it, so a
   rename never switches profiles. Older settings files get their ids when they are read (nothing is rewritten until
   the next save), and an older Oscar can still read and save the file.

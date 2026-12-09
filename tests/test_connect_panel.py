@@ -9,8 +9,8 @@ sent with the turn like files attached in FreeCAD (an image as an image, a CAD f
 files are named in the seeded history; a busy panel takes no work; a send the panel blocks (waitlisted) is answered
 to the browser. The turn report: a question asked at this computer reaches the running turn as one step that
 changes, the feature tree mirrors a real document (every part, the model before a hidden reference, the parameter
-sheet), the preview is one GLB node per visible part placed as in FreeCAD, a job runs on the task's model (Origin1
-Super too), and a model with several parts is exported per part plus as a whole. A revert from the browser undoes
+sheet), the preview is one GLB node per visible part placed as in FreeCAD, a job runs on the task's model (Claude
+Opus 5.5 too), and a model with several parts is exported per part plus as a whole. A revert from the browser undoes
 the task's turns with the panel's own revert, newest first and without asking, and stops at a turn typed in FreeCAD
 after them or one from before a restart. Offscreen QApplication, no network beyond 127.0.0.1. Skipped when PySide / FreeCAD are unavailable (plain app
 python).
@@ -474,7 +474,7 @@ class ConnectPanelTest(FlowTestCase):
             self.assertTrue(self.wait_until(lambda: "t1" in self.fake.finished), "the job was not finished")
         self.assertEqual(self.models, ["origin1-super"])
         # The panel names the task's model while the turn runs, then the active profile's again.
-        self.assertEqual(labels[0], "Origin1 Super")
+        self.assertEqual(labels[0], "Claude Opus 5.5")
         self.assertEqual(labels[-1], params.model_display_name(params.active_profile()))
         self.assertIn(labels[-1], self.p.model_label.text())
         # The request to the gateway names the task's model.

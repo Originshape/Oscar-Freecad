@@ -104,15 +104,16 @@ class PresetTest(unittest.TestCase):
     def test_the_model_names_the_user_sees(self):
         def account(model):
             return Profile(name="a", provider="originshape", base_url="", model=model)
-        for model, name in (("origin1", "Origin1"), ("origin1-super", "Origin1 Super"), ("oscar-fast", "Origin1"),
-                            ("oscar-default", "Origin1 Super"), ("origin2", "origin2")):
+        for model, name in (("origin1", "Claude Sonnet 5.5"), ("origin1-super", "Claude Opus 5.5"),
+                            ("oscar-fast", "Claude Sonnet 5.5"), ("oscar-default", "Claude Opus 5.5"),
+                            ("origin1-str", "Sarvam-105B"), ("origin2", "origin2")):
             with self.subTest(model=model):
                 self.assertEqual(params.model_display_name(account(model)), name)
         self.assertEqual(params.model_display_name(Profile(name="w", model="claude-sonnet-4-5")), "claude-sonnet-4-5")
         self.assertEqual(params.model_display_name(None), "")
-        # every account model is shown by its OriginShape name and nothing else
+        # every account model is shown by its own name and nothing else
         self.assertEqual({params.model_display_name(account(model)) for model in params.ACCOUNT_MODELS},
-                         {"Origin1", "Origin1 Super"})
+                         {"Claude Sonnet 5.5", "Claude Opus 5.5"})
 
     def test_the_profile_defaults_are_unchanged(self):
         p = Profile()

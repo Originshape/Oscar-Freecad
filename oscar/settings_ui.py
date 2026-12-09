@@ -23,8 +23,8 @@ a time.
 
 **AI model** (``oscarSettingsModelTab``): which profile is active, as a choice between *OriginShape account (uses
 credits)* (``oscarUseAccount``) and *Your own provider (your API key)* (``oscarUseOwnProvider``). The account choice
-picks one of the account's models by its name (``oscarAccountModel``: "Origin1" = ``origin1``, "Origin1 Super" =
-``origin1-super``; a retired alias is shown as its tier) and can be tested (``oscarAccountTest``); choosing it adds the account profile when there is none. The own-provider
+picks one of the account's models by its name (``oscarAccountModel``: "Claude Sonnet 5.5" = ``origin1``, "Claude
+Opus 5.5" = ``origin1-super``; a retired alias is shown as its tier) and can be tested (``oscarAccountTest``); choosing it adds the account profile when there is none. The own-provider
 choice picks which of the user's profiles is used (``oscarOwnProfileInUse``) and shows the profile editor
 (``oscarByokSection``): the list of the user's own profiles (the account profile is never listed there) and, for the
 selected one, provider preset, base URL, API key and model. Choosing a mode only changes which profile Save makes
@@ -508,7 +508,7 @@ class _StatusLabel(QtWidgets.QLabel):
 ACCOUNT_MODEL_NAMES = {
     "origin1": (_params.ACCOUNT_MODEL_LABELS["origin1"], "Recommended for most work."),
     "origin1-super": (_params.ACCOUNT_MODEL_LABELS["origin1-super"],
-                      "The most capable model for CAD work. Uses more credits than Origin1."),
+                      "The most capable model for CAD work. Uses more credits than Claude Sonnet 5.5."),
 }
 
 

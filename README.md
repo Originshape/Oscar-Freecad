@@ -107,8 +107,9 @@ Create an account at [app.originshape.design](https://app.originshape.design), t
    - **Use an API key**: paste a personal OriginShape API key (`os_live_…`, created on the website).
 3. The header badge then shows your credits (for example *42 credits*); its menu has **Buy credits…**, **Manage
    account…**, **Refresh** and **Sign out**. Signing in makes the **OriginShape** profile the active one; pick its
-   model in Settings → AI model, from the models your account offers (such as **Origin1**, recommended for most
-   work, and **Origin1 Super**, the most capable model for CAD work), each with a line on what it is for.
+   model in Settings → AI model, from the models your account offers (such as **Claude Sonnet 5.5**, recommended
+   for most work, and **Claude Opus 5.5**, the most capable model for CAD work), each with a line on what it is
+   for.
 4. Oscar then asks you to accept OriginShape's **Terms** and **Privacy Policy** (the box is ticked; **Continue**
    accepts). Until you accept, the OriginShape account can't be used for chat; your own providers keep working.
 
