@@ -218,6 +218,8 @@ class WireTest(unittest.TestCase):
         self.assertEqual((w["base_url"], w["base_url_local"], w["model"]), ("", False, "origin1"))
         w = settings_sync.to_wire(dict(account_profile(), model="oscar-default"))
         self.assertEqual(w["model"], "origin1-super", "a retired alias goes as its tier")
+        w = settings_sync.to_wire(dict(account_profile(), model="origin1-str"))
+        self.assertEqual(w["model"], "origin1-str", "Sarvam-105B goes as itself")
 
     def test_the_advanced_overrides_and_only_them(self):
         caps = {"max_output": 4096, "temperature": 0.33333, "context_window": 5, "tools": "text",
@@ -496,6 +498,21 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(result.payload["active_profile_id"], "srv-w", "the website's pick isn't undone either")
         self.assertTrue(result.changed)
         self.assertTrue(result.push)   # "Only here" goes to the server
+
+    def test_an_account_model_picked_on_the_website_stays_picked(self):
+        state = state_of(account_profile(), active="acct")
+        server = confirmed(state, plan(state, settings()), 1)
+        for model in ("origin1-str", "origin1-super", "origin1"):
+            with self.subTest(model=model):
+                web = settings(wire("OriginShape", "acct", provider="originshape", base_url="", model=model),
+                               version=server["version"] + 1)
+                result = plan(state, web)
+                self.assertEqual(state["profiles"][0]["model"], model)
+                self.assertFalse(result.push)
+                again = plan(state, web)
+                self.assertFalse(again.push, "the next sync doesn't send another model back")
+                self.assertEqual(state["profiles"][0]["model"], model)
+                server = web
 
     def test_a_pull_replaces_no_key_model_caps_preference_or_local_url(self):
         state = state_of(stored("Proxy", "p", provider="openai_compat", base_url="https://u:pw@proxy.example/v1",

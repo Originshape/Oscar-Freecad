@@ -43,7 +43,9 @@ STATE_KEY = "ai_sync"            # the snapshot of the last sync in oscar_settin
 PENDING_KEY = "active_pending"   # {"id", "why": "confirm" | "no_key"}: the website's active profile, not followed yet
 ACCOUNT_PROVIDER = "originshape"
 PROVIDERS = (ACCOUNT_PROVIDER, "anthropic", "openai_compat")
-ACCOUNT_WIRE_MODELS = ("origin1", "origin1-super")   # the account's models the server takes in a profile
+# The account's models the server takes in a profile (Claude Sonnet 5.5, Claude Opus 5.5, Sarvam-105B): the app's
+# ai_settings ACCOUNT_MODELS. One the server lists but this doesn't would go up as origin1 and undo the choice.
+ACCOUNT_WIRE_MODELS = ("origin1", "origin1-super", "origin1-str")
 REASONING_LEVELS = ("auto", "off", "low", "medium", "high")
 OVERRIDE_KEYS = ("max_output", "temperature", "context_window", "tools", "ollama_native")
 MAX_OUTPUT_RANGE = (256, 1_000_000)          # the ranges of settings_model's Advanced overrides (and the contract's)
