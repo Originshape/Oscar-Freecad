@@ -568,15 +568,15 @@ class AccountTest(SessionCase):
         with mock.patch.dict(os.environ, {"OSCAR_API_URL": self.fake.url}):
             self.assertEqual(account.fetch_me().email, "ada@example.com")
             self.assertIsNone(account.cached_models())
-            self.fake.models["data"][0]["display_name"] = "Origin1 (quick)"
+            self.fake.models["data"][0]["display_name"] = "Claude Sonnet 5.5 (quick)"
             catalog = account.fetch_models()
             self.assertEqual(catalog.default, "origin1")
             self.assertIs(account.cached_models(), catalog)
-            self.assertEqual(account.cached_model("origin1").display_name, "Origin1 (quick)")
+            self.assertEqual(account.cached_model("origin1").display_name, "Claude Sonnet 5.5 (quick)")
             # the retired spellings are never listed: they read as their tier's entry
-            self.assertEqual(account.cached_model("oscar-fast").display_name, "Origin1 (quick)")
-            self.assertEqual(account.cached_model("oscar-default").display_name, "Origin1 Super")
-        self.assertEqual(account.cached_model("oscar-fast", self.fake.url).display_name, "Origin1 (quick)")
+            self.assertEqual(account.cached_model("oscar-fast").display_name, "Claude Sonnet 5.5 (quick)")
+            self.assertEqual(account.cached_model("oscar-default").display_name, "Claude Opus 5.5")
+        self.assertEqual(account.cached_model("oscar-fast", self.fake.url).display_name, "Claude Sonnet 5.5 (quick)")
         self.assertIsNone(account.cached_model("oscar-fast", "https://app.originshape.design"),
                           "another server's catalog is not used")
         self.fake.fail("/v1/models", 503)

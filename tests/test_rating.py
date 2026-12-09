@@ -64,14 +64,14 @@ class PayloadTests(unittest.TestCase):
         steps = [rating.step_record("execute_code", "Sketch the base", True, 2.345),
                  rating.step_record("check_fit", "Check fit: 1 problem found", False, 0.0)]
         body = rating.payload(facts(steps=steps, mutated=True), 4, comment="  Vents too small  ", image_png="iVBOR",
-                              context={"model": "Origin1"})
+                              context={"model": "Claude Sonnet 5.5"})
         self.assertEqual((body["kind"], body["stars"], body["text"], body["image_png"]),
                          ("rating", 4, "Vents too small", "iVBOR"))
         self.assertEqual(body["steps"][0], {"tool": "execute_code", "title": "Sketch the base", "ok": True,
                                             "seconds": 2.3})
         self.assertEqual(body["steps"][1], {"tool": "check_fit", "title": "Check fit: 1 problem found", "ok": False})
         self.assertEqual(body["context"], {"sampled": True, "outcome": "answered", "changed_model": True,
-                                           "model": "Origin1"})
+                                           "model": "Claude Sonnet 5.5"})
         self.assertNotIn("thought", str(body).lower())
 
     def test_no_comment_and_no_picture_are_left_out_and_long_texts_are_cut(self):

@@ -188,8 +188,9 @@ Oscar can use an OriginShape account instead of an API key of your own.
   `127.0.0.1:<free port>`), `DeviceSignIn` (a code typed on the website, RFC 8628) and personal API keys
   (`os_live_…`). `session.get_session()` keeps one `AuthSession` per server: the refresh token or the key in the
   keystore, the access token in memory, renewed single-flight before it expires.
-- **The provider**: the `OriginShape` profile (`provider "originshape"`, models `origin1` "Origin1" /
-  `origin1-super` "Origin1 Super"; the retired `oscar-fast` / `oscar-default` still work and are read as those two)
+- **The provider**: the `OriginShape` profile (`provider "originshape"`, models `origin1` "Claude Sonnet 5.5" /
+  `origin1-super` "Claude Opus 5.5", and `origin1-str` "Sarvam-105B" when the server offers it; the retired
+  `oscar-fast` / `oscar-default` still work and are read as the first two)
   builds `OriginShapeProvider` (`provider_originshape.py`), which sends the model's name with the account's bearer
   token and the `x-oscar-session` / `x-oscar-project` / `x-oscar-turn` headers (from `AgentWorker(session_id=...)`
   and the turn id). What a model can do (thinking, vision, context window, output cap) is what the server declares

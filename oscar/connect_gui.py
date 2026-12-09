@@ -1009,7 +1009,7 @@ class WorkspaceConnector(QtCore.QObject):
         panel._send(workspace=WorkspaceSend(text=job.text, profile=profile, turn=turn, attachments=list(files)))
         if turn.refusal or turn._worker is None:
             raise connect.TurnRefused(turn.refusal or "Oscar couldn’t start this task in FreeCAD.")
-        # While the turn runs, the panel names the model it runs on (the task's, e.g. Origin1 Super), not the model
+        # While the turn runs, the panel names the model it runs on (the task's, e.g. Claude Opus 5.5), not the model
         # of the profile picked in FreeCAD; afterwards the label shows that profile's model again.
         _show_model(panel, profile)
         turn.on_end = lambda: _show_model(panel, panel._chat_profile())

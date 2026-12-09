@@ -430,7 +430,7 @@ class TurnIndexTest(unittest.TestCase):
 class FeedbackTest(unittest.TestCase):
     def test_a_rating_names_the_chat_and_the_turn(self):
         facts = rating.TurnFacts(prompt="Make a flange " * 30, response="Built it.", mutated=True)
-        body = rating.payload(facts, 4, context={"model": "Origin1", **rating.turn_context(CHAT, 3)})
+        body = rating.payload(facts, 4, context={"model": "Claude Sonnet 5.5", **rating.turn_context(CHAT, 3)})
         self.assertEqual((body["context"]["chat_id"], body["context"]["turn"]), (CHAT, 3))
         for chat_id, turn in ((CHAT, None), (None, 3), ("../x", 3), (CHAT, -1), (CHAT, True)):
             self.assertEqual(rating.turn_context(chat_id, turn), {})

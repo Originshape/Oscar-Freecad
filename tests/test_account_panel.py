@@ -202,8 +202,8 @@ class BadgeTest(_PanelCase):
         self.assertEqual(self.fake.calls, [])
 
     def test_the_model_label_names_the_account_model_never_its_alias(self):
-        for model, shown in (("origin1", "Origin1"), ("origin1-super", "Origin1 Super"), ("oscar-default", "Origin1 Super"),
-                             ("oscar-fast", "Origin1")):
+        for model, shown in (("origin1", "Claude Sonnet 5.5"), ("origin1-super", "Claude Opus 5.5"),
+                             ("oscar-default", "Claude Opus 5.5"), ("oscar-fast", "Claude Sonnet 5.5")):
             with self.subTest(model=model):
                 self.use([Profile(**{**vars(params.account_profile()), "model": model}), _own()])
                 p = self.panel()

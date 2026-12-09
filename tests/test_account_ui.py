@@ -247,12 +247,12 @@ class ModelChoiceTest(_DialogCase):
     def test_the_account_model_is_picked_by_name(self):
         d = self.dialog()
         combo = d.account_model_combo
-        self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+        self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
         self.assertEqual([combo.itemData(i) for i in range(combo.count())], list(params.ACCOUNT_MODEL_CHOICES))
         self.assertEqual(combo.currentData(), "origin1")
         self.assertEqual(d.account_model_hint.text(), "Recommended for most work.")
         combo.setCurrentIndex(combo.findData("origin1-super"))
-        self.assertIn("more credits than Origin1", d.account_model_hint.text())
+        self.assertIn("more credits than Claude Sonnet 5.5", d.account_model_hint.text())
         d._save()
         stored = params.load_profiles()[0]
         self.assertEqual((stored.provider, stored.model, stored.base_url, stored.api_key),
@@ -262,14 +262,14 @@ class ModelChoiceTest(_DialogCase):
         self.sign_in_directly()
         with self.fake.lock:
             self.fake.models = {"default": "origin1", "data": [
-                {"id": "origin1", "display_name": "Origin1", "description": "Fast and capable."},
-                {"id": "origin1-super", "display_name": "Origin1 Super", "description": "The most capable model."},
+                {"id": "origin1", "display_name": "Claude Sonnet 5.5", "description": "Fast and capable."},
+                {"id": "origin1-super", "display_name": "Claude Opus 5.5", "description": "The most capable model."},
                 {"id": "extra-model", "display_name": "Extra Model", "description": "A model the server added."}]}
         account.fetch_models(self.fake.url)
         d = self.dialog()
         combo = d.account_model_combo
         self.assertEqual([combo.itemText(i) for i in range(combo.count())],
-                         ["Origin1", "Origin1 Super", "Extra Model"])
+                         ["Claude Sonnet 5.5", "Claude Opus 5.5", "Extra Model"])
         self.assertEqual(d.account_model_hint.text(), "Fast and capable.")
         combo.setCurrentIndex(combo.findData("extra-model"))
         self.assertEqual(d.account_model_hint.text(), "A model the server added.")
@@ -278,14 +278,14 @@ class ModelChoiceTest(_DialogCase):
         self.assertEqual((stored.model, params.model_display_name(stored)), ("extra-model", "Extra Model"))
 
     def test_a_retired_alias_is_shown_as_its_tier_and_saving_keeps_working(self):
-        for legacy, current, name in (("oscar-default", "origin1-super", "Origin1 Super"),
-                                      ("oscar-fast", "origin1", "Origin1")):
+        for legacy, current, name in (("oscar-default", "origin1-super", "Claude Opus 5.5"),
+                                      ("oscar-fast", "origin1", "Claude Sonnet 5.5")):
             with self.subTest(legacy=legacy):
                 profile = params.account_profile()
                 profile.model = legacy                              # an old settings file: read as its tier
                 d = self.dialog([profile])
                 combo = d.account_model_combo
-                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
                 self.assertEqual((combo.currentText(), combo.currentData()), (name, current))
                 d._save()
                 self.assertEqual(params.load_profiles()[0].model, current)
@@ -306,7 +306,7 @@ class ModelChoiceTest(_DialogCase):
                     str(combo.itemData(i, QtCore.Qt.ToolTipRole)) for i in range(combo.count())]
                 shown += [d.account_model_hint.text()] + [label.text() for label in d.account_details.findChildren(
                     QtWidgets.QLabel)] + [b.text() for b in d.findChildren(QtWidgets.QRadioButton)]
-                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
                 text = " ".join(shown).lower()
                 for word in ("oscar-default", "oscar-fast"):     # a retired alias is shown by its tier's name
                     self.assertNotIn(word, text)

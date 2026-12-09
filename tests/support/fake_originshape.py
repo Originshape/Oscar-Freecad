@@ -472,7 +472,7 @@ def default_models() -> dict:
     default, a 1M context window and 64000 output tokens (audit 2026-10-28: this fake listed the retired aliases, so
     tests could not see what a retired name gets)."""
     caps = {"vision": True, "tools": True, "reasoning": "adaptive", "prompt_caching": True}
-    names = {"origin1": "Origin1", "origin1-super": "Origin1 Super"}
+    names = {"origin1": "Claude Sonnet 5.5", "origin1-super": "Claude Opus 5.5"}
     return {"default": "origin1", "data": [
         {"id": alias, "display_name": names[alias], "context_window": 1000000, "max_output_tokens": 64000,
          "capabilities": dict(caps)} for alias in names]}

@@ -68,15 +68,18 @@ _MIGRATED = False
 # start on it; "Add" in the dialog starts from Anthropic.
 ACCOUNT_PROVIDER = "originshape"
 ACCOUNT_PROFILE_NAME = "OriginShape"
-# The account's model lineup, by the server's alias: "Origin1" (the standard model) and "Origin1 Super" (the most
-# capable CAD model; a turn costs 3x Origin1's credits). The UI only ever shows these names. ``oscar-default`` /
+# The account's model lineup, by the server's alias and each model's own name: Claude Sonnet 5.5 (the everyday
+# choice) and Claude Opus 5.5 (the most capable for CAD; for the same work, about 1.7x the credits). Sarvam-105B
+# (``origin1-str``) is offered only when the server has Sarvam's key, so it is named here but not in the built-in
+# lineup. The UI shows these names, never the aliases. ``oscar-default`` /
 # ``oscar-fast`` are the retired aliases of the same two tiers: the server still accepts
 # them (so a profile or a workspace task that names one keeps working, ``ACCOUNT_MODELS``), the pickers no longer
 # offer them, and a stored profile is read as its tier's current alias (``account_model_alias``, ``_profiles_from``).
 ACCOUNT_MODEL_CHOICES = ("origin1", "origin1-super")
 LEGACY_ACCOUNT_MODELS: dict[str, str] = dict(_auth_account.RETIRED_ALIASES)
 ACCOUNT_MODELS = ACCOUNT_MODEL_CHOICES + tuple(LEGACY_ACCOUNT_MODELS)   # every alias the account accepts
-ACCOUNT_MODEL_LABELS: dict[str, str] = {"origin1": "Origin1", "origin1-super": "Origin1 Super"}
+ACCOUNT_MODEL_LABELS: dict[str, str] = {"origin1": "Claude Sonnet 5.5", "origin1-super": "Claude Opus 5.5",
+                                        "origin1-str": "Sarvam-105B"}
 
 ORIGINSHAPE_PRESET: dict[str, Any] = {
     "label": "OriginShape (your account)",
@@ -256,7 +259,7 @@ COMING_SOON_PROVIDERS: list[dict[str, str]] = []
 # substring, first hit wins; unlisted models use the preset's predefined
 # max_tokens.
 MODEL_LIMITS: list[tuple[str, int]] = [
-    ("origin1", 32000),       # the OriginShape aliases (Origin1 / Origin1 Super)
+    ("origin1", 32000),       # the OriginShape aliases (the gateway caps each at its model's own limit)
     ("oscar-", 32000),        # their retired spellings (oscar-default / oscar-fast)
     # Claude 3.x caps first; every Claude 4+ model accepts at least 32000
     # (Opus 4/4.1: 32k; Sonnet 4.x, Haiku 4.5, Opus 4.5+: 64k–128k).
@@ -690,8 +693,8 @@ def account_model_alias(alias: str) -> str:
 
 
 def model_display_name(profile) -> str:
-    """The model name the UI shows for ``profile``: the tier's name for an account alias ("Origin1",
-    "Origin1 Super", a retired alias as its tier), an alias the server added since by its name in the cached
+    """The model name the UI shows for ``profile``: the model's name for an account alias ("Claude Sonnet 5.5",
+    "Claude Opus 5.5", a retired alias as its tier), an alias the server added since by its name in the cached
     ``/v1/models`` (else as it is), the model id of the user's own provider unchanged; ``""`` for no profile."""
     if profile is None:
         return ""
