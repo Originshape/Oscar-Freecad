@@ -302,8 +302,24 @@ class ErrorTextTableTest(unittest.TestCase):
     def test_fillet_edge_rule_typo_lists_the_rules_and_suggests(self):
         joined = self.case({"id": "f3", "op": "fillet", "size": "corner_r", "edges": "vertcal"},
                            "feature f3: fillet.edges 'vertcal' not in ['all_outer', 'vertical', 'top_outer', "
-                           "'bottom_outer', 'edges_of_feature:<id>']; did you mean 'vertical'?")
+                           "'bottom_outer', 'edges_of_feature:<id>', 'edges_of_feature:<id>@<plane>']; "
+                           "did you mean 'vertical'?")
         self.assertNotIn("Edge", joined)
+
+    def test_chamfer_edges_of_a_feature_in_a_plane(self):
+        """``edges_of_feature:<id>@<plane>``: the feature must precede the dressing and the plane
+        must be a preceding feature or one of the base pad's two faces."""
+        ok, errors, _w = schema.validate(plan_v2([
+            self.HOLE, {"id": "c1", "op": "chamfer", "size": "corner_r",
+                        "edges": "edges_of_feature:hole1@frame_far"}]))
+        self.assertTrue(ok, errors)
+        for rule, text in (("edges_of_feature:hole1@no_such_sketch", "names plane 'no_such_sketch'"),
+                           ("edges_of_feature:nosuch@frame_far", "names feature 'nosuch'"),
+                           ("edges_of_feature:hole1@", "is not 'edges_of_feature:<id>'")):
+            ok, errors, _w = schema.validate(plan_v2([
+                self.HOLE, {"id": "c1", "op": "chamfer", "size": "corner_r", "edges": rule}]))
+            self.assertFalse(ok, rule)
+            self.assertIn(text, " | ".join(errors), rule)
 
     def test_chamfer_edges_of_an_unknown_feature(self):
         self.case({"id": "c1", "op": "chamfer", "size": "corner_r", "edges": "edges_of_feature:hole2"},
