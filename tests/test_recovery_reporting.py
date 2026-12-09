@@ -138,6 +138,77 @@ class PanelChipTest(unittest.TestCase):
         self.assertNotIn("recovery", plain)
 
 
+class RecoveryOutcomeCoverageTest(unittest.TestCase):
+    """Every recovery outcome renders distinctly; a partial recovery is never
+    full success; missing or empty records never crash the renderers."""
+
+    def _record(self, outcome, **extra):
+        base = {"outcome": outcome, "failed": "pocket", "downstream": ["pattern"],
+                "preserved": ["outline", "base"], "attempts": [],
+                "rolled_back": False, "manual_intervention": False}
+        base.update(extra)
+        return base
+
+    def test_every_outcome_vocabulary_renders(self):
+        for outcome in ("recovered", "recovered_partial", "failed_construction",
+                        "failed_validation", "recovery_exhausted"):
+            result = {"recovery": self._record(outcome)}
+            lines = tools_recon._recovery_lines(result)
+            self.assertTrue(lines, outcome)
+            self.assertIn(f"RECOVERY: {outcome}", lines[0], outcome)
+
+    def test_partial_recovery_shows_what_was_dropped_not_full_success(self):
+        result = {"recovery": self._record("recovered_partial", dropped=["dress"])}
+        joined = " | ".join(tools_recon._recovery_lines(result))
+        self.assertIn("recovered_partial", joined)
+        facts = {"verdict": "partially_verified_parametric"}
+        facts.update(tools_recon._recovery_facts(result))
+        html = _reconstruction_chip(facts)
+        self.assertIn("recovery: recovered_partial", html)
+        self.assertNotIn("rolled back", html)
+
+    def test_failed_validation_reports_rollback(self):
+        result = {"recovery": self._record("failed_validation", rolled_back=True)}
+        joined = " | ".join(tools_recon._recovery_lines(result))
+        self.assertIn("the previous valid model was restored (rollback)", joined)
+        facts = {"verdict": "reconstruction_unverified"}
+        facts.update(tools_recon._recovery_facts(result))
+        self.assertTrue(facts["rolled_back"])
+        self.assertIn("— rolled back", _reconstruction_chip(facts))
+
+    def test_multiple_affected_features_are_listed(self):
+        result = {"recovery": self._record(
+            "recovery_exhausted", downstream=["pocket2", "pattern", "boss"],
+            rolled_back=True, manual_intervention=True)}
+        joined = " | ".join(tools_recon._recovery_lines(result))
+        self.assertIn("pocket2, pattern, boss", joined)
+        facts = {"verdict": "reconstruction_failed"}
+        facts.update(tools_recon._recovery_facts(result))
+        self.assertIn("recovery: recovery_exhausted (3 affected) — rolled back",
+                      _reconstruction_chip(facts))
+
+    def test_an_empty_attempt_list_renders_without_attempt_lines(self):
+        result = {"recovery": self._record("failed_construction",
+                                           rolled_back=True)}
+        lines = tools_recon._recovery_lines(result)
+        self.assertFalse(any(line.startswith("  attempted") for line in lines))
+        self.assertIn("RECOVERY: failed_construction", lines[0])
+
+    def test_rows_without_a_recovery_record_still_render(self):
+        result = {"feature_states": [
+            {"feature_id": "pocket", "feature_type": "pocket", "state": "FAILED",
+             "history": [{"state": "FAILED", "reason": "cut nothing"}]}]}
+        lines = tools_recon._recovery_lines(result)
+        self.assertIn("feature 'pocket' (pocket): FAILED — cut nothing",
+                      " | ".join(lines))
+        self.assertEqual(tools_recon._recovery_facts(result), {})
+
+    def test_a_missing_everything_does_not_crash(self):
+        self.assertEqual(tools_recon._recovery_lines({}), [])
+        self.assertEqual(tools_recon._recovery_facts({"recovery": None}), {})
+        self.assertEqual(_reconstruction_chip({}), "")
+
+
 class ScenarioBEditFailureTest(unittest.TestCase):
     """Scenario B (parameter-edit failure) is the editing engine's own
     restore-on-failure contract: one undo transaction per edit, a refused edit

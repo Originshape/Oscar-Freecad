@@ -1483,6 +1483,23 @@ def _recommendation_lines(recommendation: "dict | None") -> list:
     return out
 
 
+def _recovery_facts(result: dict) -> dict:
+    """The recovery facts for the verdict channel (Workstream D): reads the
+    unified recovery record PR #65 produces — absent records give an empty
+    dict (the panel then shows no recovery chip). Shared by the tool's facts
+    assembly and the integration tests so both read the SAME code."""
+    record = result.get("recovery")
+    if not (isinstance(record, dict) and record.get("outcome")):
+        return {}
+    facts = {"recovery_outcome": str(record.get("outcome"))}
+    if record.get("failed"):
+        facts["recovery_failed"] = str(record.get("failed"))
+    if isinstance(record.get("downstream"), (list, tuple)):
+        facts["recovery_affected"] = len(record["downstream"])
+    facts["rolled_back"] = bool(record.get("rolled_back"))
+    return facts
+
+
 def _recovery_lines(result: dict) -> list:
     """Workstream D (recovery & failure intelligence): what failed, which
     features were affected, what recovery was attempted, whether the previous
@@ -2128,14 +2145,7 @@ def _reconstruct_mesh(doc_name: str, object: str | None = None, mode: str = "par
             holes = result.get("survey") or {}
             if isinstance(holes.get("holes"), list):
                 facts["holes"] = len(holes["holes"])
-            record = result.get("recovery")
-            if isinstance(record, dict) and record.get("outcome"):
-                facts["recovery_outcome"] = str(record.get("outcome"))
-                if record.get("failed"):
-                    facts["recovery_failed"] = str(record.get("failed"))
-                if isinstance(record.get("downstream"), (list, tuple)):
-                    facts["recovery_affected"] = len(record["downstream"])
-                facts["rolled_back"] = bool(record.get("rolled_back"))
+            facts.update(_recovery_facts(result))
             ctx.state.setdefault("extra", {})["reconstruction_verdict"] = verdict
             ctx.state.setdefault("extra", {})["reconstruction_facts"] = facts
     payload = result.pop("analysis_payload", None)
