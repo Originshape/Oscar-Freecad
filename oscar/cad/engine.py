@@ -831,7 +831,14 @@ class CadEngine:
         try:
             doc.saveCopy(target)
         except Exception:  # noqa: BLE001
-            return ""
+            # some builds refuse to copy a document with objects pending recompute:
+            # resolve them in memory (a recompute never writes the file on disk) and
+            # retry once — the unsaved state the rescue must keep is still unsaved
+            try:
+                doc.recompute()
+                doc.saveCopy(target)
+            except Exception:  # noqa: BLE001
+                return ""
         # some FreeCAD builds (1.1.3 on Linux/macOS) append the extension even to a
         # name that already ends in .FCStd: accept the file actually written
         for candidate in (target, target + ".FCStd"):
