@@ -802,9 +802,10 @@ class CadEngine:
         except Exception:  # noqa: BLE001 - Document.isTouched is not on every FreeCAD build
             pass
         try:
-            # the per-object check is the long-stable API: a document with any object
-            # waiting for its recompute holds changes the file on disk does not have
-            if any(obj.isTouched() for obj in doc.Objects):
+            # obj.State is the long-stable API (DocumentObject.isTouched does not exist
+            # on every build): a document with any object waiting for its recompute
+            # holds changes the file on disk does not have
+            if any("Touched" in (obj.State or []) for obj in doc.Objects):
                 return True
         except Exception:  # noqa: BLE001
             pass
