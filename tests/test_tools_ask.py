@@ -2,8 +2,10 @@
 """The ask_user tool handler headless: validation errors, the wait/resume round trip through the
 live registry, wizard answers, Stop release and the conversation binding (oscar.tools_ask).
 
-No Qt and no panel surface here — the registry handshake is exercised for real by resolving the
-request from a second thread while the handler blocks."""
+No Qt here — a stub surface stands in for the panel (a hook that displays nothing), and the
+registry handshake is exercised for real by resolving the request from a second thread while the
+handler blocks. P0-e: with NO surface mounted at all the tool must fail fast instead of waiting
+out its 30-minute timeout for a card nobody can see."""
 
 import os
 import sys
@@ -38,12 +40,17 @@ def _resolve_when_open(registry, conversation_id, run_id, answer, timeout_s=5.0)
     return t
 
 
+def _stub_surface(request):
+    """A surface that 'displays' nothing: headless console dispatch runs it inline, so the display
+    succeeds and the handler waits in the registry — exactly what the panel's hook would do."""
+
+
 class AskUserToolTest(unittest.TestCase):
     def setUp(self):
         self._saved = askuser.REGISTRY
         askuser.REGISTRY = askuser.RequestRegistry()      # per-test isolation of the live registry
         self._saved_surface = tools_ask.surface
-        tools_ask.surface = None
+        tools_ask.surface = _stub_surface
 
     def tearDown(self):
         askuser.REGISTRY.shutdown()
@@ -59,6 +66,34 @@ class AskUserToolTest(unittest.TestCase):
             with self.assertRaises(ToolError) as raised:
                 tools_ask.ask_user(title="", options=[{"label": "a"}, {"label": "b"}])
         self.assertIn("title", str(raised.exception))
+
+    def test_no_surface_fails_fast_instead_of_waiting_out_the_timeout(self):
+        """P0-e: with no question surface mounted (headless / bridge session) the card can never be
+        shown; the tool used to fall through to the 1,800 s registry wait. It must cancel the
+        request and fail at once. (The registry's default deadline is shortened so the OLD
+        behaviour fails in seconds instead of hanging the suite for 30 minutes.)"""
+        from unittest import mock
+
+        real_open = askuser.REGISTRY.open
+
+        def quick_open(payload, **kw):
+            kw.setdefault("timeout_s", 2.0)      # bound the OLD behaviour to seconds, not 30 minutes
+            return real_open(payload, **kw)
+
+        tools_ask.surface = None
+        try:
+            with use_context(self._ctx()), mock.patch.object(askuser.REGISTRY, "open", quick_open):
+                started = time.monotonic()
+                with self.assertRaises(ToolError) as raised:
+                    tools_ask.ask_user(title="Which unit?",
+                                       options=[{"label": "Millimetres", "likeliest": True},
+                                                {"label": "Inches"}])
+            self.assertLess(time.monotonic() - started, 5.0,
+                            "the no-surface refusal must be immediate, not a timeout")
+            self.assertIn("no question surface", str(raised.exception))
+            self.assertEqual(askuser.REGISTRY.pending(), [])   # the request was cancelled, nothing dangles
+        finally:
+            tools_ask.surface = _stub_surface
 
     def test_a_turn_without_a_conversation_refuses_to_ask(self):
         with use_context(ToolContext(turn_id="turn-1")):
@@ -164,7 +199,7 @@ class RunToolPipelineTest(unittest.TestCase):
         self._saved = askuser.REGISTRY
         askuser.REGISTRY = askuser.RequestRegistry()      # per-test isolation of the live registry
         self._saved_surface = tools_ask.surface
-        tools_ask.surface = None
+        tools_ask.surface = _stub_surface
 
     def tearDown(self):
         askuser.REGISTRY.shutdown()
