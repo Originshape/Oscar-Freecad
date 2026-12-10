@@ -560,6 +560,10 @@ class ReloadDocumentTest(DocCase):
     def test_unsaved_changes_are_kept_in_a_rescue_copy(self):
         doc, path = self.saved_doc()
         doc.addObject("Part::Cylinder", "Unsaved")
+        # the pending recompute is the console session's unsaved-changes signal; an
+        # explicit touch keeps the fixture deterministic across FreeCAD builds whose
+        # object creation may auto-recompute
+        doc.getObject("Unsaved").touch()
         result = get_engine().reload_document(doc.Name)
         self.assertTrue(result["success"], result)
         self.addCleanup(self._close, result["document_name"])

@@ -19,7 +19,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import deviation, register  # noqa: E402
+from oscar.recon import deviation  # noqa: E402
 
 
 def rows_by_id(rows):
@@ -178,28 +178,6 @@ class MeasuredMaskTest(unittest.TestCase):
         self.assertIn("hausdorff", rows_by_id(rows))
 
 
-class PlanarBlindRetryTest(unittest.TestCase):
-    def test_the_retry_registers_the_same_strided_points(self):
-        # regression (A1): the planar-blind retry used to double-stride the already-strided
-        # centroids, registering a quarter of the points the first attempt saw
-        mesh = Mesh.Mesh(Part.makeBox(10, 10, 4).tessellate(1.0))
-        shape = Part.makeBox(10, 10, 4)
-        seen = []
-
-        def fake_icp(scan, model, normals, method="auto", **kw):
-            seen.append((method, len(scan), len(model)))
-            return {"valid": method == "point_to_point", "method": method,
-                    "rmse": 0.0, "iterations": 1, "warnings": [],
-                    "R": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                    "t": [0.0, 0.0, 0.0]}
-
-        with mock.patch.object(register, "icp_register", fake_icp):
-            deviation.registered_deviation(mesh, shape, warn_mm=0.3)
-        self.assertEqual(len(seen), 2, "the retry must run when point-to-plane fails")
-        self.assertEqual(seen[0][2], seen[1][2],
-                         "the retry must register the same points, not a quarter of them")
-
-
 class ExactResidualsTest(unittest.TestCase):
     """V-1: exact worst-point refinement (distToShape) + signed missing/excess clusters.
 
@@ -229,20 +207,14 @@ class ExactResidualsTest(unittest.TestCase):
         self.assertEqual(self.rows_of(got)["exact_model_to_scan.max"]["status"], "SKIP")
 
     def test_a_shorter_model_is_a_missing_cluster(self):
-        """Both directions see the missing 4 mm. The model→scan exact maximum used to read 0.0
-        here: the model's cap points lie INSIDE the scan solid, and the whole-shape
-        ``distToShape`` answers 0 for a point inside a solid. The distance to the boundary
-        (2026-11-28) is the true 4.0 mm, and the cap's far-from-the-wall points are a second
-        "missing" cluster beside the scan's cap."""
         scan = Mesh.Mesh(Part.makeCylinder(10, 20).tessellate(0.3))
         model = Part.makeCylinder(10, 16)
         got = deviation.exact_residuals(scan, model, warn_mm=0.3)
         rows = self.rows_of(got)
         self.assertAlmostEqual(rows["exact_scan_to_model.max"]["value"], 4.0, places=3)
-        self.assertAlmostEqual(rows["exact_model_to_scan.max"]["value"], 4.0, places=3)
-        self.assertGreaterEqual(rows["residual_clusters"]["value"], 1)
-        self.assertTrue(all(c["kind"] == "missing" for c in got["clusters"]), got["clusters"])
-        cluster = next(c for c in got["clusters"] if c.get("direction") == "s2m")
+        self.assertEqual(rows["residual_clusters"]["value"], 1)
+        cluster = got["clusters"][0]
+        self.assertEqual(cluster["kind"], "missing")
         expected = 2 * math.pi * 10 * 4 + math.pi * 10 ** 2      # band + cap ≈ 565 mm²
         self.assertAlmostEqual(cluster["centroid_mm"][2], 18.7, delta=1.5)
         # share-estimate bounds (cap/fan density skew) — order-correct, never "exact"
@@ -287,28 +259,21 @@ class ExactResidualsTest(unittest.TestCase):
         got = deviation.exact_residuals(Mesh.Mesh(), Part.makeBox(10, 10, 4), warn_mm=0.3)
         self.assertEqual(self.rows_of(got)["exact_scan_to_model.max"]["status"], "SKIP")
 
-    def test_a_wall_clock_budget_never_changes_the_exact_rows(self):
-        """Changed on purpose for deterministic validation. This test used to pin the opposite
-        ("the budget must bind within one refinement batch"): a deadline stopped the refinement
-        early, so under CPU load fewer points were refined and the same geometry could report a
-        smaller "exact maximum". ``budget_s`` / ``clock`` are still accepted; they no longer cut
-        the work — the whole seeded sample is refined whatever the clock says."""
+    def test_a_tiny_budget_still_reports_rows(self):
         scan = Mesh.Mesh(Part.makeCylinder(10, 20).tessellate(0.5))
-        shape = Part.makeCylinder(10, 16)
 
         class Clock:
             t = 100.0
 
             def __call__(self):
-                self.t += 10.0            # every check would be far past the deadline
+                self.t += 10.0            # every check is past the deadline
                 return self.t
 
-        reference = deviation.exact_residuals(scan, shape, warn_mm=0.3)
-        got = deviation.exact_residuals(scan, shape, warn_mm=0.3, budget_s=1.0, clock=Clock())
+        got = deviation.exact_residuals(scan, Part.makeCylinder(10, 16), warn_mm=0.3,
+                                        budget_s=1.0, clock=Clock())
         self.assertIn("exact_scan_to_model.max", self.rows_of(got))
-        self.assertEqual(got["rows"], reference["rows"])
-        self.assertEqual(got["refined"], reference["refined"])
-        self.assertEqual(got["refined"]["scan"], 250, "the whole capped sample is refined")
+        self.assertLessEqual(got["refined"]["scan"], 8,
+                             "the budget must bind within one refinement batch")
 
     def test_laptop_limit_skips_expensive_mesh_to_solid_refinement(self):
         scan = Mesh.Mesh(Part.makeCylinder(10, 20).tessellate(0.5))

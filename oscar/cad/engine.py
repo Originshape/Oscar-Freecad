@@ -799,13 +799,23 @@ class CadEngine:
         try:
             if doc.isTouched():
                 return True
-            if App.GuiUp:
+        except Exception:  # noqa: BLE001 - Document.isTouched is not on every FreeCAD build
+            pass
+        try:
+            # the per-object check is the long-stable API: a document with any object
+            # waiting for its recompute holds changes the file on disk does not have
+            if any(obj.isTouched() for obj in doc.Objects):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        if App.GuiUp:
+            try:
                 import FreeCADGui as Gui
 
                 gui_doc = Gui.getDocument(doc.Name)
                 return bool(gui_doc is not None and gui_doc.Modified)
-        except Exception:  # noqa: BLE001
-            pass
+            except Exception:  # noqa: BLE001
+                pass
         return False
 
     @staticmethod
@@ -821,7 +831,12 @@ class CadEngine:
             doc.saveCopy(target)
         except Exception:  # noqa: BLE001
             return ""
-        return target if zipfile.is_zipfile(target) else ""
+        # some FreeCAD builds (1.1.3 on Linux/macOS) append the extension even to a
+        # name that already ends in .FCStd: accept the file actually written
+        for candidate in (target, target + ".FCStd"):
+            if os.path.isfile(candidate) and zipfile.is_zipfile(candidate):
+                return candidate
+        return ""
 
     # --------------------------------------------------------------- objects
 
