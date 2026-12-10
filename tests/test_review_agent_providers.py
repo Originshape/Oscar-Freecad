@@ -513,7 +513,7 @@ class CompatNamesTest(unittest.TestCase):
     PROVIDERS = ("Message ToolCall ToolResult ToolSpec StopRequested BaseProvider AnthropicProvider OpenAICompatProvider "
                  "make_provider list_models MAX_WIRE_IMAGES _looks_like_image_rejection "
                  "_anthropic_accepts_sampling _LEARNED").split()
-    WORKER = "stop pause resume _wait_if_paused _should_stop _run_turn _turn_request _finish _run_tools".split()
+    WORKER = "stop pause resume _wait_if_paused _should_stop _run_turn _turn_request _run_tools".split()   # _finish removed by the G3 audit (its only callers were compatibility pins)
     PROVIDER_METHODS = "_adapt_to_rejection _parse_stream _body _to_wire _headers _endpoint".split()
 
     def test_agent_names(self):

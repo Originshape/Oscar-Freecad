@@ -28,7 +28,8 @@ from oscar.cad import dispatch  # noqa: E402
 from oscar.cad.engine import CadEngine  # noqa: E402
 from oscar.toolctx import ToolContext, use_context  # noqa: E402
 
-STOPPED = {"success": False, "error": "stopped", "stopped": True}
+STOPPED = {"success": False, "error": "stopped", "stopped": True,
+           "exec_state": "cancelled"}   # P0-d: the stop results carry the execution state
 SH = "/bin/sh"
 
 
@@ -109,7 +110,7 @@ class RunStoppableTest(unittest.TestCase):
         threading.Timer(0.3, flag.set).start()
         t0 = time.monotonic()
         result = dispatch.run_stoppable(work, should_stop=flag.is_set)
-        self.assertEqual(result, {"error": "stopped"})
+        self.assertEqual(result, {"error": "stopped", "exec_state": "cancelled"})
         self.assertLess(time.monotonic() - t0, 5)
         release.set()
         self.assertTrue(finished.wait(5))          # nothing was killed: the discarded result just lands nowhere
@@ -118,7 +119,8 @@ class RunStoppableTest(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
         with use_context(ToolContext(should_stop=lambda: True)):
-            self.assertEqual(dispatch.run_stoppable(lambda: release.wait(10)), {"error": "stopped"})
+            self.assertEqual(dispatch.run_stoppable(lambda: release.wait(10)),
+                             {"error": "stopped", "exec_state": "cancelled"})
 
     def test_a_stop_probe_that_raises_does_not_abandon_healthy_work(self):
         def boom():

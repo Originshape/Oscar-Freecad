@@ -37,7 +37,10 @@ class CapabilityProjectionTest(unittest.TestCase):
             self.assertIn(row["maturity"], {
                 "AVAILABLE_AND_TESTED", "AVAILABLE_BUT_LIMITED", "IMPLEMENTED_BUT_UNVERIFIED",
                 "UNAVAILABLE", "UNSUPPORTED_IN_RUNTIME"})
-        self.assertEqual(catalog["freecad_version"], "1.1.4")
+        # the catalog reports the runtime's actual version — CI runners carry 1.1.3
+        # while the owner's machine carries 1.1.4; the pin is the runtime, not a literal
+        self.assertEqual(catalog["freecad_version"],
+                         ".".join(str(part) for part in FreeCAD.Version()[:3]))
 
 
 if __name__ == "__main__":
