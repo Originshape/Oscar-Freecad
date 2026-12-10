@@ -819,7 +819,7 @@ class HeadlessScreenshotTest(DocCase):
         image, reason = engine._screenshot_with_reason()
         self.assertIsNone(image)
         self.assertEqual(reason, "no 3D view (headless session)")
-        self.assertIsNone(tools._screenshot("Isometric", "Whatever"))
+        self.assertIsNone(tools._screenshot_with_reason("Isometric", "Whatever")[0])
 
     def test_capture_checked_gates_on_guiup_and_never_touches_freecadgui(self):
         self.assertEqual(views.capture_checked("/nonexistent/x.png"), (False, views.HEADLESS_REASON))

@@ -184,7 +184,10 @@ class CooperativeDispatchTest(unittest.TestCase):
 
         result, failed = _drive(self.app, stop_after_a_few_steps)[0]
         self.assertTrue(failed)
-        self.assertTrue(result.get("stopped"))
+        # a str result (a dispatch-level error text) fails WITH its content —
+        # a CI failure mode names itself instead of an AttributeError
+        self.assertIsInstance(result, dict, f"result={result!r}")
+        self.assertTrue(result.get("stopped"), f"result={result!r}")
         self.assertTrue(_settle(self.app, settled))
         self.assertLess(rolled_back[0], 40)          # it did NOT run on to the end ...
         self.assertGreater(rolled_back[0], 0)        # ... but did start, and cleaned up after itself
@@ -338,7 +341,10 @@ class ResponsiveReconstructionTest(unittest.TestCase):
             self.app, lambda: dispatch.dispatch(task, timeout=600, op="reconstruct_mesh",
                                                 should_stop=flag.is_set, cooperative=True))
         self.assertTrue(failed)
-        self.assertTrue(result.get("stopped"))
+        # a str result (a dispatch-level error text) fails WITH its content —
+        # a CI failure mode names itself instead of an AttributeError
+        self.assertIsInstance(result, dict, f"result={result!r}")
+        self.assertTrue(result.get("stopped"), f"result={result!r}")
         self.assertTrue(_settle(self.app, settled))          # the cancelled task finished its rollback
         self.assertEqual({o.Name for o in self.doc.Objects}, self.before)
         self.assertFalse(any(builder._marked(o) for o in self.doc.Objects))
@@ -428,7 +434,10 @@ class ResponsiveReconstructionTest(unittest.TestCase):
             self.app, lambda: dispatch.dispatch(task, timeout=600, op="reconstruct_mesh",
                                                 should_stop=flag.is_set, cooperative=True))
         self.assertTrue(failed)
-        self.assertTrue(result.get("stopped"))
+        # a str result (a dispatch-level error text) fails WITH its content —
+        # a CI failure mode names itself instead of an AttributeError
+        self.assertIsInstance(result, dict, f"result={result!r}")
+        self.assertTrue(result.get("stopped"), f"result={result!r}")
         self.assertTrue(_settle(self.app, settled))
         self.assertNotIn("finalization", stages)
         leftovers = [o.Name for o in self.doc.Objects
