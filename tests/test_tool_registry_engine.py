@@ -568,7 +568,10 @@ class ReloadDocumentTest(DocCase):
         self.assertTrue(result["success"], result)
         self.addCleanup(self._close, result["document_name"])
         rescue = result["rescue_copy"]
-        self.assertTrue(rescue.endswith(".FCStd"))
+        # the message carries the whole result: a rescue that did not happen shows
+        # WHY (the engine returns "" when the copy fails or was never attempted)
+        self.assertTrue(rescue.endswith(".FCStd"),
+                        f"rescue={rescue!r} result={result}")
         self.assertTrue(zipfile.is_zipfile(rescue))
         self.assertTrue(os.path.dirname(rescue).startswith(paths.cache_dir()), "under the cache dir")
         self.assertIsNone(App.getDocument(result["document_name"]).getObject("Unsaved"))
