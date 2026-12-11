@@ -21,6 +21,95 @@ from .tools_verify_text import fit_block  # noqa: F401
 _DOC = {"type": "string", "description": "Name of the Oscar document"}
 _MODES = ("parametric", "analyse", "repair", "solid", "plan")
 _TIMEOUT_S = 600.0
+_ACTIVE_RECON_LOCK = threading.Lock()
+_ACTIVE_RECON_KEYS: set[tuple[str, str, str]] = set()
+
+
+def _active_reconstruction(fn):
+    """Reject concurrent duplicate work on the same open source object and operation."""
+    @functools.wraps(fn)
+    def wrapped(doc_name, object=None, mode="parametric", *args, **kwargs):  # noqa: A002
+        ctx = current_context()
+        prior_run = getattr(ctx, "state", {}).get("reconstruction_run")
+        key = (str(doc_name or ""), str(object or ""), str(mode or "parametric"))
+        lease = {"key": key, "lock": threading.Lock(), "complete": True,
+                 "detached": False, "released": False}
+        with _ACTIVE_RECON_LOCK:
+            if key in _ACTIVE_RECON_KEYS:
+                raise ToolError("reconstruct_mesh: this source already has an active operation")
+            _ACTIVE_RECON_KEYS.add(key)
+        ctx.state["_reconstruction_active_lease"] = lease
+        try:
+            result = fn(doc_name, object, mode, *args, **kwargs)
+            trace = getattr(ctx, "state", {}).get("reconstruction_run")
+            if trace is not None and trace is not prior_run:
+                from .recon.run import finish
+
+                finish(trace, status="failed" if isinstance(result, dict) and result.get("error") else "complete",
+                       result=result if isinstance(result, dict) else None,
+                       error=(result or {}).get("error", "") if isinstance(result, dict) else "")
+            return result
+        except BaseException as exc:   # noqa: BLE001 - a cancelled task closes its trace too
+            trace = getattr(ctx, "state", {}).get("reconstruction_run")
+            if trace is not None and trace is not prior_run:
+                from .recon.run import finish
+
+                cancelled = bool(getattr(ctx, "should_stop", lambda: False)())
+                finish(trace, status="cancelled" if cancelled else "failed", error=str(exc))
+            raise
+        finally:
+            with lease["lock"]:
+                may_release = not lease["detached"] or lease["complete"]
+            if may_release:
+                _release_active_lease(lease)
+            if ctx.state.get("_reconstruction_active_lease") is lease:
+                ctx.state.pop("_reconstruction_active_lease", None)
+    return wrapped
+
+
+def _release_active_lease(lease):
+    with lease["lock"]:
+        if lease["released"]:
+            return
+        lease["released"] = True
+    with _ACTIVE_RECON_LOCK:
+        _ACTIVE_RECON_KEYS.discard(lease["key"])
+
+
+def _reconstruction_gui_call(fn, op, timeout=_TIMEOUT_S, cooperative=False):
+    """Keep the duplicate-run lease until a timed-out GUI callback actually returns.
+
+    ``cooperative=True``: the callback pauses with ``cad.dispatch.breathe()`` between its
+    steps, so FreeCAD's window keeps answering during the native build and the validation,
+    and Stop cancels it at its next pause (the callback rolls the document back itself)."""
+    lease = current_context().state.get("_reconstruction_active_lease")
+    if lease is None:
+        return _gui_call(fn, op, timeout, True) if cooperative else _gui_call(fn, op, timeout)
+    started = threading.Event()
+    with lease["lock"]:
+        lease["complete"] = False
+        lease["detached"] = False
+
+    def tracked():
+        started.set()
+        try:
+            return fn()
+        finally:
+            with lease["lock"]:
+                lease["complete"] = True
+                release = lease["detached"]
+            if release:
+                _release_active_lease(lease)
+
+    result, failure = (_gui_call(tracked, op, timeout, True) if cooperative
+                       else _gui_call(tracked, op, timeout))
+    with lease["lock"]:
+        if started.is_set() and not lease["complete"]:
+            lease["detached"] = True
+        elif not started.is_set():
+            # Dispatch abandoned a queued operation before it could mutate a document.
+            lease["complete"] = True
+    return result, failure
 
 # #58: the reconstruction pipeline's known stage order as a share of the whole pass
 # (the tool's own stages and the engine's ``stage()`` calls all funnel through

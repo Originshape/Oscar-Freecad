@@ -54,6 +54,55 @@ _MAX_THUMB_LOADS_PER_PASS = 2                                 # decode at most t
 _HEARTBEAT_STALL_S = 2.5                                      # a 1 s timer this late = the event loop was stalled (P0-a)
 
 
+class _StallLedger:
+    """#59: per-turn aggregation of the P0-a event-loop stall monitor — the interaction-level
+    freeze record. One heartbeat at a time it counts stalls (a fire later than the threshold
+    while a turn is active), the total frozen seconds, the worst gap and the activity at the
+    worst stall, and emits ONE ``gui_stall_summary`` at the turn's end (turnlog's ``gui_stall``
+    events keep firing one-per-stall as before). Pure timestamp bookkeeping — the heartbeat
+    slot feeds it, the tests drive it directly. It never terminates or interrupts anything:
+    it records, and the health reports read."""
+
+    def __init__(self, threshold_s: float = _HEARTBEAT_STALL_S):
+        self.threshold_s = float(threshold_s)
+        self._last: float | None = None
+        self.stalls = 0
+        self.total_s = 0.0
+        self.worst_s = 0.0
+        self.worst_activity: str | None = None
+
+    def fire(self, now: float, worker_active: bool, activity: str = "") -> dict | None:
+        """One heartbeat at ``now``: returns the stall event dict when this fire is late
+        (gap over the threshold) and a turn is active — the late fire itself resets the
+        baseline — otherwise ``None``. The baseline advances on every fire, idle or not,
+        so a turn's first heartbeat never counts the idle gap before it."""
+        previous, self._last = self._last, now
+        if previous is None or not worker_active:
+            return None
+        gap = now - previous
+        if gap <= self.threshold_s:
+            return None
+        self.stalls += 1
+        self.total_s += gap
+        if gap > self.worst_s:
+            self.worst_s, self.worst_activity = gap, activity
+        return {"seconds": round(gap, 1), "activity": activity}
+
+    def summary(self) -> dict | None:
+        """The turn-end record, or ``None`` when no stall fired during the turn."""
+        if not self.stalls:
+            return None
+        return {"stalls": self.stalls, "total_s": round(self.total_s, 1),
+                "worst_s": round(self.worst_s, 1), "worst_activity": self.worst_activity}
+
+    def reset(self) -> None:
+        self._last = None
+        self.stalls = 0
+        self.total_s = 0.0
+        self.worst_s = 0.0
+        self.worst_activity = None
+
+
 class TurnMixin:
     """Live-turn methods of the panel (see the module docstring)."""
 
@@ -65,6 +114,8 @@ class TurnMixin:
         self._turn_view: TurnView | None = None
         self._turn_seq = 0                              # keys rows and thumbnails of one turn apart from every other turn
         self._beat_at: float | None = None              # P0-a: last heartbeat fire; a late fire = an event-loop stall
+        self._stall_ledger = _StallLedger()             # #59: per-turn stall aggregation (the gui_stall_summary record)
+        self._worker_was_active = False                 # #59: the worker -> None transition emits the turn's summary
         self._steps_by_call: dict[str, Step] = {}
         self._thumbs = ThumbCache()
         self._thumb_retry = False
@@ -271,17 +322,30 @@ class TurnMixin:
         GUI task, a kernel call, a modal). One ``gui_stall`` event per stall — the late fire itself
         resets the baseline — naming the activity and the length; nothing is logged while no turn is
         active. This is the GUI harness's longest-silence measurement shipped as a permanent,
-        log-visible guard."""
+        log-visible guard.
+
+        #59 — the per-turn ``_StallLedger`` aggregates the same fires (count, total frozen seconds,
+        worst gap, activity at the worst) and emits one ``gui_stall_summary`` when the turn ends, so
+        a health report names the interaction-level problem in a single record. Recording only —
+        nothing here interrupts or terminates anything."""
         now = time.monotonic()
-        previous, self._beat_at = getattr(self, "_beat_at", None), now
-        if previous is not None:
-            gap = now - previous
-            if gap > _HEARTBEAT_STALL_S and self.worker is not None:
-                view = self._turn_view
-                activity = ""
-                if view is not None and isinstance(view.progress, dict):
-                    activity = str(view.progress.get("activity") or "")
-                log_event("gui_stall", seconds=round(gap, 1), activity=activity)
+        self._beat_at = now
+        view = self._turn_view
+        activity = ""
+        if view is not None and isinstance(view.progress, dict):
+            activity = str(view.progress.get("activity") or "")
+        ledger = getattr(self, "_stall_ledger", None)
+        busy = self.worker is not None
+        if ledger is not None:
+            event = ledger.fire(now, busy, activity)
+            if event is not None:
+                log_event("gui_stall", **event)
+            if getattr(self, "_worker_was_active", False) and not busy:
+                summary = ledger.summary()
+                if summary is not None:
+                    log_event("gui_stall_summary", **summary)
+                ledger.reset()
+            self._worker_was_active = busy
         busy = self.worker is not None and self._turn_chat_shown()
         self.heartbeat_row.setVisible(busy)
         self.activity_dot.setVisible(busy)
