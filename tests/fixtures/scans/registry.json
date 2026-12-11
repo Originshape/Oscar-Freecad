@@ -1,0 +1,24 @@
+{
+  "base_plate": {
+    "bbox_mm": [
+      0.0,
+      -1.6734911465824385e-15,
+      0.0,
+      185.0,
+      12.0,
+      200.0
+    ],
+    "expected_route": "prismatic_extrusion",
+    "expected_tier": "verified_parametric",
+    "facets": 5458,
+    "family": "prismatic_plate",
+    "name": "base_plate",
+    "path": "C:\\Users\\amrut\\Downloads\\base-plate-45.snapshot.1\\STL_file\\Base.STL",
+    "provenance": "the owner's actual scan of their base plate (supplied for the 2026-12-07 master implementation brief; the same file the manifest documents)",
+    "sha256": "1d47edc6609a36732daf7a702471f9dff957318085af1db58d66b296d07a9cd1",
+    "size_bytes": 272984,
+    "source_filename": "Base.STL",
+    "status": "registered",
+    "stl_format": "binary"
+  }
+}
