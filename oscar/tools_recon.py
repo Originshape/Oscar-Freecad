@@ -111,6 +111,110 @@ def _reconstruction_gui_call(fn, op, timeout=_TIMEOUT_S, cooperative=False):
             lease["complete"] = True
     return result, failure
 
+# #58: the reconstruction pipeline's known stage order as a share of the whole pass
+# (the tool's own stages and the engine's ``stage()`` calls all funnel through
+# ``report_stage``). A stage NOT in the table — a clarification waiting on the user,
+# an iteration the pipeline cannot pre-count — carries NO percentage: the
+# indeterminate state, exactly the issue's rule for "an accurate percentage cannot
+# be calculated". Elapsed time stays visible regardless (the progress payload keeps it).
+_STAGE_PROGRESS_PCT = {
+    "mesh_import_verification": 3,
+    "mesh_diagnosis": 8, "mesh_preparation": 15, "feature_recognition": 30,
+    "uncertainty_analysis": 35, "feature_planning": 40,
+    "native_cad_construction": 60, "geometric_validation": 80,
+    "exact_refinement": 85, "localized_analysis": 88,
+    "finalization": 95, "final_result": 100,
+}
+_ACTIVE_RECON_LOCK = threading.Lock()
+_ACTIVE_RECON_KEYS: set[tuple[str, str, str]] = set()
+
+
+def _active_reconstruction(fn):
+    """Reject concurrent duplicate work on the same open source object and operation."""
+    @functools.wraps(fn)
+    def wrapped(doc_name, object=None, mode="parametric", *args, **kwargs):  # noqa: A002
+        ctx = current_context()
+        prior_run = getattr(ctx, "state", {}).get("reconstruction_run")
+        key = (str(doc_name or ""), str(object or ""), str(mode or "parametric"))
+        lease = {"key": key, "lock": threading.Lock(), "complete": True,
+                 "detached": False, "released": False}
+        with _ACTIVE_RECON_LOCK:
+            if key in _ACTIVE_RECON_KEYS:
+                raise ToolError("reconstruct_mesh: this source already has an active operation")
+            _ACTIVE_RECON_KEYS.add(key)
+        ctx.state["_reconstruction_active_lease"] = lease
+        try:
+            result = fn(doc_name, object, mode, *args, **kwargs)
+            trace = getattr(ctx, "state", {}).get("reconstruction_run")
+            if trace is not None and trace is not prior_run:
+                from .recon.run import finish
+
+                finish(trace, status="failed" if isinstance(result, dict) and result.get("error") else "complete",
+                       result=result if isinstance(result, dict) else None,
+                       error=(result or {}).get("error", "") if isinstance(result, dict) else "")
+            return result
+        except BaseException as exc:   # noqa: BLE001 - a cancelled task closes its trace too
+            trace = getattr(ctx, "state", {}).get("reconstruction_run")
+            if trace is not None and trace is not prior_run:
+                from .recon.run import finish
+
+                cancelled = bool(getattr(ctx, "should_stop", lambda: False)())
+                finish(trace, status="cancelled" if cancelled else "failed", error=str(exc))
+            raise
+        finally:
+            with lease["lock"]:
+                may_release = not lease["detached"] or lease["complete"]
+            if may_release:
+                _release_active_lease(lease)
+            if ctx.state.get("_reconstruction_active_lease") is lease:
+                ctx.state.pop("_reconstruction_active_lease", None)
+    return wrapped
+
+
+def _release_active_lease(lease):
+    with lease["lock"]:
+        if lease["released"]:
+            return
+        lease["released"] = True
+    with _ACTIVE_RECON_LOCK:
+        _ACTIVE_RECON_KEYS.discard(lease["key"])
+
+
+def _reconstruction_gui_call(fn, op, timeout=_TIMEOUT_S, cooperative=False):
+    """Keep the duplicate-run lease until a timed-out GUI callback actually returns.
+
+    ``cooperative=True``: the callback pauses with ``cad.dispatch.breathe()`` between its
+    steps, so FreeCAD's window keeps answering during the native build and the validation,
+    and Stop cancels it at its next pause (the callback rolls the document back itself)."""
+    lease = current_context().state.get("_reconstruction_active_lease")
+    if lease is None:
+        return _gui_call(fn, op, timeout, True) if cooperative else _gui_call(fn, op, timeout)
+    started = threading.Event()
+    with lease["lock"]:
+        lease["complete"] = False
+        lease["detached"] = False
+
+    def tracked():
+        started.set()
+        try:
+            return fn()
+        finally:
+            with lease["lock"]:
+                lease["complete"] = True
+                release = lease["detached"]
+            if release:
+                _release_active_lease(lease)
+
+    result, failure = (_gui_call(tracked, op, timeout, True) if cooperative
+                       else _gui_call(tracked, op, timeout))
+    with lease["lock"]:
+        if started.is_set() and not lease["complete"]:
+            lease["detached"] = True
+        elif not started.is_set():
+            # Dispatch abandoned a queued operation before it could mutate a document.
+            lease["complete"] = True
+    return result, failure
+
 
 @dataclass
 class _RepairApproval:
@@ -1468,6 +1572,65 @@ def _recommendation_lines(recommendation: "dict | None") -> list:
     return out
 
 
+def _recovery_facts(result: dict) -> dict:
+    """The recovery facts for the verdict channel (Workstream D): reads the
+    unified recovery record PR #65 produces — absent records give an empty
+    dict (the panel then shows no recovery chip). Shared by the tool's facts
+    assembly and the integration tests so both read the SAME code."""
+    record = result.get("recovery")
+    if not (isinstance(record, dict) and record.get("outcome")):
+        return {}
+    facts = {"recovery_outcome": str(record.get("outcome"))}
+    if record.get("failed"):
+        facts["recovery_failed"] = str(record.get("failed"))
+    if isinstance(record.get("downstream"), (list, tuple)):
+        facts["recovery_affected"] = len(record["downstream"])
+    facts["rolled_back"] = bool(record.get("rolled_back"))
+    return facts
+
+
+def _recovery_lines(result: dict) -> list:
+    """Workstream D (recovery & failure intelligence): what failed, which
+    features were affected, what recovery was attempted, whether the previous
+    valid geometry was preserved and whether the user must intervene — from the
+    reconstruction's own recovery record and feature-state rows (PRs #61/#65
+    produce them). Absent keys produce no lines: the report never invents."""
+    record = result.get("recovery")
+    rows = result.get("feature_states") or []
+    out: list = []
+    if isinstance(record, dict) and record.get("outcome"):
+        parts = [f"RECOVERY: {record['outcome']}"]
+        if record.get("failed"):
+            parts.append(f"failed feature '{record['failed']}'")
+        if record.get("downstream"):
+            parts.append("affected: " + ", ".join(str(f) for f in record["downstream"][:6]))
+        if isinstance(record.get("preserved"), (list, tuple)):
+            parts.append(f"{len(record['preserved'])} feature(s) preserved")
+        if record.get("rolled_back"):
+            parts.append("the previous valid model was restored (rollback)")
+        if record.get("manual_intervention"):
+            parts.append("manual intervention required")
+        out.append(" — ".join(parts))
+        for attempt in (record.get("attempts") or [])[:4]:
+            if not isinstance(attempt, dict):
+                continue
+            method = attempt.get("alternative_op") or attempt.get("strategy") or "retry"
+            out.append(f"  attempted {method} for '{attempt.get('feature')}': "
+                       f"{attempt.get('outcome')}")
+    for row in rows:
+        if not isinstance(row, dict) or row.get("state") not in (
+                "FAILED", "INVALIDATED", "ROLLED_BACK"):
+            continue
+        history = row.get("history") or []
+        last = history[-1] if history and isinstance(history[-1], dict) else {}
+        reason = last.get("reason") or row.get("failure") or ""
+        out.append(f"  feature '{row.get('feature_id')}' ({row.get('feature_type')}): "
+                   f"{row.get('state')} — {reason}")
+        if len(out) > 12:
+            break
+    return out
+
+
 def _outcome_lines(result: dict) -> list:
     """The honest outcome (SUCCESS / PARTIAL / FAILURE with structured reasons), the eight-point
     failure report when it failed, and the review list (M11, M13)."""
@@ -1479,6 +1642,7 @@ def _outcome_lines(result: dict) -> list:
         out.append("FAILURE REPORT:")
         for key in sorted(report):
             out.append(f"  {key.replace('_', ' ')}: {report[key]}")
+    out.extend(_recovery_lines(result))
     for item in _review_items(result, status):
         out.append(f"REVIEW: {item}")
     vref = result.get("validation_reference") or {}
@@ -1628,12 +1792,18 @@ def _reconstruct_mesh(doc_name: str, object: str | None = None, mode: str = "par
     run_trace = None
 
     def report_stage(activity, **extra):
-        if run_trace is not None:
+        is_feature_feed = str(activity) == "feature_built"   # #58: not a stage — a live event
+        if run_trace is not None and not is_feature_feed:
             from .recon.run import advance
 
             advance(run_trace, activity, **extra)
+        _pct = _STAGE_PROGRESS_PCT.get(str(activity))
+        if _pct is not None:
+            extra.setdefault("progress_pct", _pct)
         if callable(progress):
             progress(activity, **extra)
+        if is_feature_feed:
+            return                              # the cad_feature events already log per feature
         # W3 (2026-12-05 brief): persist the stage boundary — the elapsed time since the
         # previous stage of THIS call, and the stage's own facts (never invented: a stage
         # that did not report is absent, not zero). Turn context rides the turnlog context.
@@ -2043,6 +2213,30 @@ def _reconstruct_mesh(doc_name: str, object: str | None = None, mode: str = "par
     if mesh_flow is not None:
         # the flow Ledger's evidence channel (same pattern as reference_result / param_names)
         ctx.state.setdefault("extra", {})["mesh_flow"] = mesh_flow
+    if mode == "parametric":
+        # #58: the reconstruction verdict rides the outcome's extra (the same channel as
+        # mesh_flow) so the agent's turn can END as its own verdict — the panel badge, the
+        # build summary and the turn header then all show the word the engine measured.
+        # The compact FACTS (measured deviation, feature and hole counts) ride with it so
+        # the step row can show the evidence without expanding it.
+        verdict = result.get("outcome")
+        if verdict not in ("verified_parametric", "partially_verified_parametric"):
+            verdict = "refused" if result.get("supported") is False else None
+        if verdict is not None:
+            facts = {"verdict": verdict}
+            hausdorff = next((r.get("value") for r in result.get("deviation") or []
+                              if r.get("id") == "hausdorff"), None)
+            if isinstance(hausdorff, (int, float)):
+                facts["hausdorff_mm"] = round(float(hausdorff), 3)
+            feature_count = (result.get("build") or {}).get("feature_count")
+            if isinstance(feature_count, int):
+                facts["features"] = feature_count
+            holes = result.get("survey") or {}
+            if isinstance(holes.get("holes"), list):
+                facts["holes"] = len(holes["holes"])
+            facts.update(_recovery_facts(result))
+            ctx.state.setdefault("extra", {})["reconstruction_verdict"] = verdict
+            ctx.state.setdefault("extra", {})["reconstruction_facts"] = facts
     payload = result.pop("analysis_payload", None)
     if payload is not None and getattr(ctx, "project", None) is not None:
         try:                                    # evidence file must never fail the tool

@@ -555,33 +555,54 @@ class Params:
         except Exception as exc:    # noqa: BLE001
             raise ParamsError(f"Params: cannot bind {getattr(obj, 'Name', '?')}.{prop} to '{final}': {exc}") from None
 
-    def _bound_counts(self, names: Iterable[str]) -> "dict[str, int]":
-        """For each alias, how many ExpressionEngine entries in the document contain ``<sheet>.<alias>`` (word boundary)."""
-        exprs: list[str] = []
+    def _bound_counts(self, names: Iterable[str]) -> "dict[str, tuple[int, list[str]]]":
+        """For each alias, ``(how many ExpressionEngine entries in the document contain
+        ``<sheet>.<alias>`` (word boundary), which OBJECTS carry them)`` — the object
+        names are the parameter's OWNERS: the features a value edit regenerates."""
+        entries: list[tuple[str, str]] = []      # (expression, object name)
         for obj in self._doc.Objects:
             if obj is self._sheet:
                 continue
             for entry in getattr(obj, "ExpressionEngine", None) or []:
                 try:
-                    exprs.append(str(entry[1]))
+                    entries.append((str(entry[1]), obj.Name))
                 except (IndexError, TypeError):
                     continue
         sheet = re.escape(self._sheet.Name)
-        out = {}
+        out: dict[str, tuple[int, list[str]]] = {}
         for n in names:
             pat = re.compile(rf"\b{sheet}\.{re.escape(n)}\b")
-            out[n] = sum(1 for e in exprs if pat.search(e))
+            hits = [(e, o) for e, o in entries if pat.search(e)]
+            out[n] = (len(hits), sorted({o for _e, o in hits}))
         return out
+
+    def _fed_by(self, rows: dict[str, int]) -> "dict[str, list[str]]":
+        """For each alias, which OTHER parameter cells' formulas reference it — the
+        sheet-internal dependents (an object-binding count cannot see these)."""
+        feeds: dict[str, list[str]] = {alias: [] for alias in rows}
+        for alias, row in rows.items():
+            pat = re.compile(rf"\b{re.escape(alias)}\b")
+            for other, other_row in rows.items():
+                if other == alias:
+                    continue
+                contents = self._sheet.getContents(f"B{other_row}") or ""
+                if contents.startswith("=") and pat.search(contents):
+                    feeds[alias].append(other)
+        return {alias: sorted(v) for alias, v in feeds.items()}
 
     def table(self) -> list[dict]:
         """One dict per row, the shape of ``cad.health.read_param_table`` rows.
 
         ``{"name", "value" (float or None for a text / unevaluable cell), "unit", "expr" ('' for a plain number, the
         '=...' text for a real formula), "source", "note", "cell" ('B14'), "bound" (ExpressionEngine entries that use
-        it), "needs_rebuild" (a count / shape parameter: editing it needs ``STAGE_OF_PARAM`` rebuilt)}``.
+        it), "needs_rebuild" (a count / shape parameter: editing it needs ``STAGE_OF_PARAM`` rebuilt), "owners" (the
+        OBJECTS whose expressions use it — the features an edit regenerates, capped),
+        "feeds" (the OTHER parameter cells whose formulas use it — the sheet-internal
+        dependents)}``.
         """
         rows = self._rows()
         bound = self._bound_counts(rows)
+        feeds = self._fed_by(rows)
         out = []
         for name, row in sorted(rows.items(), key=lambda kv: kv[1]):
             contents = self._sheet.getContents(f"B{row}") or ""
@@ -590,9 +611,11 @@ class Params:
             except ParamsError:
                 value = None
             expr = contents if contents.startswith("=") and not _LITERAL_FORMULA_RE.match(contents) else ""
+            count, owners = bound[name]
             out.append({"name": name, "value": value, "unit": self._text(f"C{row}"), "expr": expr,
                         "source": self._text(f"D{row}"), "note": self._text(f"E{row}"), "cell": f"B{row}",
-                        "bound": bound[name], "needs_rebuild": name in STAGE_OF_PARAM})
+                        "bound": count, "needs_rebuild": name in STAGE_OF_PARAM,
+                        "owners": owners[:8], "feeds": feeds.get(name, [])})
         return out
 
     @staticmethod

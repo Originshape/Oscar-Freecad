@@ -571,6 +571,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         self._open_errors: list[str] = []
         self._script_fail = ""
         self._validation: dict | None = None
+        self._recon_verdict = ""      # #58: the engine's reconstruction verdict (see _execute)
         self._validated_geo = 0
         self._last_phase = ""
         self._last_stop_reason = ""
@@ -1227,6 +1228,8 @@ class AgentWorker(ContextWiring, QtCore.QThread):
                     self._ledger.on_tool_result(outcome)
                 except Exception as e:  # noqa: BLE001
                     log_event("ledger_error", hook="ledger", error=f"{type(e).__name__}: {e}"[:200])
+        if outcome is not None and (verdict := loopcore.reconstruction_verdict(outcome)):
+            self._recon_verdict = verdict        # #58: the engine's own word ends the turn
         return text, image, is_error, outcome
 
     def _emit_step_finished(self, call, title: str, text: str, is_error: bool, skipped: bool,
@@ -1244,7 +1247,8 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             "delta": (o.delta if o is not None else {}) or {"added": [], "removed": [], "changed": []},
             "health": o.health if o is not None else None, "step_index": o.step_index if o is not None else -1,
             "snapshot_path": o.snapshot_path if o is not None else "", "snapshot_note": o.snapshot_note if o is not None else "",
-            "checkpoint": o.checkpoint if o is not None else "", "script_path": o.script_path if o is not None else ""}))
+            "checkpoint": o.checkpoint if o is not None else "", "script_path": o.script_path if o is not None else "",
+            "reconstruction_facts": ((o.extra or {}).get("reconstruction_facts") if o is not None else None)}))  # #58
 
     def _after_call(self) -> None:
         """Plan bookkeeping after a call: ``plan_changed`` on a new revision; a throwaway ledger that escalated becomes live."""
@@ -1458,7 +1462,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         # The gate passed.
         validation = self._validation
         ok_validation = isinstance(validation, dict) and bool(validation.get("ok")) and not ledger.claimed_only_steps()
-        outcome = "validated" if ok_validation else "answered"
+        outcome = loopcore.final_outcome("validated" if ok_validation else "answered", self._recon_verdict)  # #58
         ledger.mark_delivered(self.project is not None)
         summary = self._finalize(outcome)
         model_text = text + (self._cut_note() if _cut_off(stop) else "")

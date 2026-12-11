@@ -67,7 +67,12 @@ def params_factory(doc: Any = None, sheet: str = _params.SHEET_NAME) -> "_params
 # --------------------------------------------------------------------------------------------------------------------
 
 def render_table(rows: "list[dict]", sheet: str, cap: int = _MAX_ROWS) -> str:
-    """The parameter table as aligned text (``name value unit source bound``; a formula shows in its own column)."""
+    """The parameter table as aligned text (``name value unit source bound``; a formula shows in its own column).
+
+    #58/#60-follow-up (Phase H discovery): each row appends ``-> owners`` (the objects
+    whose expressions use the parameter — the features an edit regenerates) and
+    ``=> feeds`` (the other parameters whose formulas use it), so a user can see what
+    a value change affects BEFORE editing it."""
     if not rows:
         return f"Sheet '{sheet}' has no parameters yet."
     bound_total = sum(1 for r in rows if r.get("bound"))
@@ -79,6 +84,15 @@ def render_table(rows: "list[dict]", sheet: str, cap: int = _MAX_ROWS) -> str:
         mark = "" if not r.get("needs_rebuild") or r.get("bound") else " (rebuild: set_parameter)"
         lines.append(f"{r['name']:<{width}}{value:<11}{(r.get('unit') or '-'):<6}{(r.get('source') or '-'):<18}"
                      f"{r.get('bound', 0)!s:<7}{r.get('expr') or ''}{mark}")
+        owners = list(r.get("owners") or [])
+        feeds = list(r.get("feeds") or [])
+        if owners or feeds:
+            parts = []
+            if owners:
+                parts.append("-> " + ", ".join(owners[:6]) + (" +" if len(owners) > 6 else ""))
+            if feeds:
+                parts.append("=> " + ", ".join(feeds[:6]) + (" +" if len(feeds) > 6 else ""))
+            lines.append(f"{'':<{width}}{' '.join(parts)}")
     if len(rows) > cap:
         lines.append(f"+{len(rows) - cap} more")
     return "\n".join(lines)
