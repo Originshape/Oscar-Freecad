@@ -226,6 +226,11 @@ def drain_queue() -> None:
                 # its caller asked for this (Stop / the deadline) and the task rolled itself back: no error trace
                 request.result = f"cancelled: {e}"
                 request.failed = True
+            elif isinstance(e, InterruptedError):
+                # a cooperative task stopped ITSELF at a stage boundary (tools_recon re-raises
+                # after its cleanup): the stop contract is the stopped dict, never an error trace
+                request.result = _stopped_result(cooperative=True)
+                request.failed = True
             else:
                 # BaseException: a SystemExit / KeyboardInterrupt escaping this Qt slot would take the whole
                 # application (unsaved documents and all) down with it; a script's sys.exit() comes back as an
