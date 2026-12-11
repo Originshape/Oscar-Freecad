@@ -799,13 +799,24 @@ class CadEngine:
         try:
             if doc.isTouched():
                 return True
-            if App.GuiUp:
+        except Exception:  # noqa: BLE001 - Document.isTouched is not on every FreeCAD build
+            pass
+        try:
+            # obj.State is the long-stable API (DocumentObject.isTouched does not exist
+            # on every build): a document with any object waiting for its recompute
+            # holds changes the file on disk does not have
+            if any("Touched" in (obj.State or []) for obj in doc.Objects):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        if App.GuiUp:
+            try:
                 import FreeCADGui as Gui
 
                 gui_doc = Gui.getDocument(doc.Name)
                 return bool(gui_doc is not None and gui_doc.Modified)
-        except Exception:  # noqa: BLE001
-            pass
+            except Exception:  # noqa: BLE001
+                pass
         return False
 
     @staticmethod
@@ -820,8 +831,20 @@ class CadEngine:
         try:
             doc.saveCopy(target)
         except Exception:  # noqa: BLE001
-            return ""
-        return target if zipfile.is_zipfile(target) else ""
+            # some builds refuse to copy a document with objects pending recompute:
+            # resolve them in memory (a recompute never writes the file on disk) and
+            # retry once — the unsaved state the rescue must keep is still unsaved
+            try:
+                doc.recompute()
+                doc.saveCopy(target)
+            except Exception:  # noqa: BLE001
+                return ""
+        # some FreeCAD builds (1.1.3 on Linux/macOS) append the extension even to a
+        # name that already ends in .FCStd: accept the file actually written
+        for candidate in (target, target + ".FCStd"):
+            if os.path.isfile(candidate) and zipfile.is_zipfile(candidate):
+                return candidate
+        return ""
 
     # --------------------------------------------------------------- objects
 

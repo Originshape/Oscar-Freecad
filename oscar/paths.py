@@ -37,6 +37,9 @@ def cache_dir(*parts: str) -> str:
     """OSCAR_CACHE_DIR (read at CALL time) or ~/.cache/oscar, joined with ``parts``; the directory is created.
     Every module that caches (cad/headless, cad/engine, cad/scripting, refparts) uses this one function."""
     base = os.environ.get("OSCAR_CACHE_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "oscar")
+    base = os.path.expanduser(base)
+    if not os.path.isabs(base):
+        base = os.path.abspath(base)   # a RELATIVE OSCAR_CACHE_DIR must not follow the CWD
     path = os.path.join(base, *parts)
     os.makedirs(path, exist_ok=True)
     return path
@@ -97,7 +100,8 @@ def projects_dir(*, probe: bool = True) -> str:
     global PROJECTS_FALLBACK
     override = os.environ.get("OSCAR_PROJECTS_DIR")
     if override:
-        override = os.path.normpath(os.path.expanduser(override))   # a quoted ``~/Projects`` in a shell profile is not expanded by the shell
+        override = os.path.expanduser(override)   # a quoted ``~/Projects`` in a shell profile is not expanded by the shell
+        override = override if os.path.isabs(override) else os.path.abspath(override)   # a RELATIVE value must not follow the CWD
         if probe:
             os.makedirs(override, exist_ok=True)
         return override
