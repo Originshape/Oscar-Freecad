@@ -16,6 +16,8 @@ import numpy as np
 
 from . import meshops, recognize, section as _section
 from ..plan import builder
+from ..plan import feature_state
+from ..plan import recovery as _recovery
 
 EXTRA_VOLUME_TOLERANCE = 0.10
 
@@ -2098,7 +2100,9 @@ def _measured_mask(base, work, scan_report):
 
 _EXACT_MAX_IDS = ("exact_scan_to_model.max", "exact_model_to_scan.max")
 _CORRECT_MIN_GAP = 0.10          # fit vs constructed must disagree beyond 10% (relative)
-_CORRECT_ROUNDS = 1             # bounded: one deviation-driven correction round, keep-better
+_CORRECT_ROUNDS = 1             # the replan gate (issue #57's loop runs when this is on)
+_REPLAN_ROUNDS_MAX = 3          # issue #57: bounded multi-round replanning, keep-best
+_REPLAN_BUDGET_S = 120.0        # the wall budget for the WHOLE replan loop
 
 
 def corrections_from_regions(regions, survey, plan, *, warn_mm=0.3):
@@ -2917,7 +2921,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
         except MemoryBudgetExceeded as exc:   # #59: an honest refusal, never a kill
             return {"supported": False, "blocked": "memory_budget", "note": str(exc)}
         if early is not None:
-            return early
+            return feature_state.attach(early)
     (units_report, effective_unit, converted_from, conversion_factor, base, base_digest, diag,
      partial_meta, work, repair_info, repair_status, _state_authorized, survey, scan_report,
      measured_mask, klass, plan, meta,
@@ -2935,6 +2939,33 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     stage("native_cad_construction")
     report = _apply(plan)
     if not report.get("success"):
+        # Workstreams C+E: a genuinely different native operation for the same
+        # feature intent, tried ONCE per failed feature inside the bounded
+        # recovery, before any drop — keeping the feature beats dropping it.  A
+        # failed alternative changes nothing: the builder's per-feature
+        # transaction has already rolled the document back to the last good
+        # feature and the original failure stands.
+        _failed_feat = next((f for f in plan["features"]
+                             if f.get("id") == report.get("feature_id")), None)
+        for _alt in _recovery.method_alternatives(plan, report.get("feature_id")):
+            _plan_alt = _recovery.substitute_in_plan(plan, _failed_feat,
+                                                     _alt["alternative_op"])
+            if _plan_alt is None:
+                continue
+            _retry = _apply(_plan_alt)
+            _alt_attempt = {"feature": _alt["feature"],
+                            "original_op": _alt["original_op"],
+                            "alternative_op": _alt["alternative_op"],
+                            "reason": _alt["reason"],
+                            "outcome": ("rebuilt" if _retry.get("success")
+                                        else f"failed: {_retry.get('error')}")}
+            meta.setdefault("recovery_attempts", []).append(_alt_attempt)
+            if _retry.get("success"):
+                meta["method_alternative"] = {key: _alt[key] for key in
+                                              ("feature", "original_op",
+                                               "alternative_op", "reason")}
+                plan, report = _plan_alt, _retry
+            break                           # ONE alternative, bounded by design
         # P1.1 recovery: a failed DRESSING never discards the successful base
         # build — retry without the failed op, then without any dressing, and
         # record what was dropped (the deviation rows carry the honest cost)
@@ -3031,7 +3062,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
                                           "note": "the original could not be digested"}
     if not report.get("success"):
         result["outcome"] = "reconstruction_failed"
-        return result
+        return _recovery.attach(result)
     from . import deviation
 
     # P5: a multi-part build reports every Body; the deviation gates measure the UNION
@@ -3041,7 +3072,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     if model_shape is None:
         result["outcome"] = "reconstruction_failed"
         result["build_error"] = "the build reported success without a Body to validate"
-        return result
+        return _recovery.attach(result)
     stage("geometric_validation")
     measured = deviation.registered_deviation(work, model_shape, a="scan", b=model_label,
                                               warn_mm=warn_mm, mask=measured_mask, pause=pause)
@@ -3069,51 +3100,117 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     except Exception:  # noqa: BLE001 - localization is diagnostic, never a blocker
         result["localized_deviations"] = {"regions": [], "unattributed": 0,
                                          "note": "localization unavailable"}
-    # M1: bounded deviation-driven correction — engine-synthesized plans only (an explicit
-    # plan_override is the agent's decision and is never silently edited), ONE round, and the
-    # rebuild is kept only when it measurably improves the gate evidence; reverted otherwise.
+    # issue #57 (generalizing M1): bounded deviation-driven REPLANNING —
+    # engine-synthesized plans only (an explicit plan_override is the agent's
+    # decision and is never silently edited), a declared budget in rounds AND wall
+    # time, every attempt recorded (trigger, corrections, build outcome, the
+    # measured deviation, and the builder's own failure fields when a rebuild
+    # fails — the machine-readable causes feed the NEXT round's decision), the
+    # best completed result kept (a non-improving round is reverted and ENDS the
+    # loop: repeating it would repeat the same corrections), and no attempt
+    # repeats: a correction already proposed in an earlier round has converged.
+    if (engine_plan and _CORRECT_ROUNDS
+            and os.environ.get("OSCAR_RECON_CORRECT", "1") == "1"
+            and not (result.get("localized_deviations") or {}).get("regions")):
+        # the loop is enabled but there is nothing to correct: the record still
+        # exists (issue #57: every reconstruction carries its replan status)
+        meta["replan"] = {"rounds_max": _REPLAN_ROUNDS_MAX, "budget_s": _REPLAN_BUDGET_S,
+                          "rounds": [],
+                          "stopped": "no localized deviation regions to correct"}
     if (engine_plan and _CORRECT_ROUNDS
             and os.environ.get("OSCAR_RECON_CORRECT", "1") == "1"
             and (result.get("localized_deviations") or {}).get("regions")):
-        stage("correction_round")
-        corrections = corrections_from_regions(result["localized_deviations"]["regions"],
-                                               survey, plan, warn_mm=warn_mm)
-        if corrections:
-            saved = {c["parameter"]: plan["parameters"][c["parameter"]]["value"] for c in corrections}
-            for change in corrections:
+        import time as _time
+
+        replan_meta = {"rounds_max": _REPLAN_ROUNDS_MAX, "budget_s": _REPLAN_BUDGET_S,
+                       "rounds": []}
+        deadline = _time.monotonic() + _REPLAN_BUDGET_S
+        proposed: set = set()
+        for round_i in range(1, _REPLAN_ROUNDS_MAX + 1):
+            if _time.monotonic() >= deadline:
+                replan_meta["stopped"] = "budget exhausted"
+                break
+            stage("correction_round")
+            corrections = corrections_from_regions(
+                result["localized_deviations"]["regions"], survey, plan,
+                warn_mm=warn_mm)
+            fresh = [c for c in corrections
+                     if (c["parameter"], round(float(c["to"]), 4)) not in proposed]
+            if not corrections:
+                replan_meta["stopped"] = "converged: no corrections proposed"
+                break
+            if not fresh:
+                replan_meta["stopped"] = ("converged: every correction was already "
+                                          "proposed by an earlier round")
+                break
+            for c in fresh:
+                proposed.add((c["parameter"], round(float(c["to"]), 4)))
+            attempt = {"round": round_i,
+                       "trigger": "deviation attribution (HIGH confidence "
+                                  "DIMENSION_ERROR)",
+                       "corrections": fresh}
+            replan_meta["rounds"].append(attempt)
+            saved = {c["parameter"]: plan["parameters"][c["parameter"]]["value"]
+                     for c in fresh}
+            for change in fresh:
                 plan["parameters"][change["parameter"]]["value"] = change["to"]
             report2 = _apply(plan)
-            if report2.get("success"):
-                shape2, label2, body2 = _build_model_shape(doc, report2)
-                rows2 = deviation.registered_deviation(
-                    work, shape2, a="scan", b=label2,
-                    warn_mm=warn_mm, mask=measured_mask, pause=pause)["raw"]
-                hausdorff2 = next((r["value"] for r in rows2 if r["id"] == "hausdorff"), None)
-                # the amended plan is kept only for an improvement beyond the build's own noise
-                # (the same plan built twice differs by about 1e-5 mm)
-                if hausdorff2 is not None and (hausdorff is None or hausdorff2 < hausdorff - 1e-3):
-                    residual2 = None
-                    try:
-                        residual2 = deviation.exact_residuals(
-                            work, shape2, a="scan", b=label2,
-                            warn_mm=warn_mm, mask=measured_mask, pause=pause)
-                        rows2 = rows2 + residual2["rows"]
-                    except Exception:  # noqa: BLE001 - additive honesty, never a blocker
-                        residual2 = None
-                    report, rows, hausdorff = report2, rows2, hausdorff2
-                    result["build"], result["deviation"] = report2, rows2
-                    result["residual_analysis"] = residual2
-                    model_shape, model_label, body = shape2, label2, body2
-                    meta["corrections"] = corrections
-                else:                                   # worse or unmeasured: revert honestly
-                    for key, value in saved.items():
-                        plan["parameters"][key]["value"] = value
-                    _apply(plan)
-                    meta["corrections_reverted"] = corrections
-            else:
+            if not report2.get("success"):
+                # diagnosis feeds the planner: the builder's own failure fields are
+                # recorded machine-readably; a feature that failed to BUILD is not
+                # retried by later rounds (its correction already proved unsafe)
+                attempt["outcome"] = "build failed; reverted"
+                attempt["build_failure"] = {k: report2.get(k)
+                                            for k in ("error", "cause", "causes",
+                                                      "failed_op", "note")
+                                            if report2.get(k) is not None}
                 for key, value in saved.items():
                     plan["parameters"][key]["value"] = value
-                meta["corrections_reverted"] = corrections
+                _apply(plan)
+                break
+            shape2, label2, body2 = _build_model_shape(doc, report2)
+            rows2 = deviation.registered_deviation(
+                work, shape2, a="scan", b=label2,
+                warn_mm=warn_mm, mask=measured_mask, pause=pause)["raw"]
+            hausdorff2 = next((r["value"] for r in rows2 if r["id"] == "hausdorff"), None)
+            # the amended plan is kept only for an improvement beyond the build's own noise
+            # (the same plan built twice differs by about 1e-5 mm)
+            if hausdorff2 is not None and (hausdorff is None or hausdorff2 < hausdorff - 1e-3):
+                residual2 = None
+                try:
+                    residual2 = deviation.exact_residuals(
+                        work, shape2, a="scan", b=label2,
+                        warn_mm=warn_mm, mask=measured_mask, pause=pause)
+                    rows2 = rows2 + residual2["rows"]
+                except Exception:  # noqa: BLE001 - additive honesty, never a blocker
+                    residual2 = None
+                report, rows, hausdorff = report2, rows2, hausdorff2
+                result["build"], result["deviation"] = report2, rows2
+                result["residual_analysis"] = residual2
+                model_shape, model_label, body = shape2, label2, body2
+                meta["corrections"] = fresh
+                attempt["outcome"] = "kept"
+                attempt["hausdorff_mm"] = hausdorff2
+                # re-localize against the KEPT build so the next round corrects the
+                # current geometry, never the previous round's
+                if residual2 is not None:
+                    try:
+                        from . import localize as _localize2
+
+                        result["localized_deviations"] = _localize2.localize_deviations(
+                            residual2, survey=survey, plan=plan, build=report2,
+                            warn_mm=warn_mm)
+                    except Exception:  # noqa: BLE001 - localization is diagnostic
+                        pass
+            else:                                   # worse or unmeasured: revert honestly
+                for key, value in saved.items():
+                    plan["parameters"][key]["value"] = value
+                _apply(plan)
+                meta["corrections_reverted"] = fresh
+                attempt["outcome"] = "reverted: no improvement"
+                attempt["hausdorff_mm"] = hausdorff2
+                break           # a non-improving round ends the loop
+        meta["replan"] = replan_meta
     ok = _geometric_ok(hausdorff, result.get("deviation"), warn_mm)
     # M12: when a repair or a conversion changed the geometry, the rows above were measured against
     # the working copy only — the pre-repair mesh is measured against the same final body here,
@@ -3199,4 +3296,4 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
         # not unmodelled, and the report must not call it so.
         meta["tilted_faces_by_other_features"] = meta.pop("unmodelled_tilted_faces")
     stage("finalization")
-    return result
+    return _recovery.attach(result)
