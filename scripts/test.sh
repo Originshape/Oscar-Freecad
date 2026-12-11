@@ -37,9 +37,14 @@ use() {
   # the Windows spelling of the same directory, so tests comparing paths against the
   # env value see a mismatch. cygpath -w (C:\...) is the native form both sides then
   # share; unchanged on macOS/Linux/CI where the sandbox path is already native.
-  local loc; loc="$(cygpath -w "$1" 2>/dev/null || echo "$1")"
-  export FREECAD_USER_HOME="$loc\\fchome" OSCAR_AI_SETTINGS="$loc\\settings.json" OSCAR_PROJECTS_DIR="$loc\\projects"
-  export OSCAR_LOG_DIR="$loc\\logs" OSCAR_CACHE_DIR="$loc\\cache" OSCAR_DOWNLOAD_DIR="$loc\\downloads"
+  # the separator follows the platform: a literal backslash inside a POSIX path (Linux/macOS
+  # runners, where cygpath is absent) reaches the FreeCAD C++ file layer as part of a
+  # directory NAME and its zip writer then fails to open the file (the CI saveCopy failure)
+  local loc sep
+  loc="$(cygpath -w "$1" 2>/dev/null || true)"
+  if [ -n "$loc" ]; then sep='\'; else loc="$1"; sep='/'; fi
+  export FREECAD_USER_HOME="$loc${sep}fchome" OSCAR_AI_SETTINGS="$loc${sep}settings.json" OSCAR_PROJECTS_DIR="$loc${sep}projects"
+  export OSCAR_LOG_DIR="$loc${sep}logs" OSCAR_CACHE_DIR="$loc${sep}cache" OSCAR_DOWNLOAD_DIR="$loc${sep}downloads"
   # model-written scripts are off by default and asked about per call; the suite (and the GUI smoke test) runs them unasked
   export OSCAR_ALLOW_CODE=1
   # no daily "is there a newer Oscar?" request to the OriginShape server from a test run
