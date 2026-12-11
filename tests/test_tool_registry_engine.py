@@ -573,6 +573,13 @@ class ReloadDocumentTest(DocCase):
             probe["detector"] = _engine._has_unsaved_changes(doc)
             probe["states"] = [list(o.State) for o in doc.Objects]
             probe["direct_rescue"] = _engine._rescue_copy(doc, path)
+            try:                       # the raw call: the exception itself, verbatim
+                from oscar import paths as _paths
+                _raw = os.path.join(_paths.cache_dir("reload"), "probe.FCStd")
+                doc.saveCopy(_raw)
+                probe["raw_saveCopy"] = _raw
+            except Exception as exc:
+                probe["raw_saveCopy_error"] = f"{type(exc).__name__}: {exc}"
         except Exception as exc:                     # noqa: BLE001 - the probe itself must never hide the test
             probe["error"] = f"{type(exc).__name__}: {exc}"
         result = get_engine().reload_document(doc.Name)
