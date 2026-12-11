@@ -57,7 +57,6 @@ RULE_TEXT = {
 CHOICE_ACCEPT = "accept"
 CHOICE_RETAIN = "retain_measured"
 CHOICE_OTHER = "other_value"
-CHOICES = (CHOICE_ACCEPT, CHOICE_RETAIN, CHOICE_OTHER)
 
 CLASSIFICATION_CONFIDENCE_MIN = 0.5   # below this + alternatives = ambiguous interpretation
 CRITICAL_CONFIDENCE_MIN = 0.5         # critical measurements must reach this confidence
@@ -328,19 +327,37 @@ def pending_questions(triggers):
 # the rule-4 question payload
 
 
+UNIT_LABELS = (("mm", 1.0, "mm"), ("cm", 10.0, "cm"), ("m", 1000.0, "m"),
+               ("inch", 25.4, "in"), ("ft", 304.8, "ft"))
+
+
 def _interpretations(dims):
-    """All unit readings of the source dimensions, normalized per idiom (spec §16.2)."""
+    """The unit readings of the mesh's NUMBERS as the choice the user makes (spec §16.2).
+
+    A source unit ``u`` means the numbers in the file are ``u`` and the part is built
+    ``numbers x factor`` millimetres — that is what ``reconstruct`` does with the answer. So each
+    reading states the size the part will have, in mm, never the numbers converted the other way
+    (the labels used to divide by the factor and show "inch — 2 x 1 x 0.5 inch" for a 50.8 x 25.4
+    x 12.7 mm mesh; choosing it then built a 1290 mm part — measured in the live GUI)."""
     out = []
-    for unit, factor in (("mm", 1.0), ("cm", 10.0), ("inch", 25.4)):
-        values = [round(d / factor, 4) for d in dims]
-        out.append({"unit": unit, "dims": values,
-                    "label": f"{unit} — " + " × ".join(f"{v:g}" for v in values) + f" {unit}"})
+    dims = [float(d) for d in (dims or [])]
+    for unit, factor, suffix in UNIT_LABELS:
+        in_unit = [round(d / factor, 4) for d in dims]           # the numbers, written in ``unit``
+        as_mm = [round(d * factor, 4) for d in dims]             # what the choice builds
+        out.append({"unit": unit, "dims": as_mm, "values_in_unit": in_unit,
+                    "label": (f"{unit} — the mesh numbers are {suffix}: the part is "
+                              + " × ".join(f"{v:g}" for v in as_mm) + " mm")})
     return out
 
 
 def _unit_recommendation(unit_status):
     if unit_status == POSSIBLE_MM_INCH_MISMATCH:
-        return "inch — the dimensions sit exactly on the inch fraction grid, not the mm grid"
+        # the numbers are exact inch multiples WRITTEN IN MM (190.5 = 7.5 in): an inch design
+        # exported in mm. Reading them as inches would make the part 25.4x too large, so that
+        # reading is the exception the user has to confirm, not the recommendation.
+        return ("mm — the numbers are exact inch multiples written in millimetres (an inch "
+                "design exported in mm); choose 'inch' only if the numbers themselves are "
+                "inch values, which makes the part 25.4x larger")
     if unit_status == SCALE_AMBIGUOUS:
         return "mm — FreeCAD's native unit; both grids fit, the evidence cannot separate them"
     return "mm"
@@ -350,7 +367,7 @@ def build_question(trigger):
     """The rule-4 payload: measured, proposal, why clarification is needed, tolerance,
     confidence, evidence and the accept / retain-measured / other-value options."""
     trigger = trigger or {}
-    parameter = trigger.get("parameter")
+    parameter = trigger.get("display_parameter") or trigger.get("parameter")
     rule = trigger.get("rule")
     measured, proposal = trigger.get("measured"), trigger.get("proposal")
     payload = {

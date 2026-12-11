@@ -406,6 +406,36 @@ class DeepEditabilityTest(VerifyCase):
 # ---------------------------------------------------------------------------------------------- check_fit
 
 
+class ValidationRecordTest(VerifyCase):
+    """F-3: the verdict record the agent's turn-outcome counter reads — ``run_tool`` moves the stash the
+    handler leaves in ``ctx.state["extra"]`` into ``ctx.outcome.extra["validation"]`` (the real wiring the
+    agent-loop suite pins on the fake pipeline)."""
+
+    def test_validate_model_leaves_the_record_in_the_outcome_extra(self):
+        doc = self.enclosure()
+        ctx = ToolContext()
+        text, _image, is_error = self.run_tool("validate_model", ctx=ctx, doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        record = ctx.outcome.extra.get("validation")
+        self.assertIsInstance(record, dict)
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["doc"], doc.Name)
+        self.assertIn("RESULT: VALID", record["text"])
+        self.assertNotIn("health", record)          # trimmed: no whole-document blob rides the outcome
+
+    def test_check_fit_leaves_the_record_in_the_outcome_extra(self):
+        doc = self.enclosure()
+        ctx = ToolContext()
+        text, _image, is_error = self.run_tool("check_fit", ctx=ctx, doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        record = ctx.outcome.extra.get("validation")
+        self.assertIsInstance(record, dict)
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["doc"], doc.Name)
+        self.assertTrue(record["fit_ran"])
+        self.assertEqual(record["fail_rows"], [])
+
+
 class CheckFitTest(VerifyCase):
     def test_a_correct_enclosure_prints_one_line_per_row_and_the_count_line(self):
         doc = self.enclosure()
@@ -748,6 +778,7 @@ class PartialRecordTest(VerifyCase):
                  ("alignment", "hooks.engagement"): "fit.retention",
                  ("alignment", "alignment.standoffs"): "fit.ports",
                  ("containment", "containment.ports"): "fit.ports",
+                 ("recon_deviation", "scan_to_model.max"): "recon.deviation",
                  ("coverage", "reference.status"): ""}
         from oscar import project_validation
 
@@ -1045,8 +1076,9 @@ class ParamsUnboundGateTest(VerifyCase):
         doc.recompute()
         return obj
 
-    def touched_ctx(self, doc, *names):
-        return ToolContext(state={"touched": {doc.Name: set(names)}})
+    def touched_ctx(self, doc, *names, request="Reconstruct the imported scan as an editable parametric model"):
+        return ToolContext(state={"touched": {doc.Name: set(names)}, "request": request},
+                           request=request)
 
     def test_an_unbound_sheet_beside_geometry_fails_validation(self):
         doc = self.new_doc("Unbound1")
@@ -1065,12 +1097,25 @@ class ParamsUnboundGateTest(VerifyCase):
         self.sheet(doc)
         box = doc.addObject("Part::Box", "Bound")
         box.setExpression("Length", "Parameters.plate_len")
+        box.setExpression("Width", "Parameters.plate_wid")
         doc.recompute()
         text, _img, is_error = self.run_tool("validate_model",
                                              ctx=self.touched_ctx(doc, "Parameters", "Bound"),
                                              doc_name=doc.Name)
         self.assertFalse(is_error, text)
         self.assertNotIn("PARAMS_UNBOUND", text)
+
+    def test_a_partially_bound_sheet_reports_the_unbound_dimension(self):
+        doc = self.new_doc("UnboundPartial")
+        self.sheet(doc, rows=(("plate_len", 60.0), ("plate_wid", 40.0)))
+        box = doc.addObject("Part::Box", "Bound")
+        box.setExpression("Length", "Parameters.plate_len")
+        doc.recompute()
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Parameters", "Bound"), doc_name=doc.Name)
+        self.assertTrue(is_error, text)
+        error_line = next(line for line in text.splitlines() if line.startswith("ERROR PARAMS_UNBOUND"))
+        self.assertIn("plate_wid", error_line)
 
     def test_a_sheet_without_geometry_or_geometry_without_a_sheet_is_fine(self):
         doc = self.new_doc("Unbound3")
@@ -1082,6 +1127,17 @@ class ParamsUnboundGateTest(VerifyCase):
         text, _img, is_error = self.run_tool(
             "validate_model", ctx=self.touched_ctx(doc2, "Deliverable"), doc_name=doc2.Name)
         self.assertFalse(is_error, text)                       # no sheet at all
+
+    def test_ordinary_build_does_not_require_every_reference_sheet_row_to_drive_geometry(self):
+        doc = self.new_doc("UnboundOrdinary")
+        self.sheet(doc)
+        self.solid(doc)
+        request = "Build a box for reference and keep the dimensions in a note"
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Parameters", "Deliverable", request=request),
+            doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("PARAMS_UNBOUND", text)
 
 
 class NonParametricDeliverableGateTest(VerifyCase):
@@ -1146,7 +1202,8 @@ if __name__ == "__main__":
 
 
 class ReopenProbeTest(unittest.TestCase):
-    """D-2: the opt-in save/reopen evidence row — never claimed when not checked."""
+    """D-2 / W2 (2026-12-05): the save/reopen evidence row is DEFAULT-ON — a real round trip;
+    the explicit opt-out (OSCAR_VALIDATE_REOPEN=0) reports `skipped`, never a pass."""
 
     def setUp(self):
         import FreeCAD as App
@@ -1154,20 +1211,87 @@ class ReopenProbeTest(unittest.TestCase):
         self.doc = App.newDocument("ReopenT")
         self.addCleanup(App.closeDocument, self.doc.Name)
 
-    def test_default_off_reports_not_checked_and_never_gates(self):
-        result = TV.run_validation(self.doc.Name, deep=True)
-        self.assertFalse(result.reopen.get("checked"))
-        self.assertIn("opt-in", result.reopen["note"])
-        self.assertIn("REOPEN:", result.text)
-        self.assertNotIn("REOPEN", " ".join(result.gate_errors))
-
-    def test_opt_in_verifies_a_parametric_document_round_trip(self):
+    def test_the_opt_out_reports_skipped_and_never_gates(self):
         import verify_support as S
 
         S.build_parametric(self.doc)
         self.doc.recompute()
-        with mock.patch.dict(os.environ, {"OSCAR_VALIDATE_REOPEN": "1"}):
+        with mock.patch.dict(os.environ, {"OSCAR_VALIDATE_REOPEN": "0"}):
             result = TV.run_validation(self.doc.Name, deep=True)
+        self.assertFalse(result.reopen.get("checked"))
+        self.assertTrue(result.reopen.get("skipped"))
+        self.assertIn("opt-out", result.reopen["note"])
+        self.assertIn("REOPEN:", result.text)
+        self.assertNotIn("REOPEN", " ".join(result.gate_errors))
+
+    def test_default_on_verifies_a_parametric_document_round_trip(self):
+        import verify_support as S
+
+        S.build_parametric(self.doc)
+        self.doc.recompute()
+        result = TV.run_validation(self.doc.Name, deep=True)
         self.assertTrue(result.reopen.get("checked"), result.reopen)
         self.assertTrue(result.reopen.get("ok"), result.reopen)
         self.assertIn("REOPEN: ok", result.text)
+
+
+# ---------------------------------------------------------------------------------------------- P0-e honesty
+# A verification probe that could not run is never a vacuous pass: the four probe-gated
+# validations used to return [] when their scan failed (documented "Silent when the scan cannot
+# run"), and the DFM advice rows vanished on a kit failure. Each must now be an explicit,
+# model-visible error/line (brief 2026-12-04, work package P0-e).
+
+
+class ProbeFailureHonestyTest(VerifyCase):
+    def _ctx(self):
+        return ToolContext(conversation_id="probe-chat", turn_id="probe-turn")
+
+    def test_parametric_probe_failure_is_a_gate_error_not_a_pass(self):
+        with mock.patch.object(TV, "_parametric_state", return_value=None):
+            errors = TV._parametric_gate_errors(self._ctx(), "Doc", set())
+        self.assertEqual([e["code"] for e in errors], ["PARAMETRIC_UNCHECKED"], errors)
+        self.assertIn("could not be checked", errors[0]["message"])
+        self.assertIn("validate_model again", errors[0]["message"])
+
+    def test_params_unbound_probe_failure_is_a_gate_error_not_a_pass(self):
+        ctx = ToolContext(state={"touched": {"Doc": {"Parameters"}}},
+                          request="Reconstruct the imported scan as an editable parametric model")
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._params_unbound_gate_errors(ctx, "Doc")
+        self.assertEqual([e["code"] for e in errors], ["PARAMS_UNCHECKED"], errors)
+        self.assertIn("GUI thread busy", errors[0]["message"])
+
+    def test_non_parametric_probe_failure_is_a_gate_error_not_a_pass(self):
+        import types
+
+        ctx = ToolContext(state={"touched": {"Doc": {"Body"}}},
+                          ledger=types.SimpleNamespace(request="reconstruct the scanned bracket"))
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._non_parametric_gate_errors(ctx, "Doc")
+        self.assertEqual([e["code"] for e in errors], ["NON_PARAMETRIC_UNCHECKED"], errors)
+
+    def test_cutter_probe_failure_is_a_gate_error_not_a_pass(self):
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._cutter_gate_errors(self._ctx(), "Doc")
+        self.assertEqual([e["code"] for e in errors], ["CUTTERS_UNCHECKED"], errors)
+
+    def test_a_failed_dfm_scan_returns_its_reason_not_silence(self):
+        from oscar.kit import checks as kit_checks
+
+        with mock.patch.object(kit_checks, "dfm_rows", side_effect=RuntimeError("kit scan broke")):
+            rows, error = TV._dfm({"board": "rpi4b"})
+        self.assertEqual(rows, [])
+        self.assertIn("kit scan broke", error)
+
+    def test_a_failed_dfm_scan_is_stated_in_the_validation_text(self):
+        from oscar.kit import checks as kit_checks, spec as kit_spec
+
+        doc = self.enclosure()
+        project = S.FakeProject(spec=kit_spec.default_spec().to_dict())
+        ctx = ToolContext(project=project, intent="enclosure")
+        with mock.patch.object(kit_checks, "dfm_rows", side_effect=RuntimeError("kit scan broke")):
+            result = TV.run_validation(doc.Name, ctx=ctx)
+        self.assertIn("DFM checks did not run: ", result.text)
+        self.assertIn("kit scan broke", result.text)
+        self.assertNotIn("dfm", result.ran)
+        self.assertIn("dfm", result.not_validated)

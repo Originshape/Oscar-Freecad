@@ -17,7 +17,6 @@ STATUS_ENUM = ("proposed", "approved", "rejected", "deferred")
 # §15.1 column letters — the only columns this module may write.
 COLUMNS = (("measured", "F"), ("deviation", "G"), ("tolerance", "H"),
            ("confidence", "I"), ("basis", "J"), ("status", "K"))
-FIRST_COLUMN = "F"
 
 _NUMBER_FIELDS = ("measured", "deviation", "tolerance")
 
