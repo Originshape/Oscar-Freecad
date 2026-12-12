@@ -375,7 +375,10 @@ class ResponsiveReconstructionTest(unittest.TestCase):
                 settled.set()
 
         closer = QtCore.QTimer()
-        closer.setInterval(10)
+        # interval 0: fires on every event-loop pass, so the close lands at the FIRST
+        # pause after the build begins — a 10 ms interval lost the race on fast Linux
+        # runners (the task reached finalization inside one timer period)
+        closer.setInterval(0)
         done_closing = threading.Event()
 
         def _close_between_slices():
