@@ -41,15 +41,66 @@ from PySide import QtCore, QtWidgets
 
 from . import panel_theme as _theme
 from .panel_blocks import Block, Step, ThumbCache, _accent, _font_size, _muted
-from .panel_render import (TurnView, account_problem_card, artifacts_strip_html, header_text, make_turn_meta,
-                           outcome_badge, parse_clarification, plan_strip_html, split_build_summary,
-                           trim_turn_metas, unique_call_id)
+from .turnlog import log_event
+from .panel_render import (RECON_STAGE_WORDS, TurnView, account_problem_card, artifacts_strip_html,
+                           header_text, make_turn_meta, outcome_badge, parse_clarification,
+                           plan_strip_html, split_build_summary, trim_turn_metas, unique_call_id)
 
 # Status texts that only mean "busy": the first streamed text supersedes them. Anything else (waiting
 # for an approval, pausing, stopping, a tool name) stays until the next status change.
 _GENERIC_STATUS = ("Thinking", "Working…")
 _PROVIDER_ACTIVITIES = ("thinking", "writing", "tool_args")   # Act now only makes sense while a provider call is open
 _MAX_THUMB_LOADS_PER_PASS = 2                                 # decode at most this many PNGs in one render pass
+_HEARTBEAT_STALL_S = 2.5                                      # a 1 s timer this late = the event loop was stalled (P0-a)
+
+
+class _StallLedger:
+    """#59: per-turn aggregation of the P0-a event-loop stall monitor — the interaction-level
+    freeze record. One heartbeat at a time it counts stalls (a fire later than the threshold
+    while a turn is active), the total frozen seconds, the worst gap and the activity at the
+    worst stall, and emits ONE ``gui_stall_summary`` at the turn's end (turnlog's ``gui_stall``
+    events keep firing one-per-stall as before). Pure timestamp bookkeeping — the heartbeat
+    slot feeds it, the tests drive it directly. It never terminates or interrupts anything:
+    it records, and the health reports read."""
+
+    def __init__(self, threshold_s: float = _HEARTBEAT_STALL_S):
+        self.threshold_s = float(threshold_s)
+        self._last: float | None = None
+        self.stalls = 0
+        self.total_s = 0.0
+        self.worst_s = 0.0
+        self.worst_activity: str | None = None
+
+    def fire(self, now: float, worker_active: bool, activity: str = "") -> dict | None:
+        """One heartbeat at ``now``: returns the stall event dict when this fire is late
+        (gap over the threshold) and a turn is active — the late fire itself resets the
+        baseline — otherwise ``None``. The baseline advances on every fire, idle or not,
+        so a turn's first heartbeat never counts the idle gap before it."""
+        previous, self._last = self._last, now
+        if previous is None or not worker_active:
+            return None
+        gap = now - previous
+        if gap <= self.threshold_s:
+            return None
+        self.stalls += 1
+        self.total_s += gap
+        if gap > self.worst_s:
+            self.worst_s, self.worst_activity = gap, activity
+        return {"seconds": round(gap, 1), "activity": activity}
+
+    def summary(self) -> dict | None:
+        """The turn-end record, or ``None`` when no stall fired during the turn."""
+        if not self.stalls:
+            return None
+        return {"stalls": self.stalls, "total_s": round(self.total_s, 1),
+                "worst_s": round(self.worst_s, 1), "worst_activity": self.worst_activity}
+
+    def reset(self) -> None:
+        self._last = None
+        self.stalls = 0
+        self.total_s = 0.0
+        self.worst_s = 0.0
+        self.worst_activity = None
 
 
 class TurnMixin:
@@ -62,6 +113,9 @@ class TurnMixin:
     def _init_turn_state(self) -> None:
         self._turn_view: TurnView | None = None
         self._turn_seq = 0                              # keys rows and thumbnails of one turn apart from every other turn
+        self._beat_at: float | None = None              # P0-a: last heartbeat fire; a late fire = an event-loop stall
+        self._stall_ledger = _StallLedger()             # #59: per-turn stall aggregation (the gui_stall_summary record)
+        self._worker_was_active = False                 # #59: the worker -> None transition emits the turn's summary
         self._steps_by_call: dict[str, Step] = {}
         self._thumbs = ThumbCache()
         self._thumb_retry = False
@@ -261,7 +315,37 @@ class TurnMixin:
 
     def _update_heartbeat(self) -> None:
         """Show a short, user-facing description derived from the worker's current progress state — shown
-        in the running turn's chat only (another chat's screen is idle)."""
+        in the running turn's chat only (another chat's screen is idle).
+
+        P0-a (2026-12-04 brief) — production event-loop stall monitor: this slot is driven by a 1 s
+        QTimer on the GUI thread, so a fire that arrives late means the loop could not run (a plain
+        GUI task, a kernel call, a modal). One ``gui_stall`` event per stall — the late fire itself
+        resets the baseline — naming the activity and the length; nothing is logged while no turn is
+        active. This is the GUI harness's longest-silence measurement shipped as a permanent,
+        log-visible guard.
+
+        #59 — the per-turn ``_StallLedger`` aggregates the same fires (count, total frozen seconds,
+        worst gap, activity at the worst) and emits one ``gui_stall_summary`` when the turn ends, so
+        a health report names the interaction-level problem in a single record. Recording only —
+        nothing here interrupts or terminates anything."""
+        now = time.monotonic()
+        self._beat_at = now
+        view = self._turn_view
+        activity = ""
+        if view is not None and isinstance(view.progress, dict):
+            activity = str(view.progress.get("activity") or "")
+        ledger = getattr(self, "_stall_ledger", None)
+        busy = self.worker is not None
+        if ledger is not None:
+            event = ledger.fire(now, busy, activity)
+            if event is not None:
+                log_event("gui_stall", **event)
+            if getattr(self, "_worker_was_active", False) and not busy:
+                summary = ledger.summary()
+                if summary is not None:
+                    log_event("gui_stall_summary", **summary)
+                ledger.reset()
+            self._worker_was_active = busy
         busy = self.worker is not None and self._turn_chat_shown()
         self.heartbeat_row.setVisible(busy)
         self.activity_dot.setVisible(busy)
@@ -284,6 +368,15 @@ class TurnMixin:
             text = "Oscar is retrying the current step…"
         elif activity == "validating" or phase == "VERIFY":
             text = "Oscar is validating the geometry…"
+        elif activity in RECON_STAGE_WORDS:      # a mesh reconstruction stage (tools_recon progress)
+            text = f"Oscar is {RECON_STAGE_WORDS[activity]}…"
+        elif activity == "feature_built":
+            # #58: the live feature feed — one payload per built feature
+            index = total = None
+            if view is not None and isinstance(view.progress, dict):
+                index, total = view.progress.get("index"), view.progress.get("total")
+            text = ("Oscar is building the model…"
+                    + (f" · feature {index}/{total}" if index is not None and total else ""))
         elif activity == "running_tool":
             text = ("Oscar is building the model…" if phase == "BUILD" else
                     "Oscar is checking the source model…" if phase == "SOURCE" else
@@ -298,6 +391,14 @@ class TurnMixin:
             text = "Oscar is thinking…"
         else:
             text = "Oscar is working…"
+        # #58: quantitative progress — the reconstruct tool's stage table sends
+        # ``progress_pct`` with each stage boundary (a stage that cannot be pre-counted
+        # sends none: the indeterminate state, the elapsed time stays visible). The
+        # percentage is APPENDED to the heartbeat text, never replacing the stage word.
+        pct = (view.progress.get("progress_pct")
+               if view is not None and isinstance(view.progress, dict) else None)
+        if isinstance(pct, (int, float)) and 0 <= pct <= 100:
+            text = f"{text} · {int(pct)}%"
         self.heartbeat_label.setText(text)
         paused = bool(getattr(self, "_paused", False))
         self.pause_btn.setVisible(busy)
@@ -875,7 +976,25 @@ class TurnMixin:
         if problem or (sent and sent.get("account")):
             self._refresh_account(force=True)   # credits were spent, or the account is why the turn failed
         self._turn_session = None   # the turn is fully closed: whatever comes next belongs to the chat shown
+        self._restore_composer_focus()   # #58: the keyboard belongs back in the composer after a turn
         QtCore.QTimer.singleShot(0, self._deliver_waiting_sends)   # after any queued re-send of this turn's steers
+
+    def _restore_composer_focus(self) -> None:
+        """#58: after a turn finishes, return the keyboard to the composer — but only
+        when it is not already somewhere that needs it (an open decision card, another
+        chat's input, any text entry). Focus that sits on a read-only surface of THIS
+        chat (the transcript, the plan strip) or nowhere at all moves back to the
+        input; everything else is left exactly where the user put it."""
+        try:
+            from PySide import QtWidgets
+
+            focus = QtWidgets.QApplication.focusWidget()
+        except Exception:  # noqa: BLE001 - focus restoration is a nicety, never a failure
+            return
+        read_only = (focus is None or focus is self.log
+                     or focus is getattr(self, "plan_strip", None))
+        if read_only:
+            self.input.setFocus()
 
     def _record_turn(self, sent: dict | None, ok: bool, text: str, outcome: str, card: Block | None,
                      steered: list[str]) -> None:

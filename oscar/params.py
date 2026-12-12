@@ -400,7 +400,8 @@ def effective_limits(profile) -> tuple[float, int]:
 def settings_path() -> str:
     override = os.environ.get("OSCAR_AI_SETTINGS")
     if override:
-        return override
+        override = os.path.expanduser(override)
+        return override if os.path.isabs(override) else os.path.abspath(override)   # a RELATIVE path must not follow the CWD; a rooted one passes as given
     return os.path.join(FreeCAD.getUserAppDataDir(), "oscar_settings.json")
 
 

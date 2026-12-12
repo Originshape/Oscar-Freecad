@@ -326,7 +326,6 @@ class MemoryInputs:
 _PINNED_NAMES = ("Params", "Parameters", "NOTES", "PLAN")
 _ICONS = {"done": "[x]", "running": "[~]", "pending": "[ ]", "blocked": "[!]", "skipped": "[-]", "changed": "[=]"}
 _TERMINAL = ("done", "blocked", "skipped", "changed")
-_CONTAINER_TYPES = ("App::Part", "PartDesign::Body", "App::DocumentObjectGroup")
 
 
 def _clip_text(text: Any, limit: int) -> str:
@@ -677,13 +676,13 @@ def _build_view(history: list, *, memory: str, caps: Any, system: str, tools: Se
         if sent_estimate and sent_estimate > 0:
             k = _clip_k(usage_prompt_tokens / sent_estimate)
         elif len(msgs) > 2:
-            previous = fixed + sum(sizes[:-2])
+            previous = fixed + sum(sizes[:-NEWEST_ROUNDS_PROTECTED])
             k = max(1.0, _clip_k(usage_prompt_tokens / previous)) if previous > 0 else 1.0
     stats["k"] = round(k, 4)
     memory_raw = MESSAGE_OVERHEAD_TOKENS + _text_raw(memory or _OMITTED_NOTE)   # the message that stands in for the dropped rounds
     stats["before"] = math.ceil(k * (fixed + sum(sizes)))
     bounds = round_boundaries(msgs)
-    protected = bounds[-2] if len(bounds) >= 2 else 0           # start of the newest two rounds
+    protected = (bounds[-NEWEST_ROUNDS_PROTECTED] if len(bounds) >= NEWEST_ROUNDS_PROTECTED else 0)
     mem_min = _text_raw((memory or "")[:MEMORY_MIN_CHARS])
     stats["too_small"] = k * (fixed + mem_min + sum(sizes[protected:])) > FLOOR_FRACTION * window
 

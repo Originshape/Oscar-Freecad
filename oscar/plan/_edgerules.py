@@ -27,7 +27,9 @@ shape's own (Body-local) frame.
 
 import math
 
-from ._buildcore import BuildError
+import numpy as np
+
+from ._buildcore import BuildError, CAUSE_BAD_ARGUMENT, CAUSE_MISSING_REFERENCE
 
 _TANGENT_COS = math.cos(math.radians(1.0))
 _FACE_NORMALS = {"top": (0, 0, 1), "bottom": (0, 0, -1), "front": (0, -1, 0),
@@ -37,11 +39,27 @@ _AXIS_OF = {"top": (2, True), "bottom": (2, False), "front": (1, False),
 
 
 def local_copy(shape):
-    """``shape`` as an independent copy with an identity placement (the
-    Body-local frame the rules reason in; element ORDER is unchanged)."""
+    """``shape`` as an independent copy with an identity placement: the BASE-SKETCH frame the
+    rules are defined in (element ORDER is unchanged, so ``EdgeN`` names still resolve).
+
+    A PartDesign feature's ``Shape`` carries the body's base placement (every feature of a body
+    does: measured on FreeCAD 1.1.4, a Pocket built from a sketch on another face still reported
+    the base sketch's placement). Zeroing it leaves the BRep coordinates, which are in that frame:
+    the pad direction is exactly local Z there and the far face is exactly local z = length, which
+    is what ``top_outer`` / ``bottom_outer`` / ``vertical`` test with a 1e-6 mm tolerance.
+
+    Evaluating the rules in world coordinates instead (tried 2026-11-29) fails on real
+    reconstructions: the frame normal comes from a least-squares plane fit and is never exactly
+    axis-aligned, so the body is tilted by micro-radians and no edge lies within 1e-6 mm of a world
+    extreme — a plate filleted on both faces lost both of its fillet ops. And reading the copy's
+    bounding box as "the solid moved" (x -99..101 instead of x 0..185 for a sideways-sketched plate)
+    is the same frame seen from outside: it is the sketch's (u, v, w) coordinates, not a defect."""
     import FreeCAD as App
 
-    out = shape.copy()
+    try:
+        out = shape.copy(True)          # an independent copy of the geometry
+    except TypeError:                    # noqa: BLE001 - older signatures take no argument
+        out = shape.copy()
     out.Placement = App.Placement()
     return out
 
@@ -183,11 +201,13 @@ def _near(shape, edge, tol: float) -> bool:
     return all(Part.Vertex(q).distToShape(shape)[0] <= tol for q in ends)
 
 
-def select_edges(rule: str, shape, feature_shape=None) -> list[str]:
+def select_edges(rule: str, shape, feature_shape=None, plane=None) -> list[str]:
     """``EdgeN`` names of ``shape`` matching the edge ``rule`` (see the module
     docstring). ``feature_shape`` is the added / removed geometry of the
-    feature for ``edges_of_feature:<id>``. Raises BuildError (no feature id;
-    the caller names it) when nothing matches."""
+    feature for ``edges_of_feature:<id>``. With ``edges_of_feature:<id>@<plane>``
+    — ``plane`` is ``(origin, normal)`` of that plane — only the feature's edges
+    that lie IN the plane are kept: the opening edge of one cut on one face.
+    Raises BuildError (no feature id; the caller names it) when nothing matches."""
     table = _edge_table(shape)
     zmax, zmin = shape.BoundBox.ZMax, shape.BoundBox.ZMin
     tol = 1e-6 + 1e-9 * max(abs(zmax), abs(zmin), 1.0)
@@ -206,15 +226,35 @@ def select_edges(rule: str, shape, feature_shape=None) -> list[str]:
     elif rule.startswith("edges_of_feature:") and feature_shape is not None:
         size = max(shape.BoundBox.DiagonalLength, 1.0)
         chosen = [r for r in table if _near(feature_shape, r["edge"], 1e-4 * size)]
+        if "@" in rule:
+            if plane is None:
+                raise BuildError("", f"edge rule {rule!r} needs the plane it names",
+                         cause=CAUSE_MISSING_REFERENCE)
+            origin, normal = plane
+            origin = np.array([float(origin[0]), float(origin[1]), float(origin[2])])
+            normal = np.array([float(normal[0]), float(normal[1]), float(normal[2])])
+            normal = normal / np.linalg.norm(normal)
+            ptol = 1e-6 * max(1.0, float(np.linalg.norm(origin)))
+
+            def in_plane(row):
+                e = row["edge"]
+                pts = [v.Point for v in e.Vertexes] + [_mid(e)[1]]
+                if e.Curve.__class__.__name__ not in ("Circle", "Line"):
+                    pts += [e.valueAt(f) for f in np.linspace(e.FirstParameter, e.LastParameter, 9)]
+                return all(abs((np.array([p.x, p.y, p.z]) - origin) @ normal) <= ptol for p in pts)
+
+            chosen = [r for r in chosen if in_plane(r)]
     else:
-        raise BuildError("", f"edge rule {rule!r} is not known")
+        raise BuildError("", f"edge rule {rule!r} is not known",
+                         cause=CAUSE_BAD_ARGUMENT)
     if not chosen:
         raise BuildError("", f"edge rule {rule!r} matches no edge that can be "
                              f"rounded on the part (it has {len(shape.Edges)} "
                              f"edges; seam and tangent edges are never "
                              f"selected, 'all_outer' needs convex edges). "
                              f"Try another rule, e.g. 'vertical' or "
-                             f"'edges_of_feature:<id>'")
+                             f"'edges_of_feature:<id>'",
+                         cause=CAUSE_MISSING_REFERENCE)
     return [f"Edge{r['i'] + 1}" for r in chosen]
 
 
@@ -243,7 +283,8 @@ def select_faces(rule: str, shape, many: bool = True) -> list[str]:
         raise BuildError("", f"no planar face faces {rule!r} at the "
                              f"{'top' if positive else 'bottom'} extreme of "
                              f"the part along the {'XYZ'[axis]} axis; use a "
-                             f"face the part really has")
+                             f"face the part really has",
+                         cause=CAUSE_MISSING_REFERENCE)
     hits.sort(reverse=True)
     pick = hits if many else hits[:1]
     return [f"Face{i + 1}" for _a, i in pick]

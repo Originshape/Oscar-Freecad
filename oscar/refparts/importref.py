@@ -23,7 +23,7 @@ from . import fetch, identity, measure
 
 TAG_PROPS = ("OscarKit", "OscarStage", "OscarRole", "OscarPart", "OscarSpecHash")
 _ORIGIN_TYPES = frozenset({"App::Origin", "App::Line", "App::Plane", "App::Point"})
-_CONTAINERS = ("App::Part", "App::DocumentObjectGroup")
+_CONTAINERS = ("App::Part", "App::DocumentObjectGroup", "App::LinkGroup")
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 
@@ -39,7 +39,7 @@ def _set_string(obj, prop: str, value: str, doc_text: str = "") -> None:
 
 def tag(obj, *, stage: str = "reference", extra: "dict | None" = None) -> None:
     """Give ``obj`` the kit tag properties of a reference (``OscarRole`` ``ref``, ``OscarPart`` ``Ref``, empty ``OscarKit``) plus ``extra``."""
-    for prop, value in (("OscarKit", ""), ("OscarStage", stage), ("OscarRole", "ref"), ("OscarPart", "Ref"), ("OscarSpecHash", "")):
+    for prop, value in zip(TAG_PROPS, ("", stage, "ref", "Ref", "")):   # TAG_PROPS had no reader
         _set_string(obj, prop, value)
     for prop, value in (extra or {}).items():
         _set_string(obj, prop, str(value))
@@ -74,8 +74,25 @@ def _mesh_bbox(leaves) -> dict:
 
 def _move(doc, leaves, part) -> list:
     """Move ``leaves`` into ``part`` keeping their GLOBAL placement; returns the importer containers they came out of."""
+    def global_placement(obj):
+        getter = getattr(obj, "getGlobalPlacement", None)
+        if callable(getter):
+            return getter()
+        placement = getattr(obj, "Placement", None)
+        if placement is None:
+            import FreeCAD as App
+
+            placement = App.Placement()
+        parent = obj.getParentGeoFeatureGroup() or obj.getParentGroup()
+        if parent is not None:
+            parent_getter = getattr(parent, "getGlobalPlacement", None)
+            parent_placement = parent_getter() if callable(parent_getter) else getattr(parent, "Placement", None)
+            if parent_placement is not None:
+                return parent_placement.multiply(placement)
+        return placement
+
     emptied = []
-    placements = {leaf.Name: leaf.getGlobalPlacement() for leaf in leaves}
+    placements = {leaf.Name: global_placement(leaf) for leaf in leaves}
     for leaf in leaves:
         parent = leaf.getParentGeoFeatureGroup() or leaf.getParentGroup()
         if parent is not None and parent.Name != part.Name:
@@ -96,6 +113,25 @@ def _purge(doc, created_names: list, keep: set) -> None:
             obj = doc.getObject(name)
             if obj is not None and name not in keep and getattr(obj, "TypeId", "") in wanted:
                 doc.removeObject(name)
+
+
+def _insert_step_parts(path: str, doc_name: str) -> None:
+    """Import STEP products separately, independent of the user's compound-merge preference.
+
+    FreeCAD's ``ReadShapeCompoundMode`` preference can collapse a named STEP assembly into one
+    compound. That loses per-component labels needed for board recognition and placement checks.
+    Scope the override to this import and restore the preference even if the importer fails.
+    """
+    import FreeCAD as App
+    import Import
+
+    prefs = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Import/hSTEP")
+    merge = prefs.GetBool("ReadShapeCompoundMode", False)
+    prefs.SetBool("ReadShapeCompoundMode", False)
+    try:
+        Import.insert(path, doc_name)
+    finally:
+        prefs.SetBool("ReadShapeCompoundMode", merge)
 
 
 def import_reference(doc, path: str, *, ref_id: str, name: str = "", board: "dict | None" = None, expected_bbox=None,
@@ -160,9 +196,7 @@ def _import(doc, path, kind, obj_name, ref_id, board, expected_bbox, sha256, nor
     before = {o.Name for o in doc.Objects}
     try:
         if kind == "brep":
-            import Import
-
-            Import.insert(path, doc.Name)
+            _insert_step_parts(path, doc.Name)
         else:
             import Mesh
 

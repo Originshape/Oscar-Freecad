@@ -61,6 +61,18 @@ _OK = "#3cc9c0"     # teal — the single positive colour (panel_theme.TOKENS["s
 _WARN = "#e6b422"   # attention yellow
 _BAD = "#ef6f61"
 _LIVE_PHASE_ACTIVITIES = ("thinking", "writing", "tool_args")
+# Reconstruction stages (the ``progress`` payloads of tools_recon / recon.reconstruct). The worker reports
+# one and then waits on the document pass, so — like running_tool — their elapsed time is wall-clock
+# since ``started_at``; the words are what the heartbeat shows ("recognising features 12 s").
+RECON_STAGE_WORDS = {
+    "mesh_import_verification": "verifying the mesh", "mesh_diagnosis": "inspecting the mesh",
+    "mesh_preparation": "preparing the mesh", "feature_recognition": "recognising features",
+    "uncertainty_analysis": "checking scan quality", "feature_planning": "planning the construction",
+    "clarification": "waiting for your decision", "native_cad_construction": "building native features",
+    "geometric_validation": "measuring deviation", "exact_refinement": "refining exact deviation",
+    "localized_analysis": "locating differences", "correction_round": "correcting dimensions",
+    "finalization": "finalizing the model", "final_result": "finishing",
+}
 _NO_NOTE = "not a geometry tool"   # the snapshot_note of every non-geometry step: expected, so never shown
 
 # ---------------------------------------------------------------------------
@@ -544,6 +556,10 @@ _BADGES = {
     "failed": ("✗ failed", "error"),
     "needs_help": ("✗ needs help", "error"),
     "stopped": ("■ stopped", "error"),
+    # #58: the reconstruction verdicts as badges - the same word the engine measured
+    "verified_parametric": ("✓ verified", "ok"),
+    "partially_verified_parametric": ("◐ partially verified", "warn"),
+    "refused": ("■ refused", "error"),
 }
 
 
@@ -1113,7 +1129,7 @@ def heartbeat_text(progress: dict | None, *, now: float) -> str:
     tool = _text(progress.get("tool"))
     started = _num(progress.get("started_at"))
     elapsed = _num(progress.get("elapsed_round"))
-    if activity in ("running_tool", "validating") and started > 0:
+    if (activity in ("running_tool", "validating") or activity in RECON_STAGE_WORDS) and started > 0:
         elapsed = max(0.0, _num(now) - started)
     secs = _fmt_secs(elapsed)
     chars = 0
@@ -1130,6 +1146,8 @@ def heartbeat_text(progress: dict | None, *, now: float) -> str:
         parts.append(f"running {tool or 'tool'} {secs}")
     elif activity == "validating":
         parts.append(f"validating {secs}")
+    elif activity in RECON_STAGE_WORDS:
+        parts.append(f"{RECON_STAGE_WORDS[activity]} {secs}")
     elif activity == "retrying":
         retry = progress.get("retry")
         if isinstance(retry, (list, tuple)) and len(retry) == 2:
@@ -1160,6 +1178,9 @@ _STEP_FIELDS = {
     "skipped": _flag, "text": _text, "dur_s": _num, "code": _text, "args_json": _text,
     "step_index": lambda v: _int(v, -1), "snapshot_path": _text, "snapshot_note": _text,
     "checkpoint": _text, "script_path": _text,
+    # #58: the reconstruct tool's compact evidence dict (verdict / hausdorff_mm /
+    # features / holes) — kept as a dict or None, never guessed
+    "reconstruction_facts": lambda v: v if isinstance(v, dict) else None,
 }
 
 
@@ -1191,6 +1212,7 @@ class StepView:
     snapshot_note: str = ""
     checkpoint: str = ""
     script_path: str = ""
+    reconstruction_facts: dict | None = None   # #58: verdict / deviation / counts, shown unexpanded
     running: bool = False
     changed_props: dict = field(default_factory=dict)   # {object name: [changed property names]} from delta["changed"] dicts
     rev: int = 0   # bumped by every ``apply`` / ``touch``: a cheap change signature for the panel's fragment cache
@@ -1292,6 +1314,38 @@ def _health_chip(health: dict | None) -> str:
     return ""
 
 
+def _reconstruction_chip(facts: dict | None) -> str:
+    """#58: the reconstruction's evidence, visible on the COLLAPSED step row: the
+    verdict in its badge colour, the measured Hausdorff deviation, the feature and
+    hole counts. Every number comes from the tool's measured result — never
+    invented (absent keys simply do not show)."""
+    if not isinstance(facts, dict) or not facts:
+        return ""
+    verdict = _text(facts.get("verdict") or "")
+    if not verdict:
+        return ""
+    label, kind = outcome_badge(verdict)
+    color = {"ok": _OK, "warn": _WARN, "error": _BAD}.get(kind, _css("#888888"))
+    bits = [label or verdict]
+    dev = facts.get("hausdorff_mm")
+    if isinstance(dev, (int, float)):
+        bits.append(f"dev {dev} mm")
+    feats = facts.get("features")
+    if isinstance(feats, int):
+        bits.append(f"{feats} feature{'s' if feats != 1 else ''}")
+    holes = facts.get("holes")
+    if isinstance(holes, int):
+        bits.append(f"{holes} hole{'s' if holes != 1 else ''}")
+    recovery = facts.get("recovery_outcome")
+    if isinstance(recovery, str) and recovery:
+        affected = facts.get("recovery_affected")
+        bits.append(f"recovery: {recovery}"
+                    + (f" ({affected} affected)" if isinstance(affected, int) else "")
+                    + (" — rolled back" if facts.get("rolled_back") else ""))
+    return (f" <span style='color:{color};font-size:small;'>"
+            f"{' · '.join(bits)}</span>")
+
+
 def step_row_html(view: StepView, bid: int, index: int, *, muted: str = "#888888",
                   expanded: bool = False) -> str:
     """One titled tool-call row of the turn card.
@@ -1323,6 +1377,7 @@ def step_row_html(view: StepView, bid: int, index: int, *, muted: str = "#888888
         f"{'<s>' + _esc(head) + '</s>' if view.superseded else _esc(head)}</a>",
         _delta_chips(view.delta, muted),
         _health_chip(view.health),
+        _reconstruction_chip(view.reconstruction_facts),
     ]
     if view.can_rewind:
         parts.append(f" <a href='rewind:{bid}:{index}' style='color:{muted};font-size:small;text-decoration:none;'"
@@ -1480,6 +1535,7 @@ class TurnView:
         self.progress: dict | None = None
         self.progress_at: float | None = None   # panel clock time the latest progress payload arrived
         self.artifacts: dict | None = None
+        self.feature_events: list[dict] = []   # #58: the live feature feed (see on_progress)
         self.outcome = ""
         self.summary = ""
         self.live_text = ""
@@ -1541,12 +1597,21 @@ class TurnView:
         return view
 
     def on_progress(self, payload: Any) -> bool:
-        """``progress``: keep the latest payload for the heartbeat; False for a malformed payload."""
+        """``progress``: keep the latest payload for the heartbeat; False for a malformed payload.
+
+        #58: a ``feature_built`` payload additionally appends to ``feature_events`` — the
+        live feature feed of a reconstruction (id / op / object / index / total), capped
+        at the last 200 features."""
         data = _load(payload)
         if data is None:
             return False
         self.progress = data
         self.progress_at = float(self._clock())
+        if data.get("activity") == "feature_built" and _text(data.get("object") or ""):
+            self.feature_events = (self.feature_events or [])[-199:] + [{
+                "id": _text(data.get("id") or ""), "op": _text(data.get("op") or ""),
+                "object": _text(data.get("object") or ""),
+                "index": data.get("index"), "total": data.get("total")}]
         return True
 
     def on_round_reset(self, reason: str = "") -> None:
