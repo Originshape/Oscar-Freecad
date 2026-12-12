@@ -38,6 +38,9 @@ class ScanRegistryTest(unittest.TestCase):
             fh.write(content)
         return path
 
+    @unittest.skipUnless(os.path.exists(sr.BASE_STL_PATH),
+                         "the real Base.STL scan lives on the owner's machine; "
+                         "runners without it register synthetic scans only")
     def test_the_base_stl_entry_matches_the_manifest_digest(self):
         """The one registered real scan: Base.STL's recorded digest equals the
         manifest's, and seed_base_stl() is idempotent."""

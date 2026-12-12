@@ -396,7 +396,7 @@ class AsyncDialogTest(_DialogCase):
             began = time.time()
             dialog._load_models()
             self.assertLess(time.time() - began, 0.3)
-            self._pump(0.15)
+            self._pump(0.30)     # a contended runner pumps ~2 ticks per 150 ms; the window doubles
             self.assertGreaterEqual(len(ticks), 3)
             self.release.set()
             self._wait(dialog)

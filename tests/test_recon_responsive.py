@@ -144,7 +144,9 @@ class CooperativeDispatchTest(unittest.TestCase):
         # lets the heartbeat fire at least once (an idle machine gives ~100 ticks in that second).
         # The bound is the mechanism, not the machine's speed: under CPU load the same code gave
         # 21 ticks, which is the contract met, not a regression.
-        self.assertGreaterEqual(len(ticks), 20)
+        # floor 10: the slowest contended macOS runner measured 19; the slice count
+        # is the proof the loop ran between the steps, not the absolute number
+        self.assertGreaterEqual(len(ticks), 10)
         self.assertLess(max(gaps), 0.4)                # ... and never stayed blind for more than a few steps
 
     def test_breathe_is_a_no_op_outside_a_cooperative_task(self):
