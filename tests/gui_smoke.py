@@ -420,7 +420,19 @@ def main():
 
     def _bridge_probes():
         try:
-            proxy = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{bridge.configured_port()}", allow_none=True)
+            # W4: the bridge demands its per-start token. Read it the way an external client does —
+            # from the file the bridge named at start — and send it on every request through the
+            # stdlib proxy's own ``headers`` hook.
+            token = ""
+            path = bridge.token_file_path()
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    token = str(json.load(f).get("token") or "")
+            bridge_results["token_file"] = bool(token)
+
+            proxy = xmlrpc.client.ServerProxy(
+                f"http://127.0.0.1:{bridge.configured_port()}",
+                allow_none=True, headers=[("X-Oscar-Token", token)])
             bridge_results["ping"] = proxy.ping()
             bridge_results["objects"] = proxy.get_objects("SmokeDoc")
         except Exception as e:  # noqa: BLE001
@@ -437,6 +449,8 @@ def main():
         QtWidgets.QApplication.processEvents()
         QtCore.QThread.msleep(50)
     check("bridge probes finished", "error" not in bridge_results, str(bridge_results.get("error", ""))[:120])
+    check("bridge token file", bool(bridge_results.get("token_file")),
+          "the bridge must write the token file an external client reads")
     check("bridge ping", bridge_results.get("ping") is True)
     objects = bridge_results.get("objects") or []
     check(

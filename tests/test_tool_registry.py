@@ -51,6 +51,7 @@ MATRIX = {
     "execute_code_async": ("build", True, True, "----XX-"),
     "execute_code_headless": ("build", True, False, "----XX-"),
     "get_async_status": ("read", False, False, "----XX-"),
+    "list_capabilities": ("read", False, False, "XXXXXXX"),
     "apply_feature_plan": ("build", True, True, "----X--"),
     "reapply_plan_feature": ("build", True, True, "----X--"),
     "feature_tree_status": ("verify", False, False, "----XXX"),
@@ -96,8 +97,8 @@ def _mask(phases) -> str:
 
 
 class MatrixTest(unittest.TestCase):
-    def test_matrix_has_the_46_documented_tools(self):
-        self.assertEqual(len(MATRIX), 46)
+    def test_matrix_has_the_47_documented_tools(self):
+        self.assertEqual(len(MATRIX), 47)
         self.assertEqual(len(EXPECTED_V1 - set(MATRIX)), 0)
 
     def test_every_registered_tool_follows_the_matrix(self):
@@ -342,7 +343,7 @@ class ToolModuleLoopTest(unittest.TestCase):
     def test_default_list_is_the_documented_one(self):
         self.assertEqual(tools._TOOL_MODULES,
                          ("tools_flow", "tools_ask", "tools_project", "tools_ref", "tools_recon", "tools_kit",
-                          "tools_verify", "tools_web"))
+                          "tools_verify", "tools_web", "tools_capabilities"))
 
     def test_a_module_that_is_not_delivered_yet_is_tolerated(self):
         def fake(name):

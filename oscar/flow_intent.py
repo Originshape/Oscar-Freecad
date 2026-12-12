@@ -29,6 +29,16 @@ _VIEW_REQUEST = re.compile(
     r"^(?:(?:please|can you|could you|would you|will you)\s+)*(?:show(?: me)?|let me see|let me look at|view|display|"
     r"look at|zoom (?:in|out)(?: on| to)?|pan to|fit (?:the )?view)\s+(?:to\s+)?(?:the|this|that|my|these|those|it|them|all)\b")
 
+# A VALIDATION-only request (F-3): a check/verify verb at the start with no build or modify verb anywhere — the
+# request's work IS the validation, so it must never owe geometry ("validate this model", "check the fit"). "check"
+# alone is ambiguous, so it counts only with a validation object (fit / validity / health / clearance) nearby.
+_VERIFY_START = re.compile(
+    r"^(?:(?:please|can you|could you|would you|will you)\s+)*(?:validate|re-?validate|verify|re-?verify|"
+    r"double[- ]check|run(?:\s+an?\s+)?(?:validation|health\s+check))\b")
+_VERIFY_CHECK = re.compile(
+    r"^(?:(?:please|can you|could you|would you|will you)\s+)*check\b[^.;!?]{0,60}\b(?:fit|valid(?:ation|ity)?|health|clearance|interference)\b",
+    re.I)
+
 REQUEST_FRAME = re.compile(
     r"\b(?:is it possible|are you able|do you know how|would it be possible|do you think you can|can you|"
     r"could you|would you|will you|please|i need|i want|i'd like|let'?s|how about)\b")
@@ -173,6 +183,9 @@ def classify_intent(text: str, *, attachments: Sequence[str] = ()) -> str:
     if _INSPECT_START.match(t) and _INSPECT_NOUNS.search(t) and not _BUILD_VERB_RE.search(t):
         return "inspect"
     if _VIEW_REQUEST.match(t) and not _BUILD_VERB_RE.search(t):
+        return "inspect"
+    if ((_VERIFY_START.match(t) or _VERIFY_CHECK.match(t))
+            and not _BUILD_VERB_RE.search(t) and not _MODIFY.search(t)):
         return "inspect"
     if t.endswith("?") and len(t) <= 160 and (
             _QUESTION_WORDS.match(t) or (_QUESTION_AUX.match(t) and not REQUEST_FRAME.search(t))):

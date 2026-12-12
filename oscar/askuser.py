@@ -28,7 +28,9 @@ import uuid
 from .turnlog import log_event
 
 MIN_OPTIONS = 2
-MAX_OPTIONS = 4
+MAX_OPTIONS = 6   # card-level cap: the QuestionsBar renders up to 6 (pinned by the lifecycle harness);
+                   # the MODEL's ask_user schema is stricter (2 to 4, tools_ask._QUESTION_SCHEMA), so this
+                   # cap serves app-authored enumerated cards such as the five-unit question + other
 MIN_WIZARD_QUESTIONS = 2
 MAX_WIZARD_QUESTIONS = 6
 DEFAULT_TIMEOUT_S = 1800.0        # a decision mid-reconstruction may wait until the user comes back
@@ -67,13 +69,29 @@ def _option(raw) -> tuple[dict | None, str]:
     return {"label": label, "description": description, "likeliest": likeliest}, ""
 
 
+def _question_position(payload: dict) -> tuple[tuple[int, int] | None, str]:
+    """The question's place in a queue (``question_index`` of ``question_count``: "Question 2 of 3"),
+    when the caller sent one — the panel shows it inside the existing question bar."""
+    index, count = payload.get("question_index"), payload.get("question_count")
+    if index is None and count is None:
+        return None, ""
+    if (isinstance(index, bool) or not isinstance(index, int)
+            or isinstance(count, bool) or not isinstance(count, int)):
+        return None, "question_index and question_count must be integers"
+    if not 1 <= index <= count:
+        return None, "question_index must be between 1 and question_count"
+    return (index, count), ""
+
+
 def validate_question(payload: object) -> tuple[dict | None, str]:
     """``(normalized, "")`` when a question is well formed, else ``(None, reason)``.
 
-    Rules (master spec): required title; optional subtitle / monospace subtitle; 2 to 4 mutually
-    exclusive options; EXACTLY one likeliest; no duplicate labels; optional custom-value field;
-    optional free-text flag. Normalization only adds defaults — it never reorders, invents or
-    repairs content."""
+    Rules (master spec): required title; optional subtitle / monospace subtitle; 2 to 6 mutually
+    exclusive options (the model's own ``ask_user`` schema is stricter — 2 to 4 — so 5 or 6 reach
+    here only from app-authored enumerated cards, e.g. the five-unit question); EXACTLY one
+    likeliest; no duplicate labels; optional custom-value field; optional free-text flag; optional
+    place in a question queue (``question_index`` of ``question_count``). Normalization only adds
+    defaults — it never reorders, invents or repairs content."""
     if not isinstance(payload, dict):
         return None, "the question must be an object"
     if not _nonempty_str(payload.get("title")):
@@ -106,8 +124,14 @@ def validate_question(payload: object) -> tuple[dict | None, str]:
         if not isinstance(unit, str):
             return None, "custom_value unit must be text"
         custom = {"label": custom["label"].strip(), "unit": unit}
-    return {"title": payload["title"].strip(), "subtitle": subtitle, "mono_subtitle": mono,
-            "options": options, "custom_value": custom, "allow_free_text": free_text}, ""
+    position, err = _question_position(payload)
+    if err:
+        return None, err
+    normalized = {"title": payload["title"].strip(), "subtitle": subtitle, "mono_subtitle": mono,
+                  "options": options, "custom_value": custom, "allow_free_text": free_text}
+    if position is not None:
+        normalized["question_index"], normalized["question_count"] = position
+    return normalized, ""
 
 
 def validate_wizard(payload: object) -> tuple[dict | None, str]:

@@ -71,6 +71,11 @@ def build_pocket(doc, body, feat: dict, plan: dict, built: dict, ctx: Ctx):
         pocket.Type = "Length"
         pocket.Length = _length(plan, feat, "depth", "depth")
         _bind(pocket, "Length", feat["depth"], ctx)
+    if feat.get("taper") is not None:
+        # the draft angle of the pocket's walls, bound to its parameter; negative narrows with
+        # depth (measured on 1.1.4: a -75 deg taper of a 2 mm deep pocket shifts each wall 7.46 mm)
+        pocket.TaperAngle = _length(plan, feat, "taper", "taper angle")
+        _bind(pocket, "TaperAngle", feat["taper"], ctx)
     if feat.get("midplane"):
         pocket.Midplane = True
     if feat.get("invert"):
