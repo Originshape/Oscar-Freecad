@@ -807,6 +807,10 @@ class SpreadsheetAliasTest(_DocCase):
         # failed before any feature ran); theirs lumped it under "build"
         self.assertEqual(report["stage"], "parameters")
         self.assertIn("A1", report["error"])
+        # N1: the failure also carries its machine-readable cause + what to try
+        self.assertEqual(report["cause"], "parameter_write")
+        self.assertEqual(report["alternatives"],
+                         list(_buildcore.RECOVERY_ALTERNATIVES["parameter_write"]))
         self.assertEqual([o.Name for o in doc.Objects], [])
 
     def test_a_refused_new_name_leaves_the_existing_sheet_untouched(self):
@@ -814,7 +818,7 @@ class SpreadsheetAliasTest(_DocCase):
         sheet = doc.getObject("Parameters")
         cells = sorted(sheet.getUsedCells())
         patched = _example("plate_4holes")
-        patched["parameters"]["A1"] = {"value": 6.0, "assumption": "x"}
+        patched["parameters"]["A1"] = {"value": 6.0, "assumption": "patched for this test"}
         patched["features"][-1]["diameter"] = "A1"
         original = schema._valid_param_name
         schema._valid_param_name = lambda name: True
@@ -822,7 +826,72 @@ class SpreadsheetAliasTest(_DocCase):
         result = builder.apply_feature(doc, patched, "hole_d")
         self.assertFalse(result["success"])
         self.assertIn("A1", result["error"])
+        self.assertEqual(result["cause"], "parameter_write")
         self.assertEqual(sorted(sheet.getUsedCells()), cells)
+
+
+class FailureCauseTest(_DocCase):
+    """N1 (2026-12-04 brief): every failed plan result carries a machine-readable
+    cause code a caller can count attempts against. The post-condition families
+    (no_solid, cut_nothing, ...) were already coded; these pin the argument /
+    reference families on the builder's own raise paths (validation-stage
+    rejects fire before the builder, so these are reached directly)."""
+
+    def test_every_cause_code_has_recovery_alternatives(self):
+        codes = [v for n, v in vars(_buildcore).items() if n.startswith("CAUSE_")]
+        self.assertGreaterEqual(len(codes), 14, codes)
+        for cause in codes:
+            self.assertIn(cause, _buildcore.RECOVERY_ALTERNATIVES, cause)
+            self.assertTrue(_buildcore.RECOVERY_ALTERNATIVES[cause],
+                            f"{cause} has no recovery alternative")
+
+    def test_an_unknown_op_fails_with_its_cause(self):
+        from oscar.plan import _sketchbuild  # noqa: F401 - sibling import sanity
+
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        with self.assertRaises(builder.BuildError) as caught:
+            builder._build_one(doc, body, _slab({}), builder.Ctx(),
+                               {"id": "x", "op": "extrude"}, {})
+        self.assertIn("unknown", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "unknown_op")
+        self.assertEqual(caught.exception.alternatives,
+                         _buildcore.RECOVERY_ALTERNATIVES["unknown_op"])
+
+    def test_a_missing_sketch_reference_fails_with_its_cause(self):
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        with self.assertRaises(builder.BuildError) as caught:
+            builder._build_one(doc, body, _slab({}), builder.Ctx(),
+                               {"id": "p", "op": "pad", "sketch": "s",
+                                "length": "thk"}, {})
+        self.assertIn("not in the document", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "missing_reference")
+        self.assertEqual(caught.exception.alternatives,
+                         _buildcore.RECOVERY_ALTERNATIVES["missing_reference"])
+
+    def test_an_unsupported_profile_shape_fails_with_its_cause(self):
+        from oscar.plan import _sketchbuild
+
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        feat = {"id": "s", "op": "sketch", "plane": {"frame_plane": "base"},
+                "profile": {"shape": "blob", "start": [0, 0],
+                            "segments": []}}
+        with self.assertRaises(builder.BuildError) as caught:
+            _sketchbuild.build_sketch(doc, body, feat, _slab({}), builder.Ctx())
+        self.assertIn("not supported", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "bad_argument")
+
+    def test_the_failure_text_renders_the_cause_and_alternatives(self):
+        result = _buildcore.failure(
+            "build", "op 'extrude' unknown", feature_id="x",
+            cause="unknown_op",
+            alternatives=list(_buildcore.RECOVERY_ALTERNATIVES["unknown_op"]))
+        text = builder.format_build_failure(result)
+        self.assertIn("Plan failed at 'x'", text)
+        self.assertIn("Cause: unknown_op", text)
+        self.assertIn("Try: fix the 'op' name", text)
 
 
 # ---------------------------------------------------------------------------
@@ -861,7 +930,8 @@ def _add_users_own_part(doc):
 def _run_tool(name: str, arguments: dict):
     """tools.run_tool without a 3D view to screenshot (console mode) and
     without appending to the on-disk activity log."""
-    with mock.patch.object(tools, "_screenshot", return_value=None), \
+    with mock.patch.object(tools, "_screenshot_with_reason",
+                           return_value=(None, "no 3D view (patched by the test)")), \
             mock.patch("oscar.turnlog.log_event"):
         return tools.run_tool(name, arguments)
 

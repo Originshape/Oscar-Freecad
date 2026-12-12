@@ -73,6 +73,10 @@ def log_dir() -> str:
     """The directory of ``agent.log`` (created). ``OSCAR_LOG_DIR`` wins; a test run without it is
     redirected to ``<tempdir>/oscar-test-logs-<pid>``; otherwise the app-support default."""
     base = os.environ.get("OSCAR_LOG_DIR")
+    if base:
+        base = os.path.expanduser(base)
+        if not os.path.isabs(base):
+            base = os.path.abspath(base)   # a RELATIVE OSCAR_LOG_DIR must not follow the CWD
     if not base:
         if under_test():
             base = os.path.join(tempfile.gettempdir(), f"oscar-test-logs-{os.getpid()}")
@@ -227,3 +231,97 @@ def tail(limit: int = 40) -> list[dict]:
         if len(events) >= limit:
             break
     return events[-limit:] if limit > 0 else []
+
+
+def replay(turn_id: str, limit: int = 500) -> list[dict]:
+    """HARNESS replay (2026-12-05 brief): one turn's execution record, oldest first.
+
+    The same events ``log_event``/tool records write (they carry ``turn_id``), filtered to one
+    turn — the post-hoc replay view of a turn: every tool call with its ``call_id``,
+    ``exec_state`` and duration, stage events, ``gui_stall``, breaker verdicts, approvals.
+    READ-ONLY: replay re-presents what happened; it never re-executes a tool (non-idempotent
+    tools must never be re-run mechanically — the record is the replay). Extends the existing
+    log; there is no second ledger."""
+    if not str(turn_id or "").strip():
+        return []
+    out = []
+    for event in tail(limit):
+        if str(event.get("turn_id") or "") == str(turn_id):
+            out.append(dict(event))
+    return out
+
+
+# -- diagnostic bundle (W3, 2026-12-05 brief) -------------------------------------------------------------
+
+_BUNDLE_CAPS = {"tool": 200, "provider_request": 200, "recon_stage": 200,
+                "cad_feature": 500, "gui_stall": 50, "validation_run": 50}
+_BUNDLE_STRING = 120          # clip every string in the bundle (it is a summary, not a transcript)
+
+
+def _bundle_clip(value):
+    if isinstance(value, str):
+        return value[:_BUNDLE_STRING] + ("…" if len(value) > _BUNDLE_STRING else "")
+    if isinstance(value, dict):
+        return {k: _bundle_clip(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_bundle_clip(v) for v in value]
+    return value
+
+
+def diagnostic_bundle(turn_id: str, path: str = "") -> dict:
+    """W3: one turn's diagnostic bundle, built ON ``replay`` — there is no second storage.
+
+    The turn summary (from the ``turn_start`` / ``turn_end`` envelope), tool timings, provider
+    timings, reconstruction stages, CAD feature timings, failure causes, GUI stall events and
+    validation summaries — every list bounded, every string clipped, every event already
+    redacted at write time (``_scrub``; applied defensively again here). Strictly scoped to
+    the one turn (``replay`` filters by ``turn_id``); missing categories are named in
+    ``unavailable`` rather than presented as empty evidence. When ``path`` is given the bundle
+    is also written there as JSON. Never raises."""
+    try:
+        events = replay(turn_id)
+        bundle: dict = {"turn_id": str(turn_id), "generated": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if not events:
+            bundle["unavailable"] = ["no events for this turn in the retained log window"]
+            bundle["note"] = ("the turn is older than the retained log, or its events were never "
+                              "written — nothing is fabricated")
+            bundle["turn"] = {"started": None, "ended": None, "seconds": None,
+                              "outcome": None, "interrupted": None}
+            bundle = _scrub(_bundle_clip(bundle))
+            if path:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(bundle, f, indent=1, default=str)
+            return bundle
+        start = next((e for e in events if e.get("kind") == "turn_start"), None)
+        end = next((e for e in reversed(events) if e.get("kind") == "turn_end"), None)
+        bundle["turn"] = {
+            "started": (start or {}).get("ts"),
+            "ended": (end or {}).get("ts"),
+            "seconds": (end or {}).get("seconds"),
+            "outcome": (end or {}).get("outcome"),
+            "intent": (start or {}).get("intent"),
+            "model": (start or {}).get("model"),
+            "interrupted": bool(start is not None and end is None),
+        }
+        groups: dict[str, list] = {}
+        for event in events:
+            kind = str(event.get("kind") or "")
+            if kind in _BUNDLE_CAPS:
+                groups.setdefault(kind, []).append(event)
+        for kind, cap in _BUNDLE_CAPS.items():
+            rows = groups.get(kind, [])[-cap:]
+            bundle[kind + ("s" if not kind.endswith("s") else "")] = _bundle_clip(rows)
+        causes = [e.get("cause") for e in groups.get("tool", []) if e.get("cause")]
+        bundle["failure_causes"] = causes or []
+        bundle["unavailable"] = [kind for kind in _BUNDLE_CAPS if kind not in groups]
+        if not start:
+            bundle["unavailable"].append("turn_start")
+        if not end:
+            bundle["unavailable"].append("turn_end")
+        bundle = _scrub(_bundle_clip(bundle))
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(bundle, f, indent=1, default=str)
+        return bundle
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never raise
+        return {"turn_id": str(turn_id), "error": f"bundle failed: {type(exc).__name__}: {exc}"[:200]}

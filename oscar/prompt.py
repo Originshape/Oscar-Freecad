@@ -32,7 +32,7 @@ KNOWN_TOOLS = frozenset({
     "import_reference_part", "measure_reference_part", "enclosure_spec", "build_enclosure", "add_cutout",
     "add_vents", "set_parameters", "get_parameters", "bind_expression", "set_parameter", "validate_model",
     "check_fit", "compare_to_reference", "save_document", "export_model", "export_rebuild_script", "ask_user", "web_search",
-    "fetch_url", "reconstruct_mesh",
+    "fetch_url", "reconstruct_mesh", "list_capabilities",
 })
 
 __all__ = ["CORE", "LITE", "PLAYBOOKS", "PHASE_GUIDANCE", "TEMPLATES", "FINAL_REPORT_TEMPLATE", "KNOWN_TOOLS",

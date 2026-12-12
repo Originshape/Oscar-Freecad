@@ -9,8 +9,9 @@ Runtime facts this module is built on (verified on FreeCAD 1.1.4, 2026-11-14):
 - ``Mesh.Mesh.transformGeometry(scale matrix)`` scales exactly, in place, on a copy — the
   safe conversion primitive (the original mesh is never touched).
 
-Policy (K4-F): units are diagnosed, never assumed silently; no coordinate is ever scaled
-without explicit user confirmation, and any approved conversion happens on a working copy,
+Policy (K4-F): units are diagnosed, never assumed silently; no unitless mesh is scaled
+without explicit user confirmation. Explicit source metadata can establish mm, cm, or inch.
+Any approved conversion happens on a working copy,
 recorded separately from geometry repair in the provenance ledger, with dimensions and
 quality re-measured afterwards. Detection is transparent: the only positive mm/inch
 mismatch evidence used is EXACT grid roundness of the three principal dimensions under one
@@ -25,6 +26,10 @@ import zipfile
 import numpy as np
 
 INCH_MM = 25.4
+CM_MM = 10.0
+M_MM = 1000.0
+FT_MM = 304.8
+UNIT_TO_MM = {"mm": 1.0, "cm": CM_MM, "m": M_MM, "inch": INCH_MM, "ft": FT_MM}
 
 # format → (explicit unit metadata?, note). The 3MF importer drops the attribute, so the
 # SOURCE FILE is re-read here; STL/OBJ/PLY/AST are unitless by specification.
@@ -111,7 +116,7 @@ def _edge_stats(mesh):
 
 def analyse_units(mesh, source_path=None, user_unit=None) -> dict:
     """Transparent mm/inch plausibility report for an imported mesh. Read-only; no
-    recognition runs; every status carries its evidence. ``user_unit`` ('mm'/'inch')
+    recognition runs; every status carries its evidence. ``user_unit`` ('mm'/'cm'/'m'/'inch'/'ft')
     outranks file metadata only when metadata is absent (a user statement about their own
     file is authoritative; both are recorded with their source)."""
     box = mesh.BoundBox
@@ -124,7 +129,9 @@ def analyse_units(mesh, source_path=None, user_unit=None) -> dict:
         known = "mm"
     elif src["explicit"] and src["unit"] in ("inch", "inches", "in"):
         known = "inch"
-    elif user_unit in ("mm", "inch"):
+    elif src["explicit"] and src["unit"] in ("centimeter", "centimeters", "centimetre", "centimetres", "cm"):
+        known = "cm"
+    elif user_unit in UNIT_TO_MM:
         known = user_unit
     dims_mm = sorted(dims, reverse=True)
     dims_in = [round(d / INCH_MM, 5) for d in dims_mm]
@@ -185,8 +192,9 @@ def analyse_units(mesh, source_path=None, user_unit=None) -> dict:
             f"dimensions {[round(d, 3) for d in dims_mm]} sit exactly on the inch fraction "
             f"grid as {[round(d / INCH_MM, 4) for d in dims_mm]} in "
             f"({[round(d / INCH_MM * 16) for d in dims_mm]} sixteenths) but not on the mm "
-            "grid — consistent with a part designed in inches whose numbers were exported "
-            "as-is (a ×25.4 interpretation)")
+            "grid — consistent with a part designed in inches and exported IN MILLIMETRES "
+            "(the numbers are already mm: 190.5 = 7.5 in); reading the numbers as inch "
+            "values would make the part 25.4x too large")
         report["recommended_action"] = ("confirm the intended units with the user before "
                                         "reconstruction; do not verify a reconstruction "
                                         "against an unconfirmed unit interpretation")
@@ -217,7 +225,7 @@ def analyse_units(mesh, source_path=None, user_unit=None) -> dict:
 
 
 def scaled_copy(mesh, factor: float):
-    """A working copy of ``mesh`` scaled by ``factor`` (25.4 = inch numbers → mm). The
+    """A working copy of ``mesh`` scaled by ``factor`` (10 = cm or 25.4 = inch numbers → mm). The
     original mesh is never touched (K4-F). ``transformGeometry`` scales exactly, in place,
     on the copy (verified)."""
     out = mesh.copy()

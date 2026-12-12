@@ -23,7 +23,7 @@ execute_code_async execute_code_headless get_async_status
 apply_feature_plan reapply_plan_feature feature_tree_status run_fem_analysis find_reference_part source_reference_part
 import_reference_part measure_reference_part reconstruct_mesh enclosure_spec build_enclosure add_cutout add_vents set_parameters
 get_parameters bind_expression set_parameter validate_model check_fit compare_to_reference save_document export_model ask_user
-export_rebuild_script web_search fetch_url
+export_rebuild_script web_search fetch_url list_capabilities
 """.split())
 OPTIONAL_TOOLS = frozenset({"web_search", "fetch_url"})
 LITE_TOOLS = frozenset("""
@@ -114,7 +114,7 @@ class LintTest(unittest.TestCase):
 
     def test_known_tools_match_the_contract_matrix(self):
         self.assertEqual(prompt.KNOWN_TOOLS, CONTRACT_TOOLS)
-        self.assertEqual(len(CONTRACT_TOOLS), 46)
+        self.assertEqual(len(CONTRACT_TOOLS), 47)
 
     def test_tool_names_exist(self):
         referenced = set()

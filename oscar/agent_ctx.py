@@ -23,6 +23,7 @@ set by ``AgentWorker._begin_turn`` (see ``init_wiring``).
 """
 
 import importlib
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, Callable
@@ -30,6 +31,7 @@ from typing import Any, Callable
 from . import codeguard as _codeguard
 from . import context as _context
 from . import prompt as _prompt
+from . import task_spec as _task_spec
 from . import toolpipe as _toolpipe
 from . import tools as _tools
 from .flow import visible_phases
@@ -37,7 +39,8 @@ from . import flow_intent as _flow_intent
 from .flow_intent import is_goahead, parametric_requested
 from .turnlog import log_event
 
-__all__ = ["ContextWiring", "ContextTooSmall", "default_validator", "playbooks_for", "inject_plan_line"]
+__all__ = ["ContextWiring", "ContextTooSmall", "default_validator", "playbooks_for", "inject_plan_line",
+           "inject_task_spec"]
 
 _PARTS_REQUEST = re.compile(
     r"\b(screws?|nuts?|bolts?|washers?|bearings?|fasteners?|standard parts?|parts? librar(?:y|ies)|library)\b", re.I)
@@ -90,14 +93,75 @@ def playbooks_for(intent: str, request: str, names: "set[str] | frozenset[str]",
 def inject_plan_line(content: str, plan: str) -> str:
     """``content`` with ``plan`` placed at the end of its ``<workspace_state>`` block (a block is created when there is
     none), so everything that strips the block (``loopcore.real_user_request``, the context's typed-text cut) strips
-    the plan with it. Idempotent: a message that already carries a plan line is returned unchanged."""
+    the plan with it. Before the turn's task specification (``inject_task_spec``) when the block holds one, so the
+    plan line always follows the workspace snapshot — or the opening tag when the snapshot was empty. Idempotent: a
+    message that already carries a plan line is returned unchanged."""
     content = content or ""
     if not plan or _PLAN_MARK in content:
         return content
     close = content.rfind("</workspace_state>")
     if close >= 0:
-        return f"{content[:close].rstrip()}\n\n{plan}\n{content[close:]}"
+        head, tail = content[:close], content[close:]
+        spec_at = head.find(_SPEC_MARK)
+        if spec_at >= 0:
+            before = head[:spec_at].rstrip()
+            sep = "" if before.endswith("<workspace_state>") else "\n"
+            return f"{before}{sep}\n{plan}\n{head[spec_at:]}{tail}"
+        return f"{head.rstrip()}\n\n{plan}\n{tail}"
     return f"{content}\n\n<workspace_state>\n{plan}\n</workspace_state>"
+
+
+_SPEC_MARK = "<cad_task_spec>"
+
+
+def inject_task_spec(content: str, specification) -> str:
+    """``content`` with the turn's task specification (``oscar.task_spec``: a derived reading of the request, compact
+    JSON) at the END of its ``<workspace_state>`` block — AFTER the plan line, which stays next to the opening tag; a
+    message without a block gets one holding only the specification. Idempotent; a specification that cannot be
+    rendered leaves the message unchanged.
+
+    The request is NOT repeated inside the block: ``task.original_prompt`` is rendered empty. The message that carries
+    the block IS the request; with the request quoted again the stored first message held it twice (the stored history
+    keeps one copy of the request — ``test_long_turn_compaction``) and paid for it in every round. The specification
+    the tools receive (``_task_state_extras``) keeps the original prompt; only this rendering leaves it out."""
+    content = content or ""
+    if not isinstance(specification, dict) or _SPEC_MARK in content:
+        return content
+    spec = specification
+    task = specification.get("task")
+    if isinstance(task, dict) and task.get("original_prompt"):
+        spec = dict(specification)
+        spec["task"] = dict(task, original_prompt="")
+    try:
+        rendered = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return content
+    block = (f"{_SPEC_MARK}\n{rendered}\n</cad_task_spec>\n"
+             "Derived interpretation of the request above, which remains authoritative." +
+             _spec_guidance(spec) + "\n")
+    close = content.rfind("</workspace_state>")
+    if close >= 0:
+        return f"{content[:close].rstrip()}\n\n{block}{content[close:]}"
+    return f"{content}\n\n<workspace_state>\n{block}</workspace_state>"
+
+
+def _spec_guidance(spec: dict) -> str:
+    """Per-turn guidance that rides the specification itself (the static CORE prompt stays untouched and within
+    its token budget): the units question when the request has numbers without units, the plausibility
+    confirmations, and the question priority order — each appearing only when this reading actually carries
+    that fact, so a fully-stated simple request pays nothing."""
+    notes: list[str] = []
+    units = spec.get("units") or {}
+    if units.get("unqualified_numbers"):
+        notes.append("numbers lack units: ask once which unit to use (mm, cm, m, inch, ft, or auto-detect) when no "
+                     "preference is established; an explicit unit is never reinterpreted")
+    if spec.get("plausibility"):
+        notes.append("plausibility notes are confirmation questions — a confirmed value is built exactly as stated")
+    open_items = len(spec.get("missing_information") or []) + len(spec.get("ambiguities") or [])
+    if open_items + len(notes) > 1:
+        notes.append("prioritise questions: missing critical dimensions, unit ambiguity, geometry or operation "
+                     "ambiguity, reference selection, optional preferences — one at a time")
+    return " " + "; ".join(notes) + "." if notes else ""
 
 
 def default_validator() -> "Callable[[str | None, Any], Any] | None":
@@ -171,8 +235,11 @@ class ContextWiring:
 
     # -- state -----------------------------------------------------------------------------------------------
 
-    def init_wiring(self) -> None:
-        """Reset the per-turn wiring state (called by ``_begin_turn`` before anything else of this mixin)."""
+    def init_wiring(self, *, turn: bool = False) -> None:
+        """Reset the per-turn wiring state (called by `_begin_turn` before anything else of this mixin).
+
+        ``turn=True`` only from ``_begin_turn``: that is the one caller that knows the request, and only it
+        attaches the task specification to the message (see ``_attach_task_spec``)."""
         self._ultra = False
         self._offered: set[str] = set()
         self._usage_prompt: int | None = None       # measured prompt tokens of the last answered request
@@ -185,6 +252,16 @@ class ContextWiring:
         self._all_phases = False
         self._lite = self._lite_wanted()
         self._playbooks: tuple[str, ...] = ()
+        # the turn's task specification (a derived reading of the request; None when it cannot be built)
+        # goes into the newest user message's workspace block; the round-0 plan line is placed before it.
+        # Attached when the TURN begins, never from the constructor or `_refresh_caps` (both call this with
+        # no request): attaching there created the <workspace_state> block with the specification of the
+        # EMPTY request ahead of the document snapshot, which then found a block present and attached
+        # nothing — every turn lost its "Open documents" state and kept the empty specification (measured
+        # 2026-11-29: test_oscar_regressions "state rides in the message").
+        self._cad_task_spec = _task_spec.for_turn(getattr(self, "_request", "") or "")
+        if turn:
+            self._attach_task_spec()
 
     def _lite_wanted(self) -> bool:
         """``models.lite_prompt_wanted(caps)``: small window, text tool mode or no parallel calls (False without caps)."""
@@ -395,6 +472,26 @@ class ContextWiring:
             self._usage_prompt, self._sent_estimate = int(tokens), int(self._pending_sent)
 
     # -- plan line, baseline ------------------------------------------------------------------------------------------
+
+    def _task_state_extras(self) -> dict:
+        """Per-turn tool-context entries the reconstruction reads: the turn's task specification
+        (``oscar.task_spec``, or None) and the worker's progress reporter."""
+        return {"cad_task_spec": getattr(self, "_cad_task_spec", None),
+                "report_progress": lambda activity, **extra: self._progress(activity, **extra)}
+
+    def _attach_task_spec(self) -> None:
+        """The turn's task specification goes into the newest user message's ``<workspace_state>`` block
+        (``inject_task_spec``), once per turn. An aid that must never fail a turn."""
+        specification = getattr(self, "_cad_task_spec", None)
+        if not self.history or not isinstance(specification, dict):
+            return
+        last = self.history[-1]
+        if last.role != "user" or last.tool_results:
+            return
+        try:
+            last.content = inject_task_spec(last.content or "", specification)
+        except Exception as e:  # noqa: BLE001
+            log_event("context_error", where="task_spec", error=f"{type(e).__name__}: {e}"[:200])
 
     def _attach_plan_line(self) -> None:
         """Round 0 of a live work turn: the seeded plan (``Ledger.render_compact``) is appended ONCE to the newest user

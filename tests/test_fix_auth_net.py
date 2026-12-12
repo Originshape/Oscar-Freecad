@@ -40,6 +40,16 @@ from oscar import netguard  # noqa: E402
 from oscar.cad import server  # noqa: E402
 
 
+def _start_unauthenticated(engine, port, **kw):
+    """W4 (2026-12-05, surfaced by the W9 full sweep): these suites exercise the CHANNEL-guard
+    contract (Origin / Host / Content-Type / Content-Length / restart) with raw clients that
+    carry no token, so they start the server in the documented legacy mode
+    (``OSCAR_BRIDGE_REQUIRE_TOKEN=0``) — the same decision test_bridge_port made. The
+    token-mode contract itself is test_bridge_auth's."""
+    with mock.patch.dict(os.environ, {server.ENV_REQUIRE_TOKEN: "0"}, clear=False):
+        return server.start(engine, port, **kw)
+
+
 class _StubEngine:
     """Records every call so a rejected request can prove it never ran."""
 
@@ -72,7 +82,7 @@ _CALL = ('<?xml version="1.0"?><methodCall><methodName>execute_code'
 class _BridgeTestCase(unittest.TestCase):
     def setUp(self):
         self.engine = _StubEngine()
-        msg = server.start(self.engine, 0)
+        msg = _start_unauthenticated(self.engine, 0)
         self.assertIn("listening", msg)
         self.port = server.port()
         self.addCleanup(server.stop)
@@ -195,7 +205,7 @@ class BridgeRequestGuardTest(_BridgeTestCase):
         server.stop()
         for host in ("0.0.0.0", "192.0.2.1", ""):
             with self.subTest(host=host):
-                msg = server.start(_StubEngine(), 0, host=host)
+                msg = _start_unauthenticated(_StubEngine(), 0, host=host)
                 self.assertFalse(server.is_running(), msg)
                 self.assertIn("loopback", msg)
 
@@ -243,10 +253,10 @@ class BridgeRestartTest(unittest.TestCase):
         server.stop()
 
     def test_restart_on_the_same_port_right_after_stop(self):
-        self.assertIn("listening", server.start(_StubEngine(), 0))
+        self.assertIn("listening", _start_unauthenticated(_StubEngine(), 0))
         port = server.port()
         self.assertEqual(server.stop(), "bridge stopped")
-        msg = server.start(_StubEngine(), port)
+        msg = _start_unauthenticated(_StubEngine(), port)
         self.assertIn("listening", msg)
         self.assertEqual(server.port(), port)
         proxy = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}")
@@ -257,7 +267,7 @@ class BridgeRestartTest(unittest.TestCase):
         self.addCleanup(blocker.close)
         blocker.bind(("127.0.0.1", 0))
         blocker.listen(1)
-        msg = server.start(_StubEngine(), blocker.getsockname()[1])
+        msg = _start_unauthenticated(_StubEngine(), blocker.getsockname()[1])
         self.assertIn("could not bind", msg)
         self.assertFalse(server.is_running())
 

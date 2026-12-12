@@ -560,11 +560,36 @@ class ReloadDocumentTest(DocCase):
     def test_unsaved_changes_are_kept_in_a_rescue_copy(self):
         doc, path = self.saved_doc()
         doc.addObject("Part::Cylinder", "Unsaved")
+        # the pending recompute is the console session's unsaved-changes signal; an
+        # explicit touch keeps the fixture deterministic across FreeCAD builds whose
+        # object creation may auto-recompute
+        doc.getObject("Unsaved").touch()
+        # the CI probe: the detector and a direct rescue call are measured BEFORE the
+        # reload so the failure message names which side is broken on that runner
+        probe = {}
+        try:
+            from oscar.cad import engine as _eng
+            _engine = _eng.get_engine()
+            probe["detector"] = _engine._has_unsaved_changes(doc)
+            probe["states"] = [list(o.State) for o in doc.Objects]
+            probe["direct_rescue"] = _engine._rescue_copy(doc, path)
+            try:                       # the raw call: the exception itself, verbatim
+                from oscar import paths as _paths
+                _raw = os.path.join(_paths.cache_dir("reload"), "probe.FCStd")
+                doc.saveCopy(_raw)
+                probe["raw_saveCopy"] = _raw
+            except Exception as exc:
+                probe["raw_saveCopy_error"] = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:                     # noqa: BLE001 - the probe itself must never hide the test
+            probe["error"] = f"{type(exc).__name__}: {exc}"
         result = get_engine().reload_document(doc.Name)
         self.assertTrue(result["success"], result)
         self.addCleanup(self._close, result["document_name"])
         rescue = result["rescue_copy"]
-        self.assertTrue(rescue.endswith(".FCStd"))
+        # the message carries the whole result: a rescue that did not happen shows
+        # WHY (the engine returns "" when the copy fails or was never attempted)
+        self.assertTrue(rescue.endswith(".FCStd"),
+                        f"rescue={rescue!r} result={result} probe={probe}")
         self.assertTrue(zipfile.is_zipfile(rescue))
         self.assertTrue(os.path.dirname(rescue).startswith(paths.cache_dir()), "under the cache dir")
         self.assertIsNone(App.getDocument(result["document_name"]).getObject("Unsaved"))
@@ -819,7 +844,7 @@ class HeadlessScreenshotTest(DocCase):
         image, reason = engine._screenshot_with_reason()
         self.assertIsNone(image)
         self.assertEqual(reason, "no 3D view (headless session)")
-        self.assertIsNone(tools._screenshot("Isometric", "Whatever"))
+        self.assertIsNone(tools._screenshot_with_reason("Isometric", "Whatever")[0])
 
     def test_capture_checked_gates_on_guiup_and_never_touches_freecadgui(self):
         self.assertEqual(views.capture_checked("/nonexistent/x.png"), (False, views.HEADLESS_REASON))

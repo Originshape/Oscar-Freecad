@@ -287,6 +287,8 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         self._provider_rounds = 0
         self._tool_round = 0
         self._geometry_ok = 0
+        self._validation_ok = 0
+        self._review_validation: dict | None = None
         self._cap = self.config.max_tool_rounds
         self._state: dict = {"lite": False}
         self.init_wiring()
@@ -563,10 +565,13 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         self._nudged_execution = False
         self._tools_this_turn = 0
         self._geometry_ok = 0
+        self._validation_ok = 0
+        self._review_validation = None
         self._deliver_ok = 0
         self._open_errors: list[str] = []
         self._script_fail = ""
         self._validation: dict | None = None
+        self._recon_verdict = ""      # #58: the engine's reconstruction verdict (see _execute)
         self._validated_geo = 0
         self._last_phase = ""
         self._last_stop_reason = ""
@@ -576,9 +581,9 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         self._saved_revision = -1
         self._saved_at = 0.0
         self._plan_revision = -1
-        self.init_wiring()
+        self.init_wiring(turn=True)      # the request is known here: this call attaches the task specification
         self._note_prior_build()
-        self._state = {"lite": self._lite, "origin": self._origin}
+        self._state = {"lite": self._lite, "origin": self._origin, **self._task_state_extras()}
         self._turn_started = self._clock()
         self._act_now.clear()
         self._can_lower_effort, self._slow_host = self._watchdog_traits()
@@ -616,6 +621,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             self._guard("begin_turn", self.project.begin_turn, self._turn_id, self._request,
                         doc_names=self._doc_names, work=bool(ledger.is_work_turn() and live))
         self._began = True
+        self._turn_t0 = time.monotonic()   # W3: the turn envelope's elapsed duration
         log_event("turn_start", turn_id=self._turn_id, intent=ledger.intent, flow=flow_on,
                   profile={"name": self.profile.name, "provider": self.profile.provider, "model": self.profile.model,
                            "base_url": self.profile.base_url},
@@ -681,7 +687,9 @@ class AgentWorker(ContextWiring, QtCore.QThread):
                     self._emit_artifacts()
                 log_event("turn_end", outcome=outcome,
                           reasons=(result.reasons if result else ([self._exit_reason] if self._exit_reason else [])),
-                          rounds=self._provider_rounds, tool_rounds=self._tool_round, geometry_ok=self._geometry_ok)
+                          rounds=self._provider_rounds, tool_rounds=self._tool_round, geometry_ok=self._geometry_ok,
+                          seconds=(round(time.monotonic() - self._turn_t0, 1)
+                                   if getattr(self, "_turn_t0", 0.0) else None))
         except Exception as e:  # noqa: BLE001 - teardown must never mask the real exit
             log_event("persist_error", where="teardown", error=f"{type(e).__name__}: {e}"[:200])
         finally:
@@ -1144,6 +1152,11 @@ class AgentWorker(ContextWiring, QtCore.QThread):
                         self._deliver_ok += 1
                     if outcome.mutating:
                         info.mutating_ok += 1
+                    # F-3: a verification tool that PASSED (a failing validate_model / check_fit is a ToolError,
+                    # so handler_ok means the verdict itself was ok) leaves its record in extra["validation"].
+                    if category == "verify" and isinstance(outcome.extra.get("validation"), dict):
+                        self._validation_ok += 1
+                        self._review_validation = outcome.extra["validation"]
                 if outcome is not None and not handler_ok and outcome.mutating and not failed_mutation:
                     failed_mutation = f"{call.name}: {loopcore.first_line(result_text, 120)}"
                 if not skipped:
@@ -1215,6 +1228,8 @@ class AgentWorker(ContextWiring, QtCore.QThread):
                     self._ledger.on_tool_result(outcome)
                 except Exception as e:  # noqa: BLE001
                     log_event("ledger_error", hook="ledger", error=f"{type(e).__name__}: {e}"[:200])
+        if outcome is not None and (verdict := loopcore.reconstruction_verdict(outcome)):
+            self._recon_verdict = verdict        # #58: the engine's own word ends the turn
         return text, image, is_error, outcome
 
     def _emit_step_finished(self, call, title: str, text: str, is_error: bool, skipped: bool,
@@ -1232,7 +1247,8 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             "delta": (o.delta if o is not None else {}) or {"added": [], "removed": [], "changed": []},
             "health": o.health if o is not None else None, "step_index": o.step_index if o is not None else -1,
             "snapshot_path": o.snapshot_path if o is not None else "", "snapshot_note": o.snapshot_note if o is not None else "",
-            "checkpoint": o.checkpoint if o is not None else "", "script_path": o.script_path if o is not None else ""}))
+            "checkpoint": o.checkpoint if o is not None else "", "script_path": o.script_path if o is not None else "",
+            "reconstruction_facts": ((o.extra or {}).get("reconstruction_facts") if o is not None else None)}))  # #58
 
     def _after_call(self) -> None:
         """Plan bookkeeping after a call: ``plan_changed`` on a new revision; a throwaway ledger that escalated becomes live."""
@@ -1270,32 +1286,12 @@ class AgentWorker(ContextWiring, QtCore.QThread):
     # -- finishing --------------------------------------------------------------------------------------
 
     def _cut_note(self) -> str:
-        return loopcore.CREDITS_CUT_NOTE if loopcore.shortened_for_credits(self.provider) else loopcore.TOKEN_CUT_NOTE
+        return loopcore.cut_note(self.provider)
 
     def _empty_reply_message(self, stop_reason: str) -> str:
-        if _cut_off(stop_reason) and loopcore.shortened_for_credits(self.provider):
-            return loopcore.CREDITS_EMPTY_MESSAGE
-        if _cut_off(stop_reason):
-            # the provider may have learned a lower cap than the profile's
-            effective = getattr(self.provider, "_max_tokens", None)
-            cap = effective() if callable(effective) else getattr(self.profile, "max_tokens", 0)
-            times = f" {self._cutoffs + 1} times in a row" if self._cutoffs else ""
-            return (
-                f"The model used its whole output budget ({cap} tokens) on "
-                f"thinking{times} and produced no answer or tool call. Try a "
-                "shorter, more specific request, or pick a model with a larger "
-                "output budget or less reasoning in ⚙ settings."
-            )
-        if stop_reason in ("tool_calls", "tool_use"):
-            # The provider drops calls whose name never arrived.
-            return (
-                "The model tried to call a tool but the call arrived incomplete "
-                "(no tool name). Send the request again."
-            )
-        return (
-            "The model returned an empty reply (stop reason: "
-            f"{stop_reason or 'unknown'}). Send the request again or rephrase it."
-        )
+        # (the text lives in loopcore with its cut-off/credits family; agent.py stays under its size ceiling)
+        return loopcore.empty_reply_message(stop_reason, provider=self.provider, profile=self.profile,
+                                            cutoffs=self._cutoffs)
 
     def _turn_request(self) -> str:
         """What the user typed for this turn (captured once per turn; notes and attachments never reach it)."""
@@ -1304,12 +1300,14 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             return captured
         return self._request_text or loopcore.real_user_request(self.history)
 
-    def _result(self, ok: bool, text: str, outcome: str, reasons: Sequence[str] = ()) -> TurnResult:
+    def _result(self, ok: bool, text: str, outcome: str, reasons: Sequence[str] = (),
+                validation: dict | None = None) -> TurnResult:
         carried = self._carried
         ledger = self._ledger.to_dict() if (self._flow() and self._live) else (carried.to_dict() if carried is not None else None)
         return TurnResult(ok=ok, text=text, outcome=outcome, reasons=list(reasons), rounds=self._provider_rounds,
                           tool_rounds=self._tool_round, geometry_ok=self._geometry_ok, ledger=ledger,
-                          validation=self._validation, project_dir=getattr(self.project, "root", "") or "")
+                          validation=self._validation if validation is None else validation,
+                          project_dir=getattr(self.project, "root", "") or "")
 
     def _needs_help(self, explanation: str) -> TurnResult:
         text = compose_needs_help(explanation)
@@ -1321,11 +1319,6 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             kept = list(blocks) if any(b.get("type") == "text" for b in blocks) else []
             self.history.append(Message(role="assistant", content=text, provider_blocks=kept))
         self._persist_round()
-
-    def _finish(self, text: str, blocks: list[dict], stop_reason: str, tool_calls, rounds: int = 0) -> TurnResult:
-        """Plain (non-work) end of a turn: record the answer and return the result. Kept for compatibility."""
-        reply = _Reply(text=text, blocks=blocks, stop_reason=stop_reason, calls=list(tool_calls or []))
-        return self._plain_finish(reply, bool(tool_calls))
 
     def _plain_finish(self, reply: _Reply, dropped: bool) -> TurnResult:
         text, blocks, stop = reply.text, reply.blocks, reply.stop_reason
@@ -1346,6 +1339,13 @@ class AgentWorker(ContextWiring, QtCore.QThread):
             msg = self._empty_reply_message(stop)
             return self._result(False, msg, "failed", [msg])
         self._record_answer(text, blocks)
+        if (self._validation_ok and not self._geometry_ok and self._review_validation
+                and bool(self._review_validation.get("ok"))):
+            # F-3: a validation-only review turn — the request's work WAS the validation, it ran and passed
+            # (handler_ok), so the turn earns the "validated" outcome and carries the validation as evidence.
+            # A failing validation is a ToolError: it never reaches this branch, and its fix step makes the
+            # turn a work turn again (the finish gate nudges exactly as before).
+            return self._result(True, text, "validated", validation=self._review_validation)
         return self._result(True, text, "answered")
 
     def _finish_attempt(self, reply: _Reply, dropped: bool) -> TurnResult | None:  # noqa: C901
@@ -1385,7 +1385,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         return TurnState(is_work_turn=True, geometry_ok=self._geometry_ok, deliver_ok=self._deliver_ok,
                          open_errors=list(self._open_errors), last_script_fail=self._script_fail, validation=validation,
                          last_geometry_step=ledger.last_geometry_step, gate_nudges=dict(self._gate_nudges),
-                         nudges_total=self._nudges_total)
+                         nudges_total=self._nudges_total, validation_ok=self._validation_ok)
 
     def _validate(self) -> dict | None:
         """Run the validator (``validator(doc, ctx)``): the injected one, else ``tools_verify.run_validation``.
@@ -1462,7 +1462,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         # The gate passed.
         validation = self._validation
         ok_validation = isinstance(validation, dict) and bool(validation.get("ok")) and not ledger.claimed_only_steps()
-        outcome = "validated" if ok_validation else "answered"
+        outcome = loopcore.final_outcome("validated" if ok_validation else "answered", self._recon_verdict)  # #58
         ledger.mark_delivered(self.project is not None)
         summary = self._finalize(outcome)
         model_text = text + (self._cut_note() if _cut_off(stop) else "")
