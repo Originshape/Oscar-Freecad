@@ -465,11 +465,6 @@ class InlineSplitter:
         self._buf = ""
         self._closer: str | None = None     # set while inside a reasoning span: the tag that ends it
 
-    @property
-    def in_reasoning(self) -> bool:
-        """True while inside a reasoning span."""
-        return self._closer is not None
-
     @staticmethod
     def _could_become_tag(tail: str) -> bool:
         """True when ``tail`` (starting at ``<``, no complete tag at its start) may still become a tag."""

@@ -54,7 +54,7 @@ from .project_replay import ReplayResult, replay_steps, replay_summary, steps_fr
 from .project_rewind import RewindMixin
 from .project_summary import SummaryMixin
 from .project_util import (AUTO_EXPORT_INTENTS, BuildSummary, ProjectError, ProjectStorageError, RestoreResult,  # noqa: F401
-                           StepRecord, _NOT_REPLAYED, _Saved, _app_label, _as_dict, _atomic_write_bytes,
+                           StepRecord, _NOT_REPLAYED, _Saved, _app_label, _as_dict,
                            _atomic_write_json, _atomic_write_text, _clip_str, _clip_title, _copy_file_atomic,
                            _fmt_index, _json_safe, _lint_gui_only, _read_json, _sha256_file, _ts)
 from .toolctx import current_context
@@ -1628,7 +1628,12 @@ class Project(SummaryMixin, RewindMixin):
                 self._hide_source_meshes(outcome)
             except Exception as exc:  # noqa: BLE001 - the tidy-up must never cost the autosave, NOTES.md or rebuild.py
                 log_event("project_error", where="hide_source_meshes", error=f"{type(exc).__name__}: {exc}"[:200])
-            self._finalize_files(ledger_dict, outcome, export)
+            try:
+                self._finalize_files(ledger_dict, outcome, export)
+            except ProjectError as exc:
+                # the arguments were validated above, so this is an internal error of the dossier
+                # writers — logged, never the reason a finished turn loses its Build Summary
+                log_event("project_error", where="finalize_files", error=f"{type(exc).__name__}: {exc}"[:200])
         except (OSError, ProjectStorageError) as exc:
             log_event("project_error", where="finalize", error=f"{type(exc).__name__}: {exc}"[:200])
         except ProjectError:
@@ -1658,7 +1663,10 @@ class Project(SummaryMixin, RewindMixin):
         self.write_rebuild_py()
         accuracy = self.write_accuracy_md()      # V-4: next to NOTES.md, evidence-only
         if accuracy:
-            self.note("info", f"accuracy report written: {self.rel(accuracy) or accuracy}")
+            # "provenance": the accuracy report is evidence of where the model's numbers come from
+            # ("info" is not a note kind — this call used to raise and cost every parametric
+            # reconstruction its Build Summary; found by the 2026-12 audit, pinned by a test)
+            self.note("provenance", f"accuracy report written: {self.rel(accuracy) or accuracy}")
         with self._lock:
             self.manifest["finalized"] = {"turn_id": self._turn_id, "outcome": outcome, "ts": self._now()}
             self._save_manifest()

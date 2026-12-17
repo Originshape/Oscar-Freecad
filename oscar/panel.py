@@ -57,6 +57,7 @@ import os
 import re
 import threading
 import time
+import weakref
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -155,12 +156,39 @@ class _ModelCatalogJob(QtCore.QRunnable):
             self.signals.loaded.emit(self.generation, self.profile.name, [], f"{type(exc).__name__}: {exc}")
 
 
+# Every OscarPanel ever built, newest last (weak: a destroyed panel drops out). The question
+# surfaces (``tools_ask.surface``, ``netguard.panel_surface``) belong to the newest panel; when that
+# one is destroyed they fall back to the previous one whose C++ widget is still alive — the Python
+# wrapper of a deleted widget can outlive it, so a live weakref alone proves nothing.
+_LIVE_PANELS: "list[weakref.ref]" = []
+
+
+def _panel_alive(panel) -> bool:
+    try:
+        import shiboken6
+
+        return bool(shiboken6.isValid(panel))
+    except Exception:  # noqa: BLE001 - without shiboken: a deleted Qt widget raises on any call
+        try:
+            panel.objectName()
+            return True
+        except RuntimeError:
+            return False
+
+
+def _previous_living_panel(dying) -> "OscarPanel | None":
+    for ref in reversed(_LIVE_PANELS):
+        panel = ref()
+        if panel is not None and panel is not dying and _panel_alive(panel):
+            return panel
+    return None
+
+
 class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin, FollowMixin, QtWidgets.QWidget):
     """Chat content of the dock; the dock wrapper lives below."""
 
     # netguard's permission-wait announcements (any thread → GUI thread)
     _netguard_wait = QtCore.Signal(bool)
-
     # Tools whose success means the MODEL changed — after these the viewport refreshes so the user watches
     # the part take shape piece by piece (a human draws layer by layer; a single end-of-turn reveal reads as
     # "everything dumped at once"). Derived from the tool registry (``tools.mutating_names()``) plus the
@@ -1628,6 +1656,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             ended.connect(self._worker_ended)
         self.worker.start()
         self._turn_card = None
+        self._beat_at = None          # P0-a: a new turn's first heartbeat sets the stall baseline
         self._heartbeat_timer.start()
         self._update_heartbeat()
         self._set_status("Thinking")
@@ -1743,6 +1772,10 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         self._set_status(text)
 
         def clear() -> None:
+            # the one-shot is not owned by the panel: it still fires after the panel was destroyed, and
+            # rendering a dead panel raised "Internal C++ object (LogBrowser) already deleted"
+            if not _panel_alive(self):
+                return
             if self._status == text and self.worker is None:
                 self._set_status("")
 
@@ -2264,7 +2297,12 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
                                 [choice.label for choice in (choices or [])], approve=True)
         self._bar_question_qid = qid      # the bar now speaks for THIS question (answer routing)
 
-        loop = _qc.QEventLoop(self)
+        # The loop and its timers belong to the thread that WAITS (the calling thread), never to
+        # the panel: parented to the panel they run on the panel's thread, and a question asked
+        # from any other thread then waited forever — neither the poll nor the expiry ever fired
+        # (measured: the repository suite hung at HEAD 4801d1c as soon as a panel created by an
+        # earlier test module held the question surface; a 60 s question never ended).
+        loop = _qc.QEventLoop()
         settled: list[str] = []
 
         def settle(key: str) -> None:
@@ -2279,7 +2317,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         def _expire() -> None:
             settle("")
 
-        timer = _qc.QTimer(self)
+        timer = _qc.QTimer()
         timer.setSingleShot(True)
         timer.timeout.connect(_expire)
         timer.start(max(1, int(float(remaining_s) * 1000)))
@@ -2293,7 +2331,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
                 by_remote.append(True)
                 settle(remote_choice.key)
 
-        poller = _qc.QTimer(self)
+        poller = _qc.QTimer()
         poller.timeout.connect(_poll)
         poller.start(200)
         try:
@@ -2383,12 +2421,35 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
 
     def _register_ask_surface(self) -> None:
         """Become ``tools_ask.surface``: the ask_user tool renders its decision/wizard cards here. The
-        card call is render-and-return — the agent worker waits on ``askuser.REGISTRY``, not on it."""
+        card call is render-and-return — the agent worker waits on ``askuser.REGISTRY``, not on it.
+
+        A panel that is destroyed must stop being the surface (and netguard's): a bound method of a
+        deleted widget would fail every later ``ask_user`` with "could not be displayed" until some
+        new panel happened to register. ``destroyed`` fires from the C++ destructor; the handler only
+        compares Python objects, it never touches the widget, and it hands both surfaces back to the
+        previous panel that is still alive (the docked one when a second panel instance was made
+        and destroyed)."""
         self._open_asks = getattr(self, "_open_asks", {})
         self._turn_asks = getattr(self, "_turn_asks", [])
+        _LIVE_PANELS[:] = [ref for ref in _LIVE_PANELS
+                           if ref() is not None and _panel_alive(ref())]
+        if not any(ref() is self for ref in _LIVE_PANELS):
+            _LIVE_PANELS.append(weakref.ref(self))
+        panel = self
         try:
+            from . import netguard as _netguard
             from . import tools_ask as _tools_ask
 
+            def _release(*_args):      # the signal passes the dying object: never let it shadow ``panel``
+                successor = _previous_living_panel(panel)
+                for module, attr in ((_tools_ask, "surface"), (_netguard, "panel_surface")):
+                    surface = getattr(module, attr, None)
+                    if surface is not None and getattr(surface, "__self__", None) is panel:
+                        setattr(module, attr, None)
+                if successor is not None:
+                    successor._register_ask_surface()
+                    successor._register_question_surface()
+            self.destroyed.connect(_release)
             _tools_ask.surface = self._ask_surface
         except Exception:   # noqa: BLE001
             pass
@@ -2420,8 +2481,25 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
     def _ask_bar(self, request, active: int) -> None:
         question = self._ask_questions(request)[active]
         title = question["title"] + (f"\n{question['subtitle']}" if question.get("subtitle") else "")
-        self._show_question_bar(title, [o["label"] for o in question["options"]])
+        self._show_question_bar(title, [o["label"] for o in question["options"]],
+                                position=(question.get("question_index"), question.get("question_count")))
         self._bar_ask_id = request.id     # the bar now speaks for THIS decision card (answer routing)
+
+    def _reveal_for_question(self) -> None:
+        """A question must be seen: when the panel is hidden (the user closed its dock) or its own
+        floating dock is minimized, show and raise it. The application window itself is never
+        restored — that is the user's doing. Never raises: revealing is a courtesy, the question
+        stays answerable whenever the panel is reopened."""
+        try:
+            window = self.window()
+            floating = isinstance(window, QtWidgets.QDockWidget)
+            if self.isVisible() and not (floating and window.isMinimized()):
+                return
+            show_panel()
+            if floating and window.isMinimized():
+                window.showNormal()
+        except Exception:  # noqa: BLE001 - presentation must never stop a question
+            pass
 
     def _ask_surface(self, request) -> None:
         """``tools_ask.surface`` (GUI thread): append the decision card for ``request``, arm the bar and
@@ -2432,6 +2510,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             raise RuntimeError("no chat is open to show the decision card in")
         if str(session.get("id") or "") != request.conversation_id:
             raise RuntimeError("the decision belongs to another chat")
+        self._reveal_for_question()
         block = self._question_append(self._ask_card_text(request, 0))
         block.key = request.id
         block.detail = "pending"
@@ -2671,10 +2750,12 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             custom.connect(lambda text: self._on_bar_custom(str(text)))
         return bar
 
-    def _show_question_bar(self, text: str, options, *, approve: bool = False) -> None:
+    def _show_question_bar(self, text: str, options, *, approve: bool = False, position=None) -> None:
         """Put an OPEN question in the bar under the transcript (a no-op when the seam is absent).
 
         ``options`` are the (label) choices; ``text`` may carry a title and body on two lines.
+        ``position`` (``(index, count)``) is the question's place in a queue: the bar shows a compact
+        "Question n of m" line inside its fixed height.
         The transcript card remains the durable record — the bar is the quick way to answer it.
         A new question re-arms the bar: previous answer routing (netguard question / decision
         card) is dropped — the caller re-declares what the bar now speaks for."""
@@ -2684,9 +2765,12 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         if not callable(show):
             return
         labels = [str(option) for option in (options or [])][:6]
+        data = {"text": str(text or ""), "options": labels, "approve": bool(approve),
+                "allow_custom": True}
+        if position and all(isinstance(v, int) and v > 0 for v in position):
+            data["question_index"], data["question_count"] = position
         try:
-            show({"text": str(text or ""), "options": labels, "approve": bool(approve),
-                  "allow_custom": True})
+            show(data)
         except Exception as e:   # noqa: BLE001 - the transcript cards still work
             self._log_panel_error("question_bar", e)
 

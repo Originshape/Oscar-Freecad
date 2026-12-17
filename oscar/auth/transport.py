@@ -236,6 +236,14 @@ def host_of(url: str) -> str:
 
 def _read_capped(response: requests.Response) -> bytes | None:
     """The body, or None when it is larger than ``MAX_BODY_BYTES``."""
+    # Refuse a declared oversized response before reading it. Apart from avoiding needless
+    # buffering, this prevents a peer that sends a large Content-Length and closes early from
+    # being misreported as an unavailable server instead of a malformed oversized answer.
+    try:
+        if int(response.headers.get("Content-Length", "0")) > MAX_BODY_BYTES:
+            return None
+    except (TypeError, ValueError):
+        pass  # an absent or malformed length still gets the streaming cap below
     chunks: list[bytes] = []
     total = 0
     for chunk in response.iter_content(65536):

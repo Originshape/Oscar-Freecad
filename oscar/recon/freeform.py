@@ -53,18 +53,14 @@ DEFAULT_POLES = (6, 6)
 # measured default-pole fits: 0.1-0.6 s at 2-4k facets).
 MIN_REGION_POINTS = 4 * DEFAULT_POLES[0] * DEFAULT_POLES[1]      # 144
 MAX_REGION_FACETS = 12000
-DEFAULT_BUDGET_MS = 30000.0
+DEFAULT_BUDGET_MS = None          # the clock must not decide which regions are fitted; pass a budget to
+                                  # ask for one (a caller that must bound its time gets a skip record)
 
 # Validation bands (assessment §2.2 measured ranges; sanity band per §4.2)
 AREA_RATIO_BAND = (0.5, 2.0)
 BBOX_COLLAPSE_RATIO = 0.2    # full-sphere fit: 0.00 mm axis on a 20 mm region
 BBOX_FOLD_RATIO = 3.0        # 20x20 folded fit: 112.78 mm axis on a 20 mm region
 _BBOX_EPS_MM = 1e-3          # near-flat axes compare against a 1 um floor
-
-
-def _tri_areas(pts, fac, idx):
-    a, b, c = pts[fac[idx, 0]], pts[fac[idx, 1]], pts[fac[idx, 2]]
-    return 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
 
 
 def _region_extents(pts, fac, idx):

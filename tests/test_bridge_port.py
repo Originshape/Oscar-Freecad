@@ -55,7 +55,10 @@ class ServesOnTheConfiguredPortTest(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             free = s.getsockname()[1]
-        with with_port(str(free)):
+        # W4: a token is required by default; this test's client is the v1 no-header shape, so it runs
+        # in the documented legacy mode (token-mode serving is test_bridge_auth's contract).
+        with mock.patch.dict(os.environ, {bridge.ENV_PORT: str(free), server.ENV_REQUIRE_TOKEN: "0"},
+                             clear=False):
             self.addCleanup(lambda: (server.stop(), time.sleep(0.3)))
 
             class Engine:

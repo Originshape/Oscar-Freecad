@@ -39,7 +39,6 @@ Documentation status (each line is "verified from docs <URL>" or "live-only"):
 import re
 
 EFFORTS = ("off", "low", "medium", "high")
-ANTHROPIC_EFFORTS = ("low", "medium", "high")   # the effort levels every adaptive-thinking Claude model accepts
 EXPLICIT_EFFORTS = frozenset(EFFORTS)
 
 # Anthropic thinking budgets (tokens) per effort; ``off`` omits the ``thinking`` block entirely.

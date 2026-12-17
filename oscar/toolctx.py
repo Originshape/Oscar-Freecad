@@ -43,6 +43,7 @@ class ToolOutcome:
     image_b64: str = ""              # screenshot handed to the model, may be ""
     args: dict = field(default_factory=dict)         # arguments AFTER ctx.state["args_override"] (build_enclosure: the resolved stage)
     extra: dict = field(default_factory=dict)        # handler facts moved from ctx.state["extra"] by run_tool: reference_result, param_names, ...
+    exec_state: str = "completed"                    # P0-d: completed | failed | cancelled (the tool-level view of the dispatch layer's states)
 
 
 @dataclass

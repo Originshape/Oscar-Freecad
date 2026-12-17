@@ -74,13 +74,23 @@ class ValidationTest(unittest.TestCase):
         self.assertIsNone(q)
         self.assertIn("title", err)
 
-    def test_one_or_five_options_are_rejected(self):
+    def test_one_or_seven_options_are_rejected(self):
         one = {"title": "t", "options": [{"label": "Only", "likeliest": True}]}
-        five = {"title": "t", "options": [{"label": str(i), "likeliest": i == 0} for i in range(5)]}
-        for payload in (one, five):
+        seven = {"title": "t", "options": [{"label": str(i), "likeliest": i == 0} for i in range(7)]}
+        for payload in (one, seven):
             q, err = askuser.validate_question(payload)
             self.assertIsNone(q)
-            self.assertIn("2 to 4", err)
+            self.assertIn("2 to 6", err)
+
+    def test_five_and_six_options_are_valid_for_app_enumerated_cards(self):
+        # the card cap admits the app-authored five-unit question (+ other); the MODEL's ask_user
+        # schema stays stricter (2 to 4) — the two contracts are deliberately different
+        for count in (5, 6):
+            payload = {"title": "Which unit?", "options": [{"label": str(i), "likeliest": i == 0}
+                                                            for i in range(count)]}
+            q, err = askuser.validate_question(payload)
+            self.assertEqual(err, "")
+            self.assertEqual(len(q["options"]), count)
 
     def test_zero_or_two_likeliest_are_rejected(self):
         none_marked = {"title": "t", "options": [{"label": "a"}, {"label": "b"}]}

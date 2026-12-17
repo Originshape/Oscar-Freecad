@@ -61,6 +61,18 @@ _OK = "#3cc9c0"     # teal — the single positive colour (panel_theme.TOKENS["s
 _WARN = "#e6b422"   # attention yellow
 _BAD = "#ef6f61"
 _LIVE_PHASE_ACTIVITIES = ("thinking", "writing", "tool_args")
+# Reconstruction stages (the ``progress`` payloads of tools_recon / recon.reconstruct). The worker reports
+# one and then waits on the document pass, so — like running_tool — their elapsed time is wall-clock
+# since ``started_at``; the words are what the heartbeat shows ("recognising features 12 s").
+RECON_STAGE_WORDS = {
+    "mesh_import_verification": "verifying the mesh", "mesh_diagnosis": "inspecting the mesh",
+    "mesh_preparation": "preparing the mesh", "feature_recognition": "recognising features",
+    "uncertainty_analysis": "checking scan quality", "feature_planning": "planning the construction",
+    "clarification": "waiting for your decision", "native_cad_construction": "building native features",
+    "geometric_validation": "measuring deviation", "exact_refinement": "refining exact deviation",
+    "localized_analysis": "locating differences", "correction_round": "correcting dimensions",
+    "finalization": "finalizing the model", "final_result": "finishing",
+}
 _NO_NOTE = "not a geometry tool"   # the snapshot_note of every non-geometry step: expected, so never shown
 
 # ---------------------------------------------------------------------------
@@ -1113,7 +1125,7 @@ def heartbeat_text(progress: dict | None, *, now: float) -> str:
     tool = _text(progress.get("tool"))
     started = _num(progress.get("started_at"))
     elapsed = _num(progress.get("elapsed_round"))
-    if activity in ("running_tool", "validating") and started > 0:
+    if (activity in ("running_tool", "validating") or activity in RECON_STAGE_WORDS) and started > 0:
         elapsed = max(0.0, _num(now) - started)
     secs = _fmt_secs(elapsed)
     chars = 0
@@ -1130,6 +1142,8 @@ def heartbeat_text(progress: dict | None, *, now: float) -> str:
         parts.append(f"running {tool or 'tool'} {secs}")
     elif activity == "validating":
         parts.append(f"validating {secs}")
+    elif activity in RECON_STAGE_WORDS:
+        parts.append(f"{RECON_STAGE_WORDS[activity]} {secs}")
     elif activity == "retrying":
         retry = progress.get("retry")
         if isinstance(retry, (list, tuple)) and len(retry) == 2:

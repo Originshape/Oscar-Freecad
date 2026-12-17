@@ -12,6 +12,7 @@ sits at the bottom of this file).
 """
 
 import inspect
+import importlib
 import os
 import time
 from typing import Any, Iterable
@@ -19,7 +20,7 @@ from typing import Any, Iterable
 from . import toolpipe
 from . import turnlog as _turnlog
 from .providers import ToolSpec
-from .toolctx import ToolOutcome, current_context
+from .toolctx import ToolContext, ToolOutcome, current_context
 from .toolpipe import clip_text
 
 # --------------------------------------------------------------------------
@@ -93,6 +94,100 @@ def is_geometry(name: str) -> bool:
 def mutating_names() -> frozenset[str]:
     """Names of every mutating tool (the panel derives its ``_MUTATING_TOOLS`` from this)."""
     return frozenset(name for name, entry in list(_tools._HANDLERS.items()) if entry.mutating)
+
+
+def capability_registry() -> dict[str, Any]:
+    """Return a live, read-only projection of Oscar's registered tools and FeaturePlan builders.
+
+    This deliberately projects the existing registries instead of maintaining a second source
+    of truth. Unknown engineering suitability, cost and alternatives stay explicitly unknown;
+    registration or a Python builder alone is not represented as tested geometry support.
+    """
+    tool_rows = []
+    for entry in list(_tools._HANDLERS.values()):
+        tool_rows.append({
+            "id": entry.name,
+            "purpose": entry.description,
+            "input_schema": entry.parameters,
+            "output_schema": {"text": "string", "image": "optional base64 image"},
+            "category": entry.category,
+            "phases": list(entry.phases),
+            "geometry_support": None,
+            "preconditions": None,
+            "dependencies": None,
+            "side_effects": {"mutating": entry.mutating, "geometry": entry.geometry},
+            "thread_requirements": "handler-managed; CAD document access uses CAD dispatcher",
+            "maturity": "AVAILABLE_BUT_LIMITED",
+            "failure_modes": ["handler or CAD dispatcher may report a tool error"],
+            "alternatives": None,
+            "validation": "run_tool result; geometry tools also use the configured model health checks",
+            "runtime_cost": None,
+            "memory_cost": None,
+            "confidence_requirements": None,
+        })
+
+    runtime_modules = []
+    runtime_missing = []
+    feature_builders = None
+    sketch_builders = None
+    try:
+        freecad = importlib.import_module("FreeCAD")
+        version = ".".join(str(x) for x in freecad.Version()[:3])
+        runtime_modules.append("FreeCAD")
+    except Exception:  # noqa: BLE001 - discovery must report an unavailable runtime, not crash
+        version = None
+        runtime_missing.append("FreeCAD")
+    if version is not None:
+        for module_name in ("Part", "Sketcher", "PartDesign"):
+            try:
+                importlib.import_module(module_name)
+            except Exception:  # noqa: BLE001 - report each unavailable native module
+                runtime_missing.append(module_name)
+                continue
+            runtime_modules.append(module_name)
+        try:
+            # Load the existing builder translators so discovery reflects registered builders,
+            # not merely Python operation names in the schema table.
+            importlib.import_module(".plan.builder", package=__package__)
+            feature_builders = importlib.import_module(".plan._featurebuild", package=__package__)
+            sketch_builders = importlib.import_module(".plan._sketchbuild", package=__package__)
+        except Exception:  # noqa: BLE001 - retain runtime version and show missing builders
+            runtime_missing.append("Oscar FeaturePlan builders")
+    native_rows = []
+    try:
+        from .plan import schema as plan_schema
+        for name, spec in plan_schema.OPS.items():
+            builder_registered = (callable(getattr(sketch_builders, "build_sketch", None))
+                                  if name == "sketch" else
+                                  callable(spec.builder) or name in
+                                  getattr(feature_builders, "SOLID_BUILDERS", {}))
+            runtime_ready = {"FreeCAD", "Part", "Sketcher", "PartDesign"} <= set(runtime_modules)
+            native_rows.append({
+                "id": f"feature.{name}",
+                "purpose": f"FeaturePlan {spec.kind} operation ({spec.post or 'profile'})",
+                "input_schema": {"required": list(spec.required), "accepted": list(spec.keys)},
+                "output_schema": {"kind": spec.kind, "postcondition": spec.post},
+                "geometry_support": None,
+                "preconditions": {"schema_version": spec.since},
+                "dependencies": dict(spec.refs),
+                "side_effects": {"modifies_document": True},
+                "thread_requirements": "GUI thread for interactive document builds; inline in headless builds",
+                "maturity": ("UNSUPPORTED_IN_RUNTIME" if version is None or not runtime_ready else
+                             "AVAILABLE_BUT_LIMITED" if builder_registered else
+                             "UNAVAILABLE"),
+                "failure_modes": None,
+                "alternatives": None,
+                "validation": "FeaturePlan schema validation and builder postconditions",
+                "runtime_cost": None,
+                "memory_cost": None,
+                "confidence_requirements": None,
+            })
+    except Exception:  # noqa: BLE001
+        native_rows = []
+    return {"freecad_version": version, "runtime_modules": runtime_modules,
+            "runtime_missing": runtime_missing,
+            "tools": tool_rows,
+            "native_operations": native_rows}
 
 
 def specs(phases: Iterable[str] | None = None, categories: Iterable[str] | None = None,
@@ -250,6 +345,17 @@ def _log(kind: str, **fields: Any) -> None:
     _turnlog.log_event(kind, **fields)
 
 
+def _stopping(ctx: "ToolContext", text: str) -> bool:
+    """P0-d: is this ERROR text a cancellation rather than a failure? The honest signals: the turn's
+    Stop flag is set, or the text itself says the call was stopped / cancelled / never ran (the
+    dispatch layer's stopped dict, a cooperative TaskCancelled, the loop's not-executed marker)."""
+    if ctx.should_stop is not None and ctx.should_stop():
+        return True
+    head = text[:120].lower()
+    return ("stopped" in head or head.startswith("cancelled: ")
+            or head.startswith("not executed: the user stopped"))
+
+
 def _hook_failed(hook: str, error: BaseException) -> None:
     """A hook raised: log it (names and the exception text only) and carry on."""
     _log("project_error" if hook == "project" else f"{hook}_error", hook=hook,
@@ -296,9 +402,10 @@ def run_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None, boo
         message = f"Unknown tool '{name}'. Available tools: {', '.join(_tools._HANDLERS)}."
         _log("tool", name=name, ok=False, error="unknown tool")
         ctx.outcome = ToolOutcome(name=str(name), call_id=ctx.call_id, title=toolpipe.clean_title(name),
-                                  ok=False, handler_ok=False, text=message)
+                                  ok=False, handler_ok=False, text=message, exec_state="failed")
         return message, None, True
     started = time.monotonic()
+    started_wall = time.time()      # W3: the tool record's wall-clock start (``started`` is the duration clock)
     args = dict(arguments) if isinstance(arguments, dict) else (arguments if arguments is not None else {})
     step_title = ""
     if isinstance(args, dict):
@@ -375,12 +482,18 @@ def run_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None, boo
     title = step_title or toolpipe.clean_title(hint) or derive_title(name, recorded)
     summary = toolpipe.summarize_report(report) if report is not None else None
     delta = stage["delta"] if stage else {}
+    # P0-d (2026-12-04 brief): the tool-level machine-readable execution state — completed | failed |
+    # cancelled — derived the honest way: an error while the turn was stopping is a cancellation,
+    # not a failure. The dispatch layer's finer states (cancel_requested / still_running) reach the
+    # model through the error text and the log's dispatch results; this is the normalized view.
+    exec_state = ("completed" if not is_error
+                  else "cancelled" if _stopping(ctx, final_text) else "failed")
     outcome = ToolOutcome(
         name=name, call_id=ctx.call_id, title=title, ok=not is_error, handler_ok=handler_ok,
         health_failed=health_failed, text=final_text, dur_s=round(time.monotonic() - started, 3),
         doc=doc, mutating=entry.mutating, geometry=entry.geometry, delta=delta, health=summary,
         new_errors=[getattr(f, "message", str(f)) for f in new], image_b64=image or "",
-        args=recorded, extra=dict(ctx.state.pop("extra", None) or {}))
+        args=recorded, extra=dict(ctx.state.pop("extra", None) or {}), exec_state=exec_state)
     ctx.outcome = outcome
 
     if ctx.project is not None and entry.mutating:
@@ -405,9 +518,17 @@ def run_tool(name: str, arguments: dict[str, Any]) -> tuple[str, str | None, boo
         except Exception as e:  # noqa: BLE001
             _hook_failed("ledger", e)
 
+    # W3: start/end wall timestamps (the log line's own ``ts`` is the write time; the tool's
+    # execution window is these two) and the structured failure cause when the handler stashed
+    # one in the extras channel (plan failures carry their ``CAUSE_*`` code there).
     fields = {"name": name, "ok": not is_error, "seconds": round(time.monotonic() - started, 2),
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started_wall)),
+              "ended": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()),
               "result_chars": len(final_text), "phase": ctx.phase, "geometry": entry.geometry,
-              "step_index": outcome.step_index}
+              "step_index": outcome.step_index, "exec_state": exec_state}
+    cause = (outcome.extra or {}).get("cause")
+    if cause:
+        fields["cause"] = str(cause)[:60]
     if is_error:
         fields["error"] = final_text[:200]
     _log("tool", **fields)

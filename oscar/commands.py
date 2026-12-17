@@ -18,7 +18,6 @@ import FreeCAD
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-_RESOURCE_CACHE: dict[str, str] = {}
 _PENDING: list = []   # the timer of a running update check (kept alive until it reports)
 
 

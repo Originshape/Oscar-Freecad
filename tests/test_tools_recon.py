@@ -7,6 +7,7 @@ deviation rows + RESULT CLASS). Registration pins included (tool #45).
 import math
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -132,15 +133,51 @@ class ReconToolModesTest(ReconToolCase):
         real_gui_call = tools_recon._gui_call
         dispatched = []
 
-        def record_dispatch(fn, op, timeout=tools_recon._TIMEOUT_S):
+        def record_dispatch(fn, op, timeout=tools_recon._TIMEOUT_S, cooperative=False):
             dispatched.append(op)
-            return real_gui_call(fn, op, timeout)
+            return real_gui_call(fn, op, timeout, cooperative)
 
         with mock.patch.object(tools_recon, "_gui_call", side_effect=record_dispatch), \
                 mock.patch("oscar.netguard.ask_user", return_value="approve"):
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertEqual(dispatched, ["reconstruct_mesh repair approval", "reconstruct_mesh"])
+        self.assertIsNotNone(doc.getObject("Scan_repaired"))
+
+    def test_repair_mode_runs_cooperatively_and_pauses_between_operation_trials(self):
+        """P0-b: repair-mode document work dispatches with cooperative=True and hands
+        meshops.repair the task's pause, so each independent operation trial yields the
+        event loop back (and a Stop is honoured at the next trial boundary)."""
+        from oscar import tools_recon
+        from oscar.recon import meshops
+
+        doc = self.doc_with_mesh("RCoopRepair")
+        ctx = ToolContext(turn_id="turn-coop-repair", call_id="call-coop-repair",
+                          request="Repair the imported scan")
+        real_repair, real_recon_call = meshops.repair, tools_recon._reconstruction_gui_call
+        pause_calls, coop_flags = [], []
+
+        def spy_repair(mesh, authorized=(), pause=None):
+            def counted_pause():
+                pause_calls.append(1)
+                if pause is not None:
+                    pause()
+
+            return real_repair(mesh, authorized=authorized, pause=counted_pause)
+
+        def spy_recon_call(fn, op, timeout=tools_recon._TIMEOUT_S, cooperative=False):
+            coop_flags.append(cooperative)
+            return real_recon_call(fn, op, timeout, cooperative)
+
+        with mock.patch("oscar.recon.meshops.repair", side_effect=spy_repair), \
+                mock.patch.object(tools_recon, "_reconstruction_gui_call",
+                                  side_effect=spy_recon_call), \
+                mock.patch("oscar.netguard.ask_user", return_value="safe_only"):
+            text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
+        self.assertFalse(is_error, text)
+        self.assertIn(True, coop_flags, "repair document work must run in a cooperative task")
+        self.assertGreaterEqual(len(pause_calls), len(meshops.SAFE_OPERATIONS),
+                                "every repair trial must be offered a pause boundary")
         self.assertIsNotNone(doc.getObject("Scan_repaired"))
 
     def test_stale_and_reused_repair_approvals_are_rejected(self):
@@ -531,6 +568,11 @@ class InterpretationAskGateTest(ReconToolCase):
 
         def recording_reconstruct(*args, **kwargs):
             seen["prefer_class"] = kwargs.get("prefer_class")
+            seen.setdefault("handoffs", []).append({
+                "preview": kwargs.get("preview"),
+                "plan_override": kwargs.get("plan_override"),
+                "prepared": kwargs.get("prepared"),
+            })
             return _real_reconstruct(*args, **kwargs)
 
         _real_reconstruct = _recon.reconstruct
@@ -550,6 +592,13 @@ class InterpretationAskGateTest(ReconToolCase):
         self.assertEqual(len(cards), 1, "exactly one card")
         self.assertTrue(any(o.get("likeliest") for o in cards[0]["options"]), cards[0])
         self.assertEqual(seen.get("prefer_class"), "prismatic")   # the accepted alternative
+        final_calls = [call for call in seen["handoffs"] if not call["preview"]]
+        self.assertEqual(len(final_calls), 1)
+        self.assertIsInstance(final_calls[0]["prepared"], dict,
+                              "the clarified worker analysis is what the document pass builds from")
+        self.assertIsNone(final_calls[0]["plan_override"],
+                          "the ENGINE plan is not an agent amendment: its metadata and correction "
+                          "round stay intact (it must not travel as plan_override)")
 
     def test_headless_probes_nothing(self):
         from test_recon_units import box_mesh
@@ -567,3 +616,411 @@ class InterpretationAskGateTest(ReconToolCase):
         finally:
             tools_ask.surface = surface_keep
         self.assertFalse(is_error, text)
+
+
+class RealAskTransportTest(ReconToolCase):
+    """The reconstruction questions through the REAL answer transport: tools_ask.ask_user ->
+    askuser.REGISTRY -> the panel's surface -> REGISTRY.submit_answer -> the structured answer ->
+    askwire. The gate tests above stub ``ask_user`` to return a dict; the real tool returns a text
+    block whose last line is ``structured answer: {json}``, and a reader that accepts only the dict
+    dropped every real answer (the units question was asked, answered, and then ignored)."""
+
+    AMBIGUOUS_ROTATIONAL = InterpretationAskGateTest.AMBIGUOUS_ROTATIONAL
+
+    def _answering_surface(self, pick):
+        """A stand-in for the panel's ask surface: it answers like a user would, through the registry."""
+        from oscar import askuser
+
+        def surface(request):
+            answer = pick(request.payload)
+            timer = threading.Timer(
+                0.05, lambda: askuser.REGISTRY.submit_answer(
+                    request.id, answer, conversation_id=request.conversation_id,
+                    run_id=request.run_id))
+            timer.daemon = True
+            timer.start()
+        return surface
+
+    def _run_with_surface(self, surface, doc):
+        from oscar import tools_ask
+
+        surface_keep = tools_ask.surface
+        tools_ask.surface = surface
+        try:
+            with mock.patch.object(tools_ask, "ask_user", wraps=tools_ask.ask_user) as asked:
+                text, _img, is_error = self.run_tool(
+                    ToolContext(conversation_id="chat-1", turn_id="turn-1"),
+                    doc_name=doc.Name, mode="parametric")
+        finally:
+            tools_ask.surface = surface_keep
+        return text, is_error, asked
+
+    @staticmethod
+    def _body_box(doc):
+        body = next(o for o in doc.Objects if o.TypeId == "PartDesign::Body")
+        return body.Shape.BoundBox
+
+    def test_a_units_option_answered_in_the_panel_reaches_the_model(self):
+        from test_recon_units import box_mesh
+
+        doc = self.doc_with_mesh("RealTransportUnits", box_mesh(50.8, 25.4, 12.7))
+
+        def pick(question):
+            index = next(i for i, o in enumerate(question["options"]) if o["label"].startswith("inch"))
+            return {"answer": question["options"][index]["label"], "index": index}
+
+        text, is_error, asked = self._run_with_surface(self._answering_surface(pick), doc)
+        self.assertFalse(is_error, text)
+        self.assertEqual(asked.call_count, 1, "one card, no re-ask")
+        self.assertEqual(doc.getObject("Scan").OscarSourceUnit, "inch")
+        self.assertAlmostEqual(self._body_box(doc).XLength, 50.8 * 25.4, delta=2.0)   # built in mm from inch
+
+    def test_a_typed_unit_alias_answered_in_the_panel_reaches_the_model(self):
+        from test_recon_units import box_mesh
+
+        doc = self.doc_with_mesh("RealTransportAlias", box_mesh(50.8, 25.4, 12.7))
+        typed = {"answer": "inches", "index": -1, "value": "inches"}
+        text, is_error, asked = self._run_with_surface(self._answering_surface(lambda _q: typed), doc)
+        self.assertFalse(is_error, text)
+        self.assertEqual(asked.call_count, 1)
+        self.assertEqual(doc.getObject("Scan").OscarSourceUnit, "inch")
+        self.assertAlmostEqual(self._body_box(doc).XLength, 50.8 * 25.4, delta=2.0)
+
+    def test_an_interpretation_answered_in_the_panel_steers_the_same_run(self):
+        from test_recon_units import box_mesh
+
+        from oscar import tools_recon
+        from oscar.recon import reconstruct as _recon
+
+        doc = self.doc_with_mesh("RealTransportInterp", box_mesh(50.0, 25.0, 12.0))   # mm grid: no units card
+        seen = {}
+
+        def pick(question):
+            index = next(i for i, o in enumerate(question["options"]) if o["label"].startswith("Accept"))
+            return {"answer": question["options"][index]["label"], "index": index}
+
+        real = _recon.reconstruct
+
+        def recording(*args, **kwargs):
+            seen["prefer_class"] = kwargs.get("prefer_class")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(tools_recon, "_classification_probe",
+                               return_value=dict(self.AMBIGUOUS_ROTATIONAL)),                 mock.patch.object(_recon, "reconstruct", side_effect=recording):
+            text, is_error, asked = self._run_with_surface(self._answering_surface(pick), doc)
+        self.assertFalse(is_error, text)
+        self.assertEqual(asked.call_count, 1)
+        self.assertEqual(seen.get("prefer_class"), "prismatic")   # the accepted alternative steers THIS run
+
+
+from oscar import tools_recon  # noqa: E402  (the clarification wiring under test)
+
+
+def _bore_plate(x=30.0, length=60.0):
+    """A plate with one Ø8 blind bore 6 mm deep from the top face (a different mesh from
+    ``bracket_mesh`` and from the other plates of the suite)."""
+    return Part.makeBox(length, 40, 10).cut(Part.makeCylinder(4.0, 6.0, App.Vector(x, 20, 4)))
+
+
+class DesignDecisionTransportTest(ReconToolCase):
+    """Phase 7: a DESIGN decision of the reconstruction through the REAL answer transport
+    (``tools_ask.ask_user`` -> ``askuser.REGISTRY`` -> the panel's surface -> ``REGISTRY.submit_answer``
+    -> ``uncertainty.resolve`` -> the plan -> the built model), then what 11.5 and 11.6 promise across
+    tool calls: a run whose call ends with its question unanswered is suspended and the next call of
+    the same chat on the same mesh resumes it without a second analysis, a cancelled run is never
+    suspended, and a confirmed answer of a mesh is reused by a later run on the same mesh only.
+
+    The synthetic bore HAS a measured floor, so the recogniser settles it. The worker's preview is
+    wrapped to read it like a real scan that missed the floor (the existing module's test patches the
+    same reading) — on a COPY of the survey: the reconstructor's survey cache shares its objects."""
+
+    def setUp(self):
+        super().setUp()
+        from oscar.recon import run
+
+        run.RUNS.clear()
+        self.addCleanup(run.RUNS.clear)
+        self.cards, self.analyses, self.calls = [], 0, 0
+
+    def _wrapped(self):
+        from oscar.recon import reconstruct
+
+        real = reconstruct.reconstruct
+
+        def wrapped(*args, **kwargs):
+            self.calls += 1
+            out = real(*args, **kwargs)
+            carry = kwargs.get("carry")
+            if isinstance(out, dict) and out.get("supported") and isinstance(carry, dict) and carry.get("survey"):
+                holes = [dict(h) for h in carry["survey"].get("holes") or []]
+                for hole in holes:
+                    if hole.get("kind") == "blind":
+                        hole.update(depth_basis="cylinder wall axial extent (no floor plane seen)",
+                                    confidence="medium")
+                carry["survey"] = {**carry["survey"], "holes": holes}
+                self.analyses += 1                 # one worker analysis of the mesh
+            return out
+
+        return real, wrapped
+
+    def _surface(self, pick):
+        """A stand-in for the panel's ask surface: it answers like a user would, through the registry."""
+        from oscar import askuser
+
+        def surface(request):
+            answer = pick(request.payload)
+            timer = threading.Timer(
+                0.05, lambda: askuser.REGISTRY.submit_answer(
+                    request.id, answer, conversation_id=request.conversation_id,
+                    run_id=request.run_id))
+            timer.daemon = True
+            timer.start()
+        return surface
+
+    def _pick(self, *labels):
+        def pick(question):
+            self.cards.append(question)
+            label = labels[min(len(self.cards), len(labels)) - 1]
+            if isinstance(label, dict):            # a typed entry
+                return label
+            index = next(i for i, o in enumerate(question["options"]) if o["label"].startswith(label))
+            return {"answer": question["options"][index]["label"], "index": index}
+        return pick
+
+    def _run(self, ctx, doc, surface):
+        from oscar import tools_ask
+        from oscar.recon import reconstruct
+
+        real, wrapped = self._wrapped()
+        saved = tools_ask.surface
+        tools_ask.surface = surface
+        try:
+            with mock.patch.object(reconstruct, "reconstruct", side_effect=wrapped):
+                text, _img, is_error = self.run_tool(ctx, doc_name=doc.Name, mode="parametric")
+        finally:
+            tools_ask.surface = saved
+        return text, is_error
+
+    def _assert_through(self, doc, x=30.0):
+        """The built solid has a through bore: a point on the axis BELOW the old blind floor is no
+        longer inside the material."""
+        body = next(o for o in doc.Objects if o.TypeId == "PartDesign::Body")
+        self.assertFalse(body.Shape.isInside(App.Vector(x, 20, 2), 1e-6, True))
+
+    def _hole(self, doc):
+        return next(o for o in doc.Objects if o.TypeId == "PartDesign::Hole")
+
+    def test_a_through_answer_in_the_panel_reaches_the_model_through_the_real_transport(self):
+        from oscar.recon import run
+
+        doc = self.doc_with_mesh("DesignTransport", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        ctx = ToolContext(conversation_id="chat-1", turn_id="turn-1", request="Reconstruct the scanned plate")
+        text, is_error = self._run(ctx, doc, self._surface(self._pick("Through hole")))
+        self.assertFalse(is_error, text)
+        self.assertEqual(len(self.cards), 1, "one card, no re-ask")
+        self.assertIn("through or blind", self.cards[0]["title"])
+        self.assertIn("CLARIFIED:", text)
+        self.assertIn("→ Through hole", text)
+        self.assertNotIn("ASSUMPTION:", text)
+        self.assertNotIn("CLARIFICATION PENDING", text)
+        self._assert_through(doc)
+        trace = ctx.state["reconstruction_run"]
+        self.assertEqual([a["topic"] for a in trace["accepted_answers"]], ["hole_through_or_blind"])
+        self.assertEqual([row["status"] for row in trace["uncertainties"]], ["answered"])
+        self.assertTrue(trace["feature_plan_revision"])
+        self.assertEqual(run.RUNS.snapshot(), [])                    # nothing pending: nothing suspended
+
+    def test_a_typed_dimension_in_inches_in_the_panel_reaches_the_built_hole(self):
+        doc = self.doc_with_mesh("DesignTransportInches", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        ctx = ToolContext(conversation_id="chat-1", turn_id="turn-1")
+        typed = {"answer": "0.2 in", "index": -1, "value": "0.2 in"}
+        text, is_error = self._run(ctx, doc, self._surface(self._pick(typed)))
+        self.assertFalse(is_error, text)
+        self.assertEqual(len(self.cards), 1)
+        self.assertEqual(self.cards[0]["custom_value"]["unit"], "mm")
+        self.assertAlmostEqual(self._hole(doc).Depth.Value, 5.08, places=3)   # 0.2 in, built
+        self.assertIn("→ 5.08 mm", text)
+        self._assert_not_through(doc)
+
+    def _assert_not_through(self, doc):
+        body = next(o for o in doc.Objects if o.TypeId == "PartDesign::Body")
+        self.assertTrue(body.Shape.isInside(App.Vector(30, 20, 2), 1e-6, True))
+
+    def test_an_invalid_custom_answer_is_asked_again_with_the_reason_and_records_nothing_until_valid(self):
+        from oscar.recon import run
+
+        doc = self.doc_with_mesh("DesignTransportInvalid", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        ctx = ToolContext(conversation_id="chat-1", turn_id="turn-1")
+        text, is_error = self._run(ctx, doc, self._surface(self._pick(
+            {"answer": "deep", "index": -1, "value": "deep"}, {"answer": "4.5 mm", "index": -1, "value": "4.5 mm"})))
+        self.assertFalse(is_error, text)
+        self.assertEqual(len(self.cards), 2, "the same question again")
+        self.assertIn("that answer was not accepted: 'deep' is not a number", self.cards[1]["subtitle"])
+        self.assertIn("through or blind", self.cards[1]["title"])
+        self.assertAlmostEqual(self._hole(doc).Depth.Value, 4.5, places=3)
+        trace = ctx.state["reconstruction_run"]
+        self.assertEqual(len(trace["accepted_answers"]), 1)         # the refused answer recorded nothing
+        self.assertEqual(text.count("CLARIFIED:"), 1)
+        self.assertEqual(run.RUNS.snapshot(), [])
+
+    def test_a_call_that_ends_with_its_question_unanswered_suspends_the_run_and_the_next_call_resumes_it(self):
+        from oscar.recon import run
+
+        doc = self.doc_with_mesh("DesignTransportResume", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+
+        def refused(_request):
+            raise RuntimeError("the decision belongs to another chat")
+
+        first = ToolContext(conversation_id="chat-1", turn_id="turn-1", request="Reconstruct the scanned plate")
+        text, is_error = self._run(first, doc, refused)
+        self.assertFalse(is_error, text)
+        self.assertIn("ASSUMPTION:", text)                           # built with the measured reading
+        self.assertIn("CLARIFICATION PENDING: 1 question(s) unanswered", text)
+        trace = first.state["reconstruction_run"]
+        run_id = trace["run_id"]
+        self.assertEqual(trace["status"], "complete")
+        self.assertEqual([s["run_id"] for s in run.RUNS.snapshot()], [run_id])
+        self.assertEqual((self.analyses, self.calls), (1, 2))        # the worker's analysis and the document pass
+        self._assert_not_through(doc)
+
+        # the next call, in a LATER turn of the same chat on the same mesh
+        second = ToolContext(conversation_id="chat-1", turn_id="turn-2", request="continue")
+        self.cards = []
+        text, is_error = self._run(second, doc, self._surface(self._pick("Through hole")))
+        self.assertFalse(is_error, text)
+        self.assertIn("CLARIFIED:", text)
+        self.assertIn("→ Through hole", text)
+        self.assertIn("resumed from its suspended state (no re-analysis)", text)
+        self.assertNotIn("CLARIFICATION PENDING", text)
+        self.assertEqual(len(self.cards), 1, "the pending question, and only it")
+        resumed = second.state["reconstruction_run"]
+        self.assertIsNot(resumed, trace)                             # a record of its own for this call
+        self.assertEqual((trace["status"], len(trace["suspended"]["pending"])), ("complete", 1))
+        self.assertEqual((resumed["run_id"], resumed["turn_id"]), (run_id, "turn-1"))   # the SAME run identity
+        self.assertEqual(resumed["original_request"], "Reconstruct the scanned plate")
+        self.assertEqual(len(resumed["resumed"]), 1)
+        self.assertEqual((self.analyses, self.calls), (1, 3))        # NO second analysis of the mesh
+        self._assert_through(doc)
+        self.assertEqual(run.RUNS.snapshot(), [])                    # resumed once
+        self.assertEqual(resumed["status"], "complete")
+
+    def test_a_suspended_run_also_resumes_within_the_same_turn_and_its_trace_is_closed_by_that_call(self):
+        doc = self.doc_with_mesh("DesignTransportSameTurn", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+
+        def refused(_request):
+            raise RuntimeError("the decision belongs to another chat")
+
+        state = {}                                   # one per-turn scratch dict, as the agent passes it
+        first = ToolContext(conversation_id="chat-1", turn_id="turn-1", state=state)
+        _text, is_error = self._run(first, doc, refused)
+        self.assertFalse(is_error, is_error)
+        parked = state["reconstruction_run"]
+        self.assertEqual((parked["status"], parked["suspended"]["pending"] != []), ("complete", True))
+        second = ToolContext(conversation_id="chat-1", turn_id="turn-1", state=state)
+        self.cards = []
+        text, is_error = self._run(second, doc, self._surface(self._pick("Through hole")))
+        self.assertFalse(is_error, text)
+        self.assertIn("resumed from its suspended state (no re-analysis)", text)
+        self.assertEqual((self.analyses, self.calls), (1, 3))        # no second analysis in the same turn
+        self.assertEqual(state["reconstruction_run"]["run_id"], parked["run_id"])
+        self.assertEqual(state["reconstruction_run"]["status"], "complete")   # closed by the resuming call
+        self.assertEqual(len(state["reconstruction_run"]["resumed"]), 1)
+        self._assert_through(doc)
+
+    def test_a_cancelled_run_is_never_suspended_and_the_next_call_starts_a_new_run(self):
+        from oscar import askuser
+        from oscar.recon import run
+
+        doc = self.doc_with_mesh("DesignTransportCancel", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        stop = threading.Event()
+
+        def stopped(request):
+            stop.set()                                    # Stop pressed while the card is open
+            askuser.REGISTRY.cancel_run(request.run_id)
+
+        first = ToolContext(conversation_id="chat-1", turn_id="turn-1", should_stop=stop.is_set)
+        _text, is_error = self._run(first, doc, stopped)
+        self.assertTrue(is_error)
+        trace = first.state["reconstruction_run"]
+        self.assertEqual(trace["status"], "cancelled")
+        self.assertEqual(run.RUNS.snapshot(), [])
+        self.assertTrue(run.RUNS.was_cancelled(trace["run_id"]))
+        second = ToolContext(conversation_id="chat-1", turn_id="turn-2")
+        self.cards = []
+        text, is_error = self._run(second, doc, self._surface(self._pick("Through hole")))
+        self.assertFalse(is_error, text)
+        self.assertNotIn("resumed from its suspended state", text)
+        self.assertNotEqual(second.state["reconstruction_run"]["run_id"], trace["run_id"])
+        self.assertEqual(len(self.cards), 1)                           # asked afresh in the new run
+        self.assertEqual(self.analyses, 2)                             # a new run analyses again
+        self._assert_through(doc)
+
+    def test_the_same_mesh_reuses_a_confirmed_answer_in_a_later_run(self):
+        from oscar.recon import uncertainty
+
+        doc = self.doc_with_mesh("DesignTransportReuse", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        store = uncertainty.DecisionStore(os.path.join(isolation.fresh_dir("store_"), "clarifications.json"))
+        first = ToolContext(conversation_id="chat-1", turn_id="turn-1")
+
+        def never(_request):
+            raise AssertionError("the same mesh must reuse its confirmed answer")
+
+        with mock.patch.object(tools_recon, "_clarification_store", return_value=store):
+            text, is_error = self._run(first, doc, self._surface(self._pick("Through hole")))
+            self.assertFalse(is_error, text)
+            self.assertEqual(store.count(), 1)
+            self.cards = []
+            second = ToolContext(conversation_id="chat-1", turn_id="turn-2")
+            text, is_error = self._run(second, doc, never)
+        self.assertFalse(is_error, text)
+        self.assertEqual(self.cards, [])                              # no card: reused, not re-asked
+        self.assertIn("CLARIFIED:", text)
+        self.assertIn("→ Through hole (reused: confirmed earlier for this mesh)", text)
+        self.assertNotIn("ASSUMPTION:", text)
+        self.assertNotEqual(second.state["reconstruction_run"]["run_id"],
+                            first.state["reconstruction_run"]["run_id"])
+        self.assertEqual(len(second.state["reconstruction_run"]["accepted_answers"]), 1)
+        self._assert_through(doc)
+        self.assertEqual(store.count(), 1)
+
+    def test_another_mesh_cannot_reuse_the_answer(self):
+        from oscar.recon import uncertainty
+
+        store = uncertainty.DecisionStore(os.path.join(isolation.fresh_dir("store_"), "clarifications.json"))
+        first_doc = self.doc_with_mesh("DesignTransportMeshA", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+        second_doc = self.doc_with_mesh("DesignTransportMeshB", Mesh.Mesh(_bore_plate(31.0, 62.0).tessellate(0.1)))
+        with mock.patch.object(tools_recon, "_clarification_store", return_value=store):
+            text, is_error = self._run(ToolContext(conversation_id="chat-1", turn_id="turn-1"),
+                                       first_doc, self._surface(self._pick("Through hole")))
+            self.assertFalse(is_error, text)
+            self.cards = []
+            text, is_error = self._run(ToolContext(conversation_id="chat-1", turn_id="turn-2"),
+                                       second_doc, self._surface(self._pick("Blind")))
+        self.assertFalse(is_error, text)
+        self.assertEqual(len(self.cards), 1)                          # another mesh: asked
+        self.assertNotIn("reused: confirmed earlier for this mesh", text)
+        self._assert_through(first_doc)
+        body = next(o for o in second_doc.Objects if o.TypeId == "PartDesign::Body")
+        self.assertTrue(body.Shape.isInside(App.Vector(31, 20, 2), 1e-6, True))   # kept blind, as answered
+        self.assertEqual(store.count(), 2)                            # each mesh its own decision
+
+    def test_another_chat_cannot_resume_a_suspended_run(self):
+        from oscar.recon import run
+
+        doc = self.doc_with_mesh("DesignTransportChat", Mesh.Mesh(_bore_plate().tessellate(0.1)))
+
+        def refused(_request):
+            raise RuntimeError("the decision belongs to another chat")
+
+        first = ToolContext(conversation_id="chat-1", turn_id="turn-1")
+        _text, is_error = self._run(first, doc, refused)
+        self.assertFalse(is_error, is_error)
+        trace = first.state["reconstruction_run"]
+        self.assertEqual([s["run_id"] for s in run.RUNS.snapshot()], [trace["run_id"]])
+        other = ToolContext(conversation_id="chat-2", turn_id="turn-9")
+        text, is_error = self._run(other, doc, self._surface(self._pick("Through hole")))
+        self.assertFalse(is_error, text)
+        self.assertNotIn("resumed from its suspended state", text)
+        self.assertNotEqual(other.state["reconstruction_run"]["run_id"], trace["run_id"])
+        self.assertEqual(self.analyses, 2)                            # another chat: a new run, its own analysis
+        self.assertEqual(len(run.RUNS.snapshot()), 1)                 # chat 1's run still waits for chat 1

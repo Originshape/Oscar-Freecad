@@ -596,7 +596,6 @@ PARAM_OF_FIELD: dict[str, str] = {path: name for name, (path, _u, _n_) in DESIGN
 FIELD_OF_PARAM: dict[str, str] = {name: path for name, (path, _u, _n_) in DESIGN_PARAMS.items()}
 BOARD_PARAMS = ("board_len", "board_w", "pcb_t", "hole_off", "hole_dx", "hole_dy", "hole_d", "tallest_z", "bottom_z",
                 "pr_nx", "pr_px", "pr_ny", "pr_py")
-DERIVED_PARAMS = tuple(name for name, _f, _u in DERIVED_FORMULAS)
 # the order of every table: board rows, then design rows (with shrink_pct after clearance), then derived rows
 INPUT_PARAM_ORDER = BOARD_PARAMS + tuple(
     n for name in DESIGN_PARAMS for n in ((name, "shrink_pct") if name == "clearance" else (name,)))

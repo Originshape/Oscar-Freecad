@@ -90,15 +90,40 @@ BLOCKER_TEXT = {
 _current: WorkspaceConnector | None = None
 
 
+def _qt_alive(obj: Any) -> bool:
+    """Whether a Qt object's C++ side still exists (``shiboken6.isValid``); without shiboken: assumed alive."""
+    try:
+        import shiboken6
+
+        return bool(shiboken6.isValid(obj))
+    except Exception:  # noqa: BLE001 - a deleted Qt object raises on any call
+        try:
+            obj.objectName()
+            return True
+        except RuntimeError:
+            return False
+
+
 def current() -> WorkspaceConnector | None:
-    """The panel's connector (the settings dialog applies the setting through it)."""
+    """The panel's connector (the settings dialog applies the setting through it); ``None`` when no
+    panel owns one — or when the owning panel was destroyed under it.
+
+    A connector is a Qt child of its panel, and this pointer used to be cleared by ``shutdown()``
+    only. A panel deleted without it (a disposed panel, a second panel destroyed, the application
+    closing) left the pointer on a dead object, and the next settings dialog raised "Internal C++
+    object (WorkspaceConnector) already deleted" on its ``state_changed.connect`` (measured
+    2026-11-30: 108 errors in one single-process suite run). A dead connector is dropped here."""
+    global _current
+    if _current is not None and not _qt_alive(_current):
+        _current = None
     return _current
 
 
 def setting_changed() -> None:
     """The user switched connect mode on or off (settings dialog)."""
-    if _current is not None:
-        _current.apply_setting()
+    connector = current()
+    if connector is not None:
+        connector.apply_setting()
 
 
 def _log(kind: str, **fields: Any) -> None:

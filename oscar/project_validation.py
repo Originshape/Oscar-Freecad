@@ -130,7 +130,8 @@ def merge(old: dict | None, new: dict) -> dict:
     if "health" not in ran_new and "health" in ran_old:
         out["health"], out["gate_errors"] = old["health"], old["gate_errors"]
         carried.add("health")
-    stale_fit = [e for e in FIT_IDS if e in ran_old and e not in ran_new]
+    stale_fit = [e for e in (*FIT_IDS, "reference.deviation", "recon.deviation")
+                 if e in ran_old and e not in ran_new]
     if stale_fit:
         fresh_fit = any(e in ran_new for e in FIT_IDS)
         rows = list(new["fit_rows"])
@@ -150,7 +151,9 @@ def merge(old: dict | None, new: dict) -> dict:
     merged_ran = [c for c in CATALOG if c in ran_new or c in carried]
     out["ran"] = merged_ran + [r for r in new["ran"] if r not in CATALOG]
     carried_bad = (("health" in carried and bool(old["gate_errors"]))
-                   or (any(e in carried for e in FIT_IDS) and has_fail(out["fit_rows"])))
+                   or (any(e in carried for e in (*FIT_IDS, "reference.deviation",
+                                                  "recon.deviation"))
+                       and has_fail(out["fit_rows"])))
     out["ok"] = bool(new["ok"]) and not carried_bad
     out["not_validated"] = [x for x in dict.fromkeys([*new["not_validated"], *old["not_validated"]])
                             if x not in out["ran"]]

@@ -139,15 +139,6 @@ def _set_parameters_title(args: dict) -> str:
     return "Set parameters: " + ", ".join(names[:4]) if names else "Set parameters"
 
 
-def _export_title(args: dict) -> str:
-    formats = args.get("formats")
-    if isinstance(formats, str):
-        formats = [formats]
-    if not isinstance(formats, (list, tuple)) or not formats:
-        formats = ["step", "stl"]
-    return "Export " + "+".join(_text(f) for f in formats if _text(f))
-
-
 # tool name -> title function(args)
 _TITLES: dict[str, Callable[[dict], str]] = {
     "create_document": lambda a: _join("Create document", a.get("name")),
@@ -176,7 +167,6 @@ _TITLES: dict[str, Callable[[dict], str]] = {
     "reapply_plan_feature": lambda a: _join("Rebuild plan feature", a.get("feature_id")),
     "insert_part_from_library": lambda a: _join("Insert", a.get("relative_path")),
     "save_document": lambda a: _join("Save", a.get("doc_name")),
-    "export_model": _export_title,
 }
 
 
@@ -240,10 +230,6 @@ def first_sentence(text: str, limit: int = 200) -> str:
 
 _TRUE = ("true", "yes", "1", "on")
 _FALSE = ("false", "no", "0", "off")
-_ARTICLE = {"string": "a string", "integer": "an integer", "number": "a number",
-            "boolean": "true or false", "object": "a JSON object", "array": "a JSON array"}
-
-
 def coerce_value(value: Any, schema: dict[str, Any]) -> Any:
     """Repair the argument shapes models commonly get wrong, driven by the JSON schema fragment.
 

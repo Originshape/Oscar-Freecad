@@ -47,7 +47,7 @@ class LegacyCompatTest(unittest.TestCase):
         history = [Message(role="user", content="hi")]
         worker = agent.AgentWorker(history, provider=ScriptedProvider([]), profile=profile())
         for name in ("history", "provider", "profile", "_stop", "_cutoffs", "_vision_notice_sent", "stop", "pause", "resume",
-                     "_wait_if_paused", "_should_stop", "_run_turn", "_turn_request", "_finish", "_run_tools", "run_turn",
+                     "_wait_if_paused", "_should_stop", "_run_turn", "_turn_request", "_run_tools", "run_turn",
                      "steer", "drain_unsent", "act_now", "ledger"):
             self.assertTrue(hasattr(worker, name), name)
         for sig in ("text_delta", "reasoning_delta", "tool_started", "tool_finished", "turn_finished", "notice", "flow_paused",

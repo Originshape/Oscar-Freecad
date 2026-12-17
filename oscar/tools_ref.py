@@ -55,12 +55,20 @@ def _mm(value) -> str:
     return "0" if text in ("-0", "") else text
 
 
-def _gui_call(fn, op: str, timeout: float = _GUI_TIMEOUT_S):
-    """Run ``fn`` on the GUI thread (inline in console runs); returns ``(result, "")`` or ``(None, error text)``. Never raises."""
+def _gui_call(fn, op: str, timeout: float = _GUI_TIMEOUT_S, cooperative: bool = False):
+    """Run ``fn`` on the GUI thread (inline in console runs); returns ``(result, "")`` or ``(None, error text)``. Never raises.
+
+    ``cooperative=True``: ``fn`` is a long document task that calls ``cad.dispatch.breathe()`` between its
+    steps, so the event loop keeps running while it works and Stop (or the deadline) cancels it at its
+    next pause instead of letting it run on for minutes."""
     try:
         from .cad import dispatch
 
-        result, failed = dispatch.dispatch_stoppable(fn, timeout, op)
+        if cooperative:
+            result, failed = dispatch.dispatch(fn, timeout, op,
+                                               should_stop=dispatch.bound_should_stop(), cooperative=True)
+        else:
+            result, failed = dispatch.dispatch_stoppable(fn, timeout, op)
     except Exception as exc:  # noqa: BLE001 - a dispatcher problem is a tool failure, not a crash
         return None, f"{type(exc).__name__}: {exc}"
     if failed:

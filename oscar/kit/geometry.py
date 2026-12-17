@@ -77,8 +77,6 @@ LAND_FRACTION = 0.10     # share of barb_h kept as a flat land at the barb tip w
 MIN_VOLUME = 1e-6        # mm3: a stage solid below this is considered empty
 PLATE_TOL = 0.05         # mm: tolerance of "this opening reaches into the skirt"
 
-BBOX_KEYS = ("xmin", "ymin", "zmin", "xmax", "ymax", "zmax")
-
 
 class KitGeometryError(ValueError):
     """A geometry operation of the kit failed; the message follows the model-facing error style."""

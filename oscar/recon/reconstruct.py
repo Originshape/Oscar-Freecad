@@ -2643,6 +2643,14 @@ def _analyse_and_plan(mesh, *, warn_mm, user_unit, authorized, preview, plan_ove
     written there on the preview path. Nothing here touches ``doc``: it runs on any thread that
     owns ``mesh``."""
     from . import provenance, units
+    from . import resources as _resources
+
+    _stage_in = stage
+    _res = _resources.tracker()
+
+    def stage(name):     # #59: every analysis boundary also guards the memory budget
+        _stage_in(name)
+        _resources.check_budget("analysis:" + name)
 
     stage("mesh_diagnosis")
 
@@ -2744,21 +2752,32 @@ def _analyse_and_plan(mesh, *, warn_mm, user_unit, authorized, preview, plan_ove
                             "is built from measured regions only, the missing "
                             "footprints are excluded from deviation coverage, and the "
                             "outcome is capped at partially-verified"}}
+    # #59: a scan beyond the analysis facet budget is decimated for the ANALYSIS
+    # (survey + planning) with the native edge collapse — the decimation's own
+    # induced deviation is measured exactly (both surface directions) and REFUSED
+    # beyond decimate.DECIMATION_TOL_MM, in which case the full-resolution scan is
+    # analysed (slow but honest). The scan-quality report, the measured mask and —
+    # in reconstruct() — the final deviation rows always measure the FULL-resolution
+    # work mesh: decimation never touches a number that judges the model.
+    from . import decimate
+
+    work_analysis, decimation_record = decimate.analysis_mesh(work)
     # P3.2 digest-keyed stage cache: the survey of an unchanged work mesh is
     # deterministic, so analyse → plan → parametric sequences (and repeated
     # parametric calls) reuse it instead of re-running region growing + fits.
-    # The key is the WORK-mesh content digest plus whether repair evidence
+    # The key is the ANALYSIS mesh's content digest (the work mesh, or its
+    # #59 decimation when the budget applied) plus whether repair evidence
     # tags were applied — a changed mesh or a different evidence basis misses.
     stage("feature_recognition")
     global _SURVEY_CACHE
     _prov_ledger = (repair_info or {}).get("provenance")
-    _cache_key = (_SURVEY_CACHE_VERSION, provenance.mesh_digest(work),
+    _cache_key = (_SURVEY_CACHE_VERSION, provenance.mesh_digest(work_analysis),
                   bool(_prov_ledger))
     _hit = _SURVEY_CACHE.get(_cache_key)
     if _hit is not None:
         diag, survey = _hit["diag"], _hit["survey"]
     else:
-        survey = recognize.survey(work, diag, provenance=_prov_ledger)
+        survey = recognize.survey(work_analysis, diag, provenance=_prov_ledger)
         if len(_SURVEY_CACHE) >= 6:
             _SURVEY_CACHE.pop(next(iter(_SURVEY_CACHE)))
         _SURVEY_CACHE[_cache_key] = {"diag": diag, "survey": survey}
@@ -2776,13 +2795,19 @@ def _analyse_and_plan(mesh, *, warn_mm, user_unit, authorized, preview, plan_ove
         scan_report = None
     measured_mask = _measured_mask(base, work, scan_report)   # G6: measured regions only
     planned, early = _plan_with_recovery(
-        survey, diag, work=work, repair_info=repair_info, scan_report=scan_report,
+        survey, diag, work=work_analysis, repair_info=repair_info, scan_report=scan_report,
         units_report=units_report, user_unit=user_unit, prefer_class=prefer_class,
         plan_override=plan_override, partial_meta=partial_meta, base_digest=base_digest)
     if early is not None:
+        if decimation_record is not None:
+            early["decimation"] = decimation_record
+        early["resources"] = _res.finish()
         return None, early
     plan, meta, klass, datum_summary, nominal_snaps = (
         planned[key] for key in ("plan", "meta", "klass", "datum_summary", "nominal_snaps"))
+    if decimation_record is not None:
+        meta["decimation"] = decimation_record
+    meta["resources"] = _res.finish()
     def _state():
         return {"units_report": units_report, "effective_unit": effective_unit,
                 "converted_from": converted_from, "conversion_factor": conversion_factor,
@@ -2874,6 +2899,7 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     task's ``cad.dispatch.breathe`` — is called between the builder's features and inside
     the validation loops, so the event loop keeps running while they execute."""
     from . import provenance, units
+    from .resources import MemoryBudgetExceeded
 
     def stage(name):
         if callable(should_stop) and should_stop():
@@ -2887,10 +2913,13 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
     if _prepared_matches(prepared, mesh, user_unit, authorized):
         state = prepared
     else:
-        state, early = _analyse_and_plan(
-            mesh, warn_mm=warn_mm, user_unit=user_unit, authorized=authorized, preview=preview,
-            plan_override=plan_override, prefer_class=prefer_class, source_path=source_path,
-            stage=stage, carry=carry)
+        try:
+            state, early = _analyse_and_plan(
+                mesh, warn_mm=warn_mm, user_unit=user_unit, authorized=authorized, preview=preview,
+                plan_override=plan_override, prefer_class=prefer_class, source_path=source_path,
+                stage=stage, carry=carry)
+        except MemoryBudgetExceeded as exc:   # #59: an honest refusal, never a kill
+            return {"supported": False, "blocked": "memory_budget", "note": str(exc)}
         if early is not None:
             return feature_state.attach(early)
     (units_report, effective_unit, converted_from, conversion_factor, base, base_digest, diag,
@@ -3001,16 +3030,22 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
               "provenance_verification": provenance.verify_against_mesh(ledger, work),
               "units": units_report, "unit_conversion": conversion,
               "base_digest": base_digest, "scan_quality": scan_report,
-              "nominal_snaps": nominal_snaps}
+              "nominal_snaps": nominal_snaps,
+              "decimation": meta.get("decimation"),
+              "resources": meta.get("resources")}
     # M12: what the deviation rows are measured against. The chain is the ORIGINAL scan (``mesh``)
     # -> a converted copy (``base``, only when the unit was not mm) -> the repaired working copy
     # (``work``). When nothing changed the geometry, ``work`` IS the original and the rows are
     # against it; when a repair or a conversion changed it, the rows are against the working copy
     # (measured regions only) and the pre-repair mesh is measured separately below.
+    # #59: a decimated ANALYSIS mesh (if any) never enters this chain — the rows are
+    # always against the full-resolution scan; the decimation record above carries its
+    # own bounded, measured deviation.
     try:
         _orig_digest = provenance.mesh_digest(mesh)
         _work_digest = provenance.mesh_digest(work)
         _base_digest_now = provenance.mesh_digest(base) if base is not mesh else _orig_digest
+        _decim = meta.get("decimation") or {}
         result["validation_reference"] = {
             "rows_reference": ("original_scan" if _work_digest == _orig_digest
                                else "repaired_working_copy"),
@@ -3018,6 +3053,9 @@ def reconstruct(doc, mesh, *, warn_mm=0.3, user_unit=None, authorized=(),
             "identical_to_pre_repair": _work_digest == _base_digest_now,
             "unit_converted": converted_from is not None,
             "original_facets": int(mesh.CountFacets), "working_facets": int(work.CountFacets),
+            "analysis_decimated": bool(_decim.get("used")),
+            "analysis_mesh_facets": (int(_decim.get("facets_after") or 0)
+                                     if _decim.get("used") else int(work.CountFacets)),
             "original_sha256": getattr(mesh, "OscarImportSha256", None)}
     except Exception:  # noqa: BLE001 - the reference note is evidence, never a blocker
         result["validation_reference"] = {"rows_reference": "repaired_working_copy",

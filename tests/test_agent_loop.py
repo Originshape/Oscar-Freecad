@@ -579,6 +579,72 @@ class GateTest(LoopCase):
         self.assertEqual(len(self.provider.requests), 2)       # one nudge, then the ceiling
 
 
+VALIDATION_RECORD = {"ok": True, "doc": "W7Multi", "gate_errors": [], "fail_rows": [], "fit_ran": True,
+                     "ran": ["health", "fit"], "after_step": 0, "text": "RESULT: VALID"}
+
+
+class ValidationReviewTest(LoopCase):
+    """F-3 (W7 case 9): a validation-only turn — the request IS the validation of an existing document —
+    closes ok=True with the outcome ``validated`` and carries the validation record as evidence. A turn never
+    becomes validated merely because a validation tool was invoked: the verdict must have passed (a failing
+    validate_model / check_fit is a ToolError, so handler_ok is False), and a build request whose model only
+    validated is still NO_WORK-nudged exactly as before."""
+
+    def test_a_validation_only_turn_closes_validated(self):
+        tools_ = FakeTools(extra={"validate_model": {"validation": VALIDATION_RECORD}})
+        result = self.run_turn("Validate the part in W7Multi.",
+                               [calls(call("validate_model", doc_name="W7Multi", deep=True)),
+                                say("Validation completed: shapes valid, the feature tree recomputes cleanly.")],
+                               tools_=tools_)
+        self.assertEqual((result.ok, result.outcome), (True, "validated"))
+        self.assertEqual(result.validation, VALIDATION_RECORD)
+        self.assertEqual(self.rec.of("turn_outcome"), [("validated", "")])
+        self.assertEqual(self.history[-1].content, "Validation completed: shapes valid, the feature tree recomputes cleanly.")
+
+    def test_a_check_fit_only_turn_closes_validated(self):
+        record = {"ok": True, "doc": "W7Multi", "fit_rows": [{"id": "interference.shell_lid", "status": "PASS"}],
+                  "fit_ran": True, "fail_rows": [], "ran": ["fit"], "after_step": 0, "text": "CHECK_FIT PASS"}
+        tools_ = FakeTools(extra={"check_fit": {"validation": record}})
+        result = self.run_turn("check the fit",
+                               [calls(call("check_fit", doc_name="W7Multi")), say("The fit checks pass.")],
+                               tools_=tools_)
+        self.assertEqual((result.ok, result.outcome), (True, "validated"))
+        self.assertEqual(result.validation, record)
+
+    def test_the_validated_result_carries_the_evidence(self):
+        tools_ = FakeTools(extra={"validate_model": {"validation": VALIDATION_RECORD}})
+        result = self.run_turn("Please validate the model in this document.",
+                               [calls(call("validate_model", doc_name="Doc")), say("The model is valid.")],
+                               tools_=tools_)
+        self.assertTrue(result.validation["ok"])
+        self.assertEqual(result.validation["doc"], "W7Multi")
+        self.assertIn("RESULT: VALID", result.validation["text"])
+        self.assertIn("ran", result.validation)
+
+    def test_a_plain_answer_turn_stays_answered(self):
+        result = self.run_turn("what is the volume of a 10 mm cube", [say("1000 mm3.")])
+        self.assertEqual((result.ok, result.outcome), (True, "answered"))
+        self.assertIsNone(result.validation)
+
+    def test_a_failing_validation_never_closes_validated(self):
+        tools_ = FakeTools(extra={"validate_model": {"validation": dict(VALIDATION_RECORD, ok=False)}},
+                           fail={"validate_model": 1})
+        result = self.run_turn("Validate the part in W7Multi.",
+                               [calls(call("validate_model", doc_name="W7Multi")),
+                                say("Validation found defects: the shell has 3 floating solids.")],
+                               tools_=tools_)
+        self.assertNotEqual(result.outcome, "validated")
+        self.assertIsNone(result.validation)
+
+    def test_a_build_request_that_only_validates_is_still_nudged(self):
+        tools_ = FakeTools(extra={"validate_model": {"validation": VALIDATION_RECORD}})
+        result = self.run_turn("make a 40x20x5 mm plate with a 6 mm hole",
+                               [calls(call("validate_model", doc_name="W7Multi")), say("I validated the existing model."),
+                                say("Still planning."), say("Done.")], tools_=tools_)
+        self.assertEqual((result.ok, result.outcome), (False, "failed"))
+        self.assertIn("the model made no change", result.text)
+
+
 class SteerTest(LoopCase):
     def test_a_message_queued_before_the_turn_rides_in_the_first_request(self):
         worker = self.build("list my documents", [say("ok")])

@@ -49,10 +49,6 @@ _MAX_TURNS = 32
 # per-turn failure counter of enclosure_spec
 # --------------------------------------------------------------------------------------------------------------------
 
-def _fails(turn: str) -> int:
-    with _FAILS_LOCK:
-        return _FAILS.get(turn, 0)
-
 
 def _bump(turn: str) -> int:
     """Count one failing set / validate call of ``turn``. A call outside any turn (replay, the bridge: ``turn_id == ""``) is never

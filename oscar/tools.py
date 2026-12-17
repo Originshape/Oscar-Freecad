@@ -48,17 +48,6 @@ def _engine():
     return _cad.get_engine()
 
 
-def _screenshot(view_name: str = "Isometric", doc_name: str | None = None) -> str | None:
-    """Screenshot of the document the tool just worked on (not whichever
-    document happens to be active — that one may show nothing new).
-
-    Returns the PNG as base64, or ``None`` when no valid picture could be taken (headless
-    session, no 3D view in front, blank frame, GUI busy): never an error string that a
-    caller could mistake for an image. Handlers that want to tell the model WHY there is no
-    picture use ``_shot`` instead."""
-    return _screenshot_with_reason(view_name, doc_name)[0]
-
-
 def _screenshot_with_reason(view_name: str = "Isometric",
                             doc_name: str | None = None) -> tuple[str | None, str]:
     """``(png_base64 | None, reason)``; ``reason`` is ``""`` when an image was captured."""
@@ -867,6 +856,7 @@ _PLAN_SCHEMA_HINT = (
     },
     category="build", geometry=True, phases=_P("----X--"),
 )
+
 def _apply_feature_plan(doc_name: str, plan: dict):
     def task():
         from .cad.engine import _resolve_doc
@@ -875,14 +865,16 @@ def _apply_feature_plan(doc_name: str, plan: dict):
         doc = _resolve_doc(doc_name)
         if doc is None:
             return {"success": False, "error": f"document '{doc_name}' is not open"}
-        return builder.apply_plan(doc, plan)
+        return builder.apply_plan(doc, plan, pause=_d.breathe)
 
     from .cad import dispatch as _d
 
-    result, _ = _d.dispatch_stoppable(task, timeout=600.0, op="plan_apply")
+    result, _ = _d.dispatch(task, timeout=600.0, op="plan_apply",
+                            should_stop=_d.bound_should_stop(), cooperative=True)
     if not isinstance(result, dict):
         raise ToolError(f"apply_feature_plan failed: {result}")
     if not result.get("success"):
+        _stash_failure_cause(result)
         raise ToolError(toolpipe.build_failure_text(result))
     text = (
         f"Plan applied: {result['feature_count']} features, "
@@ -917,6 +909,8 @@ def _apply_feature_plan(doc_name: str, plan: dict):
     },
     category="verify", phases=_P("----XXX"),
 )
+
+
 def _feature_tree_status(doc_name: str):
     """The ``validate_model`` report of ``doc_name`` (``tools_verify.feature_tree_status``)."""
     from . import tools_verify
@@ -962,15 +956,17 @@ def _reapply_plan_feature(doc_name: str, plan: dict, feature_id: str,
             return {"success": False,
                     "error": f"document '{doc_name}' is not open"}
         if rebuild_later:
-            return builder.rebuild_from(doc, plan, feature_id)
-        return builder.apply_feature(doc, plan, feature_id)
+            return builder.rebuild_from(doc, plan, feature_id, pause=_d.breathe)
+        return builder.apply_feature(doc, plan, feature_id, pause=_d.breathe)
 
     from .cad import dispatch as _d
 
-    result, _ = _d.dispatch_stoppable(task, timeout=600.0, op="plan_apply_feature")
+    result, _ = _d.dispatch(task, timeout=600.0, op="plan_apply_feature",
+                            should_stop=_d.bound_should_stop(), cooperative=True)
     if not isinstance(result, dict):
         raise ToolError(f"reapply_plan_feature failed: {result}")
     if not result.get("success"):
+        _stash_failure_cause(result)
         raise ToolError(toolpipe.build_failure_text(result, feature_id))
     if result.get("object"):
         text = f"Feature '{feature_id}' applied → object '{result['object']}'."
@@ -984,6 +980,19 @@ def _reapply_plan_feature(doc_name: str, plan: dict, feature_id: str,
         text += (" Spreadsheet parameters set from the plan: "
                  + ", ".join(result["parameters_changed"]) + ".")
     return _shot(text, True, "Isometric", doc_name)
+
+def _stash_failure_cause(result: dict) -> None:
+    """W3: put a failed plan's structured ``cause`` code where ``run_tool``'s tool record can
+    persist it (the per-turn extras channel). Never raises; the text stays the failure's
+    model-facing channel."""
+    try:
+        from .toolctx import current_context
+
+        cause = result.get("cause") if isinstance(result, dict) else None
+        if cause:
+            current_context().state.setdefault("extra", {})["cause"] = str(cause)[:60]
+    except Exception:  # noqa: BLE001 - observability must never fail the tool
+        pass
 
 
 # Download circuit breaker (per turn): after two failed/declined
@@ -1124,7 +1133,8 @@ def _run_fem_analysis(doc_name: str, analysis_name: str, timeout: int = 600,
 
 from .toolrun import (  # noqa: E402,F401
     CORE_TOOLS, INTENT_CATEGORIES, INTENT_HIDDEN, LITE_TOOLS, _coerce, _prepare_arguments,
-    derive_title, get_tools, is_geometry, is_mutating, mutating_names, run_tool, specs, tool_meta)
+    capability_registry, derive_title, get_tools, is_geometry, is_mutating, mutating_names,
+    run_tool, specs, tool_meta)
 
 
 # --------------------------------------------------------------------------
@@ -1133,7 +1143,7 @@ from .toolrun import (  # noqa: E402,F401
 # ``@tool`` and every registry function above exists, so that import is safe. A module that is
 # not delivered yet is tolerated; a missing DEPENDENCY inside one is a real bug and raises.
 
-_TOOL_MODULES = ("tools_flow", "tools_ask", "tools_project", "tools_ref", "tools_recon", "tools_kit", "tools_verify", "tools_web")
+_TOOL_MODULES = ("tools_flow", "tools_ask", "tools_project", "tools_ref", "tools_recon", "tools_kit", "tools_verify", "tools_web", "tools_capabilities")
 
 
 def _import_tool_modules(modules: Iterable[str] = _TOOL_MODULES) -> list[str]:

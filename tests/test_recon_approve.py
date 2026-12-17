@@ -144,12 +144,23 @@ class U3UnitQuestionTest(unittest.TestCase):
         payload = approve.build_question(self.trigger())
         self.assertEqual(payload["parameter"], "units")
         readings = {i["unit"]: i["dims"] for i in payload["interpretations"]}
+        # a reading states the size the CHOICE builds, in mm (the numbers x the unit's factor):
+        # the labels used to divide instead and offered "inch — 7.5 × 0.5 × 2 inch" for a mesh
+        # of 190.5 × 12.7 × 50.8, while choosing it built the part x25.4 (measured in the live
+        # GUI: a 2 × 1 × 0.5 inch plate, exported in mm, became 1290 mm)
         self.assertEqual(readings["mm"], [190.5, 12.7, 50.8])
-        self.assertEqual(readings["cm"], [19.05, 1.27, 5.08])
-        self.assertEqual(readings["inch"], [7.5, 0.5, 2.0])
-        self.assertIn("inch", payload["recommendation"].lower())
+        self.assertEqual(readings["cm"], [1905.0, 127.0, 508.0])
+        self.assertEqual(readings["inch"], [4838.7, 322.58, 1290.32])
+        numbers = {i["unit"]: i["values_in_unit"] for i in payload["interpretations"]}
+        self.assertEqual(numbers["inch"], [7.5, 0.5, 2.0])           # what the numbers are in that unit
+        labels = {o["key"]: o["label"] for o in payload["options"]}
+        self.assertEqual(labels["mm"], "mm — the mesh numbers are mm: the part is 190.5 × 12.7 × 50.8 mm")
+        self.assertIn("the part is 4838.7 × 322.58 × 1290.32 mm", labels["inch"])
+        # the numbers are exact inch multiples WRITTEN IN MM: mm is the evidence-backed reading
+        self.assertTrue(payload["recommendation"].startswith("mm"), payload["recommendation"])
+        self.assertIn("25.4x larger", payload["recommendation"])
         self.assertEqual([o["key"] for o in payload["options"]],
-                         ["mm", "cm", "inch", "other_value"])
+                         ["mm", "cm", "m", "inch", "ft", "other_value"])
 
     def test_confirmed_unit_persisted_and_applied(self):
         store = approve.AnswerStore(tempfile.mkdtemp(prefix="u3_"), "proj")

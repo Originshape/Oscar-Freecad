@@ -39,6 +39,9 @@ _QUESTION_SCHEMA = {"type": "object", "properties": {
                      "description": "Offer a custom value entry with this label (and optional unit)"},
     "allow_free_text": {"type": "boolean", "default": False, "description": "Allow a typed free-text answer"},
 }}
+# ``question_index`` / ``question_count`` (the question's place in a queue, shown by the panel as
+# "Question n of m") are NOT part of the model-facing schema: they are set by Oscar's own callers
+# (the reconstruction's clarification queue), and every token of this schema is paid in every prompt.
 
 _SCHEMA = dict(_QUESTION_SCHEMA)
 _SCHEMA["properties"] = dict(_QUESTION_SCHEMA["properties"])
@@ -60,7 +63,8 @@ _SCHEMA["properties"]["wizard"] = {
     category="session",
 )
 def ask_user(title: str = "", subtitle: str = "", mono_subtitle: bool = False, options=None,
-             custom_value=None, allow_free_text: bool = False, wizard=None):
+             custom_value=None, allow_free_text: bool = False, wizard=None,
+             question_index: "int | None" = None, question_count: "int | None" = None):
     """Request the decision, wait for it on this worker thread, return the structured answer.
 
     Raises ``ToolError`` for a malformed question, a turn without a bound conversation, a card that
@@ -69,7 +73,8 @@ def ask_user(title: str = "", subtitle: str = "", mono_subtitle: bool = False, o
     payload = ({"wizard": wizard} if wizard is not None else
                {"title": title, "subtitle": subtitle, "mono_subtitle": mono_subtitle,
                 "options": options or [], "custom_value": custom_value,
-                "allow_free_text": allow_free_text})
+                "allow_free_text": allow_free_text,
+                "question_index": question_index, "question_count": question_count})
     normalized, err = (askuser.validate_wizard(payload) if wizard is not None
                        else askuser.validate_question(payload))
     if normalized is None:
@@ -88,16 +93,33 @@ def ask_user(title: str = "", subtitle: str = "", mono_subtitle: bool = False, o
 
 
 def _display(request: "askuser.PendingRequest") -> None:
-    """Render the card on the GUI thread via the panel hook; headless (no hook) is not an error."""
+    """Render the card on the GUI thread via the panel hook.
+
+    No surface mounted (a headless / bridge session) means nobody can ever see the card — the
+    request is cancelled and the tool fails at once instead of waiting out its 30-minute timeout
+    (P0-e, 2026-12-04 brief: the old silent return left headless turns blocked for 1,800 s).
+
+    The dispatcher reports a failure of the GUI-thread call as a VALUE (``(text, True)``), never as an
+    exception: a panel that refuses the card ("the decision belongs to another chat"), a deleted
+    panel, or a GUI thread too busy to show it within 60 s. Each of those means nobody can answer —
+    the request is cancelled and the tool fails at once instead of waiting out its 30-minute timeout
+    for an answer to a card that was never shown (seen in the live GUI)."""
     hook = surface
     if hook is None:
-        return
+        askuser.REGISTRY.cancel_run(request.run_id)
+        raise ToolError("ask_user: no question surface is mounted in this session — the decision card "
+                        "cannot be shown, so nobody can answer; ask only when the user can see the panel")
     from .cad import dispatch   # imported here: the module itself stays importable without Qt
     try:
-        dispatch.dispatch(lambda: hook(request), timeout=60.0, op="ask_user_card", reentrant=True)
+        result, failed = dispatch.dispatch(lambda: hook(request), timeout=60.0, op="ask_user_card",
+                                           reentrant=True)
     except Exception as e:  # noqa: BLE001 - an unrenderable question must not hang the turn
         askuser.REGISTRY.cancel_run(request.run_id)
         raise ToolError(f"ask_user: the decision card could not be displayed ({e})") from e
+    if failed:
+        askuser.REGISTRY.cancel_run(request.run_id)
+        raise ToolError("ask_user: the decision card could not be displayed "
+                        f"({dispatch.failure_text(result)})")
 
 
 def _answer_text(question: dict, answer: dict) -> str:

@@ -21,7 +21,7 @@ from .stopreason import is_cut_off, normalize_stop_reason  # noqa: F401  (re-exp
 
 __all__ = [
     "CUTOFF_NOTE", "BUDGET_NOTE", "WATCHDOG_NOTE", "NO_TEXT_PLACEHOLDER", "TOKEN_CUT_NOTE", "CREDITS_CUT_NOTE",
-    "CREDITS_EMPTY_MESSAGE", "shortened_for_credits",
+    "CREDITS_EMPTY_MESSAGE", "shortened_for_credits", "cut_note", "empty_reply_message",
     "normalize_stop_reason", "is_cut_off", "args_problem", "bad_arguments_message", "call_chat",
     "is_synthetic", "real_user_request", "make_note", "args_hash", "clip", "first_line", "unique_call_ids",
 ]
@@ -40,6 +40,41 @@ CREDITS_EMPTY_MESSAGE = ("Your OriginShape credits are low, so the reply was sho
 def shortened_for_credits(provider: object) -> bool:
     """True when OriginShape lowered the last reply's output budget because the account's credits are low."""
     return "credits" in str(getattr(provider, "last_normalized", "") or "").split(",")
+
+
+def cut_note(provider: object) -> str:
+    """The footnote appended to a reply cut at its output cap (``AgentWorker._cut_note`` delegates here)."""
+    return CREDITS_CUT_NOTE if shortened_for_credits(provider) else TOKEN_CUT_NOTE
+
+
+def empty_reply_message(stop_reason: str, *, provider: object = None, profile: object = None, cutoffs: int = 0) -> str:
+    """What the app tells the user when a reply arrived empty (``AgentWorker._empty_reply_message`` delegates here).
+
+    A cut-off that was a credits shortening says so; a plain cut-off reports the budget the model actually had
+    (the provider may have learned a lower cap than the profile's) and how many cut-offs came in a row.
+    """
+    if is_cut_off(stop_reason) and shortened_for_credits(provider):
+        return CREDITS_EMPTY_MESSAGE
+    if is_cut_off(stop_reason):
+        effective = getattr(provider, "_max_tokens", None)
+        cap = effective() if callable(effective) else getattr(profile, "max_tokens", 0)
+        times = f" {cutoffs + 1} times in a row" if cutoffs else ""
+        return (
+            f"The model used its whole output budget ({cap} tokens) on "
+            f"thinking{times} and produced no answer or tool call. Try a "
+            "shorter, more specific request, or pick a model with a larger "
+            "output budget or less reasoning in ⚙ settings."
+        )
+    if stop_reason in ("tool_calls", "tool_use"):
+        # The provider drops calls whose name never arrived.
+        return (
+            "The model tried to call a tool but the call arrived incomplete "
+            "(no tool name). Send the request again."
+        )
+    return (
+        "The model returned an empty reply (stop reason: "
+        f"{stop_reason or 'unknown'}). Send the request again or rephrase it."
+    )
 
 
 # What the app says when a reasoning model spent the whole output budget on thinking (agent._CUTOFF_NOTE).

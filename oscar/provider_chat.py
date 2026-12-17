@@ -37,11 +37,13 @@ class CallState:
         self.t0 = time.monotonic()
         self.last_tick = self.t0
         self.slept = 0.0          # total retry sleep so far (budget: 90 s)
+        self.attempts = 0         # W3: attempts of this chat() call (retries included)
         self.begin_attempt()
 
     def begin_attempt(self) -> None:
         """Reset the per-attempt counters (output sizes, phase, liveness) at the start of every attempt."""
         now = time.monotonic()
+        self.attempts += 1
         self.reasoning_chars = 0
         self.text_chars = 0
         self.tool_chars: dict[int, int] = {}
@@ -107,6 +109,59 @@ class ChatLoop:
         max_tokens: int | None = None,
         parallel_tool_calls: bool | None = None,
     ) -> Generator[StreamEvent, None, None]:
+        """Stream one model reply, and persist one ``provider_request`` timing event per call
+        (W3): provider/model identifiers, total latency, first-token latency when output events
+        are genuinely observed, and the honest outcome — ``ok`` / ``error`` (an error event was
+        yielded) / ``cancelled`` (Stop or the consumer closing the generator). No keys, headers,
+        prompts or content are ever logged; the turn context rides the existing turnlog context.
+        The stream itself is ``_chat_stream`` below, unchanged."""
+        started = time.monotonic()
+        first_token = None
+        outcome = "ok"
+        try:
+            for event in self._chat_stream(
+                    system, messages, tools, should_stop,
+                    tool_choice=tool_choice, reasoning=reasoning, max_tokens=max_tokens,
+                    parallel_tool_calls=parallel_tool_calls):
+                if first_token is None and event[0] in ("text", "reasoning", "tool_progress"):
+                    first_token = time.monotonic() - started
+                if event[0] == "error":
+                    outcome = "error"
+                yield event
+        except StopRequested:
+            outcome = "cancelled"
+            raise
+        except GeneratorExit:
+            outcome = "cancelled"      # the consumer closed the generator: the in-flight request is cancelled
+            raise
+        except BaseException:
+            outcome = "error"
+            raise
+        finally:
+            try:
+                profile = getattr(self, "profile", None)
+                log_event("provider_request",
+                          provider=(getattr(self, "kind", "") or getattr(self, "name", "")),
+                          model=getattr(profile, "model", ""),
+                          seconds=round(time.monotonic() - started, 2),
+                          first_token_s=(round(first_token, 2) if first_token is not None else None),
+                          outcome=outcome,
+                          attempts=getattr(getattr(self, "_call_state", None), "attempts", None))
+            except Exception:  # noqa: BLE001 - observability must never fail the provider call
+                pass
+
+    def _chat_stream(
+        self,
+        system: str,
+        messages: list,
+        tools: list,
+        should_stop: Callable[[], bool] | None = None,
+        *,
+        tool_choice: str | None = None,
+        reasoning: str | None = None,
+        max_tokens: int | None = None,
+        parallel_tool_calls: bool | None = None,
+    ) -> Generator[StreamEvent, None, None]:
         """Stream one model reply as event tuples (the events are documented in ``oscar.providers``).
 
         ``tool_choice``: None | "auto" | "required" | "none" | "<tool name>". ``reasoning``: per-call effort
@@ -127,6 +182,7 @@ class ChatLoop:
         opts = {"tool_choice": tool_choice, "reasoning": reasoning, "max_tokens": max_tokens,
                 "parallel_tool_calls": parallel_tool_calls}
         call = CallState()
+        self._call_state = call   # W3: the timing wrapper reads the attempt count
         failed = 0           # attempts that failed so far
         adaptations = 0
         reauthed = False     # the one resend after a 401 was used

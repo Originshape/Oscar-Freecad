@@ -133,7 +133,9 @@ class QueuedDispatchTest(QueuedDispatchCase):
         t0 = time.monotonic()
         result, failed = dispatch.dispatch(lambda: ran.append(1), timeout=30, op="x", should_stop=flag.is_set)
         self.assertLess(time.monotonic() - t0, 3)
-        self.assertEqual((result, failed), ({"success": False, "error": "stopped", "stopped": True}, True))
+        self.assertEqual((result, failed),
+                         ({"success": False, "error": "stopped", "stopped": True,
+                           "exec_state": "cancelled"}, True))
         dispatch.drain_queue()
         self.assertEqual(ran, [])
 
@@ -147,7 +149,9 @@ class QueuedDispatchTest(QueuedDispatchCase):
             finished.set()
 
         result, failed = dispatch.dispatch(task, timeout=30, should_stop=flag.is_set)
-        self.assertEqual((result, failed), ({"success": False, "error": "stopped", "stopped": True}, True))
+        self.assertEqual((result, failed),
+                         ({"success": False, "error": "stopped", "stopped": True,
+                           "exec_state": "still_running"}, True))   # started, plain: unreachable
         release.set()
         self.assertTrue(finished.wait(5))
 
@@ -316,7 +320,9 @@ class InlineDispatchTest(unittest.TestCase):
     def test_inline_honours_a_should_stop_that_is_already_true(self):
         ran = []
         result, failed = dispatch.dispatch(lambda: ran.append(1), should_stop=lambda: True)
-        self.assertEqual((result, failed), ({"success": False, "error": "stopped", "stopped": True}, True))
+        self.assertEqual((result, failed),
+                         ({"success": False, "error": "stopped", "stopped": True,
+                           "exec_state": "cancelled"}, True))
         self.assertEqual(ran, [])
         self.assertEqual(dispatch.dispatch(lambda: 1, should_stop=lambda: False), (1, False))
 
@@ -576,3 +582,182 @@ class HeadlessNetworkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------------------------- P0-d exec states
+# The 2026-12-04 implementation brief, work package P0-d: machine-readable execution states on
+# dispatch results (completed / failed / cancelled / cancel_requested / still_running), additive to
+# the text contract, plus the uniform ``execution_state()`` view. Every observable path is pinned:
+# success, a task that raised, a TaskCancelled, a timeout before start, a timeout of a started
+# plain task, Stop, and the tool-level normalized view.
+
+
+class ExecutionStateTest(QueuedDispatchCase):
+    def test_a_successful_call_is_completed(self):
+        result, failed = dispatch.dispatch(lambda: "ok", timeout=5.0, op="state-ok")
+        self.assertEqual((result, failed), ("ok", False))
+        self.assertEqual(dispatch.execution_state(result, failed), dispatch.EXEC_COMPLETED)
+
+    def test_a_task_that_raised_is_failed(self):
+        def boom():
+            raise ValueError("boom")
+
+        result, failed = dispatch.dispatch(boom, timeout=5.0, op="state-fail")
+        self.assertTrue(failed)
+        self.assertEqual(dispatch.execution_state(result, failed), dispatch.EXEC_FAILED)
+
+    def test_a_cancelled_cooperative_task_is_cancelled_even_though_the_result_is_text(self):
+        def cancel_at_pause():
+            raise dispatch.TaskCancelled("user")
+
+        result, failed = dispatch.dispatch(cancel_at_pause, timeout=5.0, op="state-cancel",
+                                           cooperative=True)
+        self.assertTrue(failed)
+        self.assertTrue(str(result).startswith("cancelled: "), result)
+        self.assertEqual(dispatch.execution_state(result, failed), dispatch.EXEC_CANCELLED)
+
+    def test_stop_before_the_task_started_is_cancelled(self):
+        self.gui = "busy"          # nobody drains: Stop abandons the task before it starts
+        result, failed = dispatch.dispatch(lambda: "never", timeout=5.0, op="state-stop",
+                                           should_stop=lambda: True)
+        self.assertTrue(failed)
+        self.assertEqual(dispatch.execution_state(result, failed), dispatch.EXEC_CANCELLED)
+        self.assertEqual(result.get("exec_state"), dispatch.EXEC_CANCELLED)
+
+    def test_timeout_before_start_is_cancelled_nothing_ran(self):
+        self.gui = "busy"          # nobody drains: the request never starts
+        result, failed = dispatch.dispatch(lambda: "never", timeout=0.3, op="state-never")
+        self.assertTrue(failed)
+        self.assertTrue(result.get("timed_out"))
+        self.assertEqual(result.get("exec_state"), dispatch.EXEC_CANCELLED)
+
+    def test_timeout_of_a_started_plain_task_is_still_running(self):
+        release = threading.Event()
+        finished = threading.Event()
+
+        def slow():
+            release.wait(10)          # holds past the 5 s grace: the caller cannot know the outcome
+            finished.set()
+            return "finally"
+
+        result, failed = dispatch.dispatch(slow, timeout=0.2, op="state-slow")
+        self.assertTrue(failed)
+        self.assertTrue(result.get("timed_out"))
+        self.assertTrue(result.get("still_running"))
+        self.assertEqual(result.get("exec_state"), dispatch.EXEC_STILL_RUNNING)
+        self.assertEqual(dispatch.execution_state(result, failed), dispatch.EXEC_STILL_RUNNING)
+        release.set()
+        self.assertTrue(finished.wait(5))
+
+    def test_the_failure_dict_shapes_carry_every_state_directly(self):
+        cases = (
+            (dict(dispatch._timeout_result("op", 5.0, started=False)), dispatch.EXEC_CANCELLED),
+            (dict(dispatch._timeout_result("op", 5.0, started=True)), dispatch.EXEC_STILL_RUNNING),
+            (dict(dispatch._timeout_result("op", 5.0, started=True, cancelling=True)),
+             dispatch.EXEC_CANCEL_REQUESTED),
+            (dispatch._stopped_result(), dispatch.EXEC_CANCELLED),
+            (dispatch._stopped_result(False), dispatch.EXEC_CANCELLED),
+            (dispatch._stopped_result(True, True), dispatch.EXEC_CANCEL_REQUESTED),
+            (dispatch._stopped_result(True, False), dispatch.EXEC_STILL_RUNNING),
+        )
+        for result, expected in cases:
+            self.assertEqual(result.get("exec_state"), expected, result)
+            self.assertEqual(dispatch.execution_state(result, True), expected, result)
+        # legacy keys unchanged: existing consumers must not notice the new field
+        stopped = dispatch._stopped_result()
+        self.assertEqual((stopped["success"], stopped["error"], stopped["stopped"]),
+                         (False, "stopped", True))
+
+    def test_a_task_owned_failure_dict_is_failed_and_a_success_is_completed(self):
+        engine_style = {"success": False, "error": "recompute failed"}
+        self.assertEqual(dispatch.execution_state(engine_style, True), dispatch.EXEC_FAILED)
+        self.assertEqual(dispatch.execution_state({"success": True}, False), dispatch.EXEC_COMPLETED)
+
+    def test_run_stoppable_reports_its_stop_as_cancelled(self):
+        gate = threading.Event()
+
+        def block():
+            gate.wait(5)
+
+        stop = {"set": False}
+
+        def stopping():
+            return stop["set"]
+
+        def flip():
+            time.sleep(0.2)
+            stop["set"] = True
+
+        threading.Thread(target=flip, daemon=True).start()
+        result = dispatch.run_stoppable(block, should_stop=stopping)
+        gate.set()
+        self.assertEqual(result.get("exec_state"), dispatch.EXEC_CANCELLED)
+
+
+class ToolExecStateTest(unittest.TestCase):
+    """The tool-level normalized state (completed / failed / cancelled) on ToolOutcome and the
+    ``tool`` log event, derived by ``toolrun._stopping`` from the Stop flag and the error text."""
+
+    def _ctx(self, stop=None):
+        from oscar.toolctx import ToolContext
+
+        return ToolContext(conversation_id="c", turn_id="t",
+                           should_stop=(stop or (lambda: False)))
+
+    def test_stopping_detects_the_honest_signals(self):
+        from oscar import toolrun
+
+        ctx = self._ctx()
+        self.assertFalse(toolrun._stopping(ctx, "ValueError: bad geometry"))
+        self.assertTrue(toolrun._stopping(ctx, "stopped"))
+        self.assertTrue(toolrun._stopping(ctx, "cancelled: the user stopped the turn"))
+        self.assertTrue(toolrun._stopping(ctx, "Not executed: the user stopped the turn before this call ran."))
+        self.assertTrue(toolrun._stopping(self._ctx(stop=lambda: True), "ValueError: anything"))
+
+    def test_the_unknown_tool_outcome_is_failed(self):
+        from oscar import tools
+        from oscar.toolctx import current_context, use_context
+
+        with use_context(self._ctx()):
+            text, image, is_error = tools.run_tool("no_such_tool", {})
+            outcome = current_context().outcome
+        self.assertTrue(is_error)
+        self.assertIn("Unknown tool", text)
+        self.assertEqual(outcome.exec_state, "failed")
+
+
+class DispatchStoppableForwardingTest(unittest.TestCase):
+    """P0-c: ``dispatch_stoppable`` forwards the cooperative flag (and the bound Stop signal) to
+    ``dispatch`` — the flag is what makes a long document task cancellable at its pause points."""
+
+    def test_the_cooperative_flag_is_forwarded_with_the_bound_stop_signal(self):
+        seen = {}
+
+        def fake_dispatch(fn, timeout=60.0, op="gui task", *, should_stop=None,
+                          reentrant=False, cooperative=False):
+            seen.update(op=op, timeout=timeout, cooperative=cooperative, should_stop=should_stop)
+            return ({"success": True}, False)
+
+        stop = lambda: False  # noqa: E731 - the bound signal identity is part of the contract
+        with mock.patch.object(dispatch, "dispatch", side_effect=fake_dispatch), \
+                mock.patch.object(dispatch, "bound_should_stop", return_value=stop):
+            result, failed = dispatch.dispatch_stoppable(lambda: 1, timeout=9.0, op="import_file",
+                                                         cooperative=True)
+        self.assertFalse(failed)
+        self.assertTrue(result["success"])
+        self.assertEqual((seen["op"], seen["timeout"]), ("import_file", 9.0))
+        self.assertIs(seen["cooperative"], True)
+        self.assertIs(seen["should_stop"], stop)
+
+    def test_the_default_stays_a_plain_task(self):
+        seen = {}
+
+        def fake_dispatch(fn, timeout=60.0, op="gui task", *, should_stop=None,
+                          reentrant=False, cooperative=False):
+            seen["cooperative"] = cooperative
+            return (None, False)
+
+        with mock.patch.object(dispatch, "dispatch", side_effect=fake_dispatch), \
+                mock.patch.object(dispatch, "bound_should_stop", return_value=lambda: False):
+            dispatch.dispatch_stoppable(lambda: 1)
+        self.assertIs(seen["cooperative"], False)
