@@ -41,6 +41,12 @@ def isolate_process() -> str:
     env.setdefault("OSCAR_SETTINGS_SYNC", "0")           # no AI settings sync on its own (its tests turn it on)
     env.setdefault("OSCAR_CREDENTIAL_STORE", "memory")   # never the real keychain or credential file
     env.setdefault("OSCAR_API_URL", "http://127.0.0.1:9")  # unroutable: no test reaches a real OriginShape server
+    # An inherited RELATIVE OSCAR_*_DIR would follow the process CWD (a chdir mid-run relocates the
+    # sandbox; A8 traced the stray ctl_ac/ pre_ac/ dirs in the repo root to exactly that): pin every
+    # inherited value to the directory the run started in.
+    for key in ("OSCAR_PROJECTS_DIR", "OSCAR_LOG_DIR", "OSCAR_CACHE_DIR", "OSCAR_DOWNLOAD_DIR"):
+        if key in env and not os.path.isabs(env[key]):
+            env[key] = os.path.abspath(os.path.expanduser(env[key]))
     # HOME is deliberately NOT overridden: tests that spawn the bundled python need the real user-site
     # packages found through HOME.
     return _ROOT

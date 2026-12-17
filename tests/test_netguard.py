@@ -891,7 +891,15 @@ class ExtractZipTest(unittest.TestCase):
         elsewhere = os.path.join(self.base, "elsewhere")
         os.makedirs(elsewhere)
         os.makedirs(self.dest)
-        os.symlink(elsewhere, os.path.join(self.dest, "link"))
+        try:
+            os.symlink(elsewhere, os.path.join(self.dest, "link"))
+        except OSError:
+            # Windows without developer mode / elevation: creating a symlink needs a
+            # privilege this process does not hold (WinError 1314) -- the module's
+            # own environment limit, not a regression (the sibling download test
+            # skips the same way; the behaviour stays tested wherever symlinks can
+            # be created)
+            self.skipTest("cannot create symlinks here")
         path = _zip_with({"ok.step": STEP, "link/evil.txt": b"pwned"})
         result = netguard.extract_zip(path, self.dest)
         self.assertIn("resolves outside the destination", result.error)

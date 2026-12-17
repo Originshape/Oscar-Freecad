@@ -108,13 +108,22 @@ def _content(value: float, unit: str) -> str:
 
 
 def editability_test(doc: Any, table: dict, *, delta: float = DELTA, max_params: int = MAX_PARAMS,
-                     budget_s: float | None = None, clock: Callable[[], float] = time.monotonic,
+                     budget_s: float | None = None, clock: Callable[[], float] = time.process_time,
                      should_stop: Callable[[], bool] | None = None) -> dict:
     """Perturb the driver parameters of ``doc`` by +-``delta`` and prove the model survives. GUI-thread only.
 
     ``budget_s`` None (the product default) means the ADAPTIVE cap: ``BUDGET_S`` floor, scaled by the measured pace
     of the first edit up to ``MAX_BUDGET_S`` (a loaded runner keeps the whole parameter tail). An explicit value is
     used verbatim — ``0`` checks nothing.
+
+    The default clock is PROCESS CPU time, not wall: the pass is CPU-bound document
+    recomputes, and a WALL clock makes both the measured pace and the budget
+    consumption inflate under scheduling churn (measured 2026-12-08: a contended
+    machine held the process to ~36 % of the CPU — the same edits cost the same CPU
+    seconds but 2.7x the wall, the 240 s cap starved the parameter tail and
+    golden_pi4 test_42 lost its last parameter). CPU seconds are immune to that;
+    ``tools_verify._EDIT_TIMEOUT_S`` stays a wall timeout (it guards hangs, not
+    pace). Tests inject their own clocks as before.
 
     ``table`` is ``cad.health.read_param_table(doc)``. For every chosen parameter and sign the cell is rewritten,
     the document recomputed and ``model_health(strict=True)`` consulted: the edit is ``FAIL`` when it produces an

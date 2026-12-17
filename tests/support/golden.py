@@ -52,6 +52,7 @@ class GoldenRun:
         self.project = None
         self.rec = None
         self.wall_s = 0.0
+        self.cpu_s = 0.0
         self.doc_created = ""
         self.script = None
         self.worker = None
@@ -78,6 +79,7 @@ class GoldenRun:
             self.session = chats.new_session("Pi 4 housing")
             kw["on_round"] = lambda history: chats.persist_round(self.session)
         t0 = time.monotonic()
+        c0 = time.process_time()
         try:
             worker = case.make_worker(personas.prompt_for("golden_pi4"), self.prefix + self.script, project=self.project, **kw)
             if self.session is not None:
@@ -86,6 +88,11 @@ class GoldenRun:
             self.result = worker.run_turn()
         finally:
             self.wall_s = time.monotonic() - t0
+            # CPU time alongside wall: the regression signal the budget test gates
+            # on — scheduling churn (a concurrent sweep) inflates wall only, the
+            # process's own CPU seconds stay flat (measured: a churned run and a
+            # quiet run of the same script differ by <5% on cpu, by >2x on wall)
+            self.cpu_s = time.process_time() - c0
             self._restore_undo_mode()
         self.rec = case.rec
         return self
