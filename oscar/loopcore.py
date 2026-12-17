@@ -37,6 +37,19 @@ CREDITS_EMPTY_MESSAGE = ("Your OriginShape credits are low, so the reply was sho
                          "shorter chat needs fewer credits.")
 
 
+def final_outcome(base: str, recon_verdict: str) -> str:
+    """#58: a turn that ran a reconstruction ends as the ENGINE's own measured verdict
+    (verified / partially verified / refused) — it outranks the generic label."""
+    return recon_verdict or base
+
+
+def reconstruction_verdict(outcome) -> str:
+    """#58: the reconstruct tool's own verdict (verified / partially verified /
+    refused) from a ``ToolOutcome``'s extra — ``""`` when the call carried none. The
+    agent's turn ENDS as this word when it ran a reconstruction."""
+    return str(((getattr(outcome, "extra", None) or {}).get("reconstruction_verdict")) or "")
+
+
 def shortened_for_credits(provider: object) -> bool:
     """True when OriginShape lowered the last reply's output budget because the account's credits are low."""
     return "credits" in str(getattr(provider, "last_normalized", "") or "").split(",")

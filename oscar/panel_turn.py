@@ -370,6 +370,13 @@ class TurnMixin:
             text = "Oscar is validating the geometry…"
         elif activity in RECON_STAGE_WORDS:      # a mesh reconstruction stage (tools_recon progress)
             text = f"Oscar is {RECON_STAGE_WORDS[activity]}…"
+        elif activity == "feature_built":
+            # #58: the live feature feed — one payload per built feature
+            index = total = None
+            if view is not None and isinstance(view.progress, dict):
+                index, total = view.progress.get("index"), view.progress.get("total")
+            text = ("Oscar is building the model…"
+                    + (f" · feature {index}/{total}" if index is not None and total else ""))
         elif activity == "running_tool":
             text = ("Oscar is building the model…" if phase == "BUILD" else
                     "Oscar is checking the source model…" if phase == "SOURCE" else
@@ -384,6 +391,14 @@ class TurnMixin:
             text = "Oscar is thinking…"
         else:
             text = "Oscar is working…"
+        # #58: quantitative progress — the reconstruct tool's stage table sends
+        # ``progress_pct`` with each stage boundary (a stage that cannot be pre-counted
+        # sends none: the indeterminate state, the elapsed time stays visible). The
+        # percentage is APPENDED to the heartbeat text, never replacing the stage word.
+        pct = (view.progress.get("progress_pct")
+               if view is not None and isinstance(view.progress, dict) else None)
+        if isinstance(pct, (int, float)) and 0 <= pct <= 100:
+            text = f"{text} · {int(pct)}%"
         self.heartbeat_label.setText(text)
         paused = bool(getattr(self, "_paused", False))
         self.pause_btn.setVisible(busy)
@@ -961,7 +976,25 @@ class TurnMixin:
         if problem or (sent and sent.get("account")):
             self._refresh_account(force=True)   # credits were spent, or the account is why the turn failed
         self._turn_session = None   # the turn is fully closed: whatever comes next belongs to the chat shown
+        self._restore_composer_focus()   # #58: the keyboard belongs back in the composer after a turn
         QtCore.QTimer.singleShot(0, self._deliver_waiting_sends)   # after any queued re-send of this turn's steers
+
+    def _restore_composer_focus(self) -> None:
+        """#58: after a turn finishes, return the keyboard to the composer — but only
+        when it is not already somewhere that needs it (an open decision card, another
+        chat's input, any text entry). Focus that sits on a read-only surface of THIS
+        chat (the transcript, the plan strip) or nowhere at all moves back to the
+        input; everything else is left exactly where the user put it."""
+        try:
+            from PySide import QtWidgets
+
+            focus = QtWidgets.QApplication.focusWidget()
+        except Exception:  # noqa: BLE001 - focus restoration is a nicety, never a failure
+            return
+        read_only = (focus is None or focus is self.log
+                     or focus is getattr(self, "plan_strip", None))
+        if read_only:
+            self.input.setFocus()
 
     def _record_turn(self, sent: dict | None, ok: bool, text: str, outcome: str, card: Block | None,
                      steered: list[str]) -> None:

@@ -150,14 +150,16 @@ class DressingRecoveryTest(unittest.TestCase):
         try:
             real = reconstruct.builder.apply_plan
 
-            def failing(doc_, plan):
+            def failing(doc_, plan, **kwargs):
+                # **kwargs: this branch's reconstruct passes the live feature feed's
+                # on_feature callback; forward whatever the engine accepts
                 dress = next((f for f in plan["features"]
                               if f.get("op") in ("fillet", "chamfer")), None)
                 if dress is not None:
                     return {"success": False, "stage": "build",
                             "feature_id": dress["id"],
                             "error": "mocked fillet failure"}
-                return real(doc_, plan)
+                return real(doc_, plan, **kwargs)
 
             with mock.patch.object(reconstruct.builder, "apply_plan",
                                    side_effect=failing):

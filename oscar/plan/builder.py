@@ -537,7 +537,7 @@ def _post_kind_of(plan: dict, feat: dict) -> str | None:
 
 
 def _run_features(doc, body, plan: dict, ctx: Ctx, features: list, built: dict,
-                  out: list, prelude=None, pause=None) -> BuildError | None:
+                  out: list, prelude=None, pause=None, on_feature=None) -> BuildError | None:
     """Build ``features`` in order into ``built`` / ``out``; the BuildError of
     the first failure (document rolled back to the last good feature) or None.
     ``prelude`` runs inside the transaction of the first feature. ``pause`` (a
@@ -562,6 +562,11 @@ def _run_features(doc, body, plan: dict, ctx: Ctx, features: list, built: dict,
                     **({"info": info} if info else {})})
         if pause is not None:
             pause()
+        if on_feature is not None:
+            # #58: the live feature feed — the same boundary the cad_feature event and
+            # the cooperative pause already use, so no restructure and no extra recompute.
+            on_feature({"id": feat["id"], "op": feat["op"], "object": obj.Name,
+                        "index": len(out), "total": len(features)})
         _cad_feature_event(feat, t0, "built")
     return None
 
@@ -733,7 +738,8 @@ def _find_tagged(doc, plan_id: str, type_id: str, preferred):
 
 
 def apply_plan(doc, plan: dict, *, body_name: str | None = None,
-               sheet_name: str | None = None, prefix: str = "", pause=None) -> dict:
+               sheet_name: str | None = None, prefix: str = "", pause=None,
+               on_feature=None) -> dict:
     """Apply a validated FeaturePlan to an open document.
 
     ``body_name`` / ``sheet_name`` (default ``Body`` / ``Parameters``, or the
@@ -754,7 +760,12 @@ def apply_plan(doc, plan: dict, *, body_name: str | None = None,
     feature: a cooperative GUI task (``cad.dispatch``) passes ``breathe`` so
     the event loop runs between features. It is never called inside a
     transaction, and what it raises propagates (a cancellation is not a build
-    failure: nothing is retried around it)."""
+    failure: nothing is retried around it).
+
+    ``on_feature`` (#58, optional) is called after each FEATURE builds, with
+    ``{"id", "op", "object", "index", "total"}`` — the live feature feed, at
+    the same boundary ``pause`` and the ``cad_feature`` event already use. It
+    must never raise: the caller wraps it."""
     ok, errors, warnings = schema.validate(plan)
     if not ok:
         return failure(STAGE_VALIDATION, errors=errors, warnings=warnings)
@@ -764,7 +775,7 @@ def apply_plan(doc, plan: dict, *, body_name: str | None = None,
     if problem:
         return failure(STAGE_DOCUMENT, problem)
     try:
-        return _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix or "", pause)
+        return _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix or "", pause, on_feature)
     except BuildError as e:
         return _failed(e, [])
     except Exception as e:  # noqa: BLE001 - never raise into the caller
@@ -801,7 +812,7 @@ def _pick_bodies(doc, plan: dict, units: list, body_name):
     return targets, olds, None
 
 
-def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix, pause=None) -> dict:
+def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix, pause=None, on_feature=None) -> dict:
     plan_id = plan["id"]
     units = _partbuild.units(plan)
     multi = len(units) > 1 or units[0]["part"] is not None
@@ -869,7 +880,7 @@ def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix, pause=None) 
               "replaced": replaced}
     for i, (unit, body) in enumerate(zip(units, bodies)):
         err = _run_features(doc, body, plan, ctx, unit["features"], built,
-                            report["features"], pause=pause)
+                            report["features"], pause=pause, on_feature=on_feature)
         if err is not None:
             for later in bodies[i + 1:]:        # parts never started leave nothing behind
                 _drop(doc, later)

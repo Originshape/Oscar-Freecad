@@ -40,7 +40,10 @@ __all__ = [
 
 PHASES = ("INTAKE", "SOURCE", "PLAN", "PARAMS", "BUILD", "VERIFY", "DELIVER")
 _PHASE_INDEX = {p: i for i, p in enumerate(PHASES)}
-OUTCOMES = ("answered", "validated", "unverified", "failed", "capped", "stopped", "needs_help", "needs_input")
+# #58: the last three are the reconstruction verdicts as turn-level labels - a
+# reconstruction turn ENDS as its own measured word (panel / summary / header).
+OUTCOMES = ("answered", "validated", "unverified", "failed", "capped", "stopped", "needs_help", "needs_input",
+            "verified_parametric", "partially_verified_parametric", "refused")
 
 STEP_STATUSES = ("pending", "running", "done", "blocked", "skipped", "changed")
 TERMINAL = frozenset({"done", "blocked", "skipped", "changed"})

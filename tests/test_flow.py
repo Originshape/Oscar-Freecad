@@ -1098,8 +1098,11 @@ class AgentConfigTest(unittest.TestCase):
         self.assertEqual(b.watchdog.silent_s, 90.0)
 
     def test_outcomes_constant(self):
+        # the verdict campaign (#58 / PR #67) added the three reconstruction
+        # outcomes; the pin tracks the branch's intentional constant
         self.assertEqual(flow.OUTCOMES, ("answered", "validated", "unverified", "failed", "capped", "stopped",
-                                         "needs_help", "needs_input"))
+                                         "needs_help", "needs_input", "verified_parametric",
+                                         "partially_verified_parametric", "refused"))
 
 
 class ReviewRegressionTest(unittest.TestCase):

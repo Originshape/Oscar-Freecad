@@ -381,6 +381,55 @@ class LogBrowser(QtWidgets.QTextBrowser):
         super().__init__(parent)
         self.thumbs: ThumbCache | None = None
 
+    # #58: keyboard navigation for transcript links. Tab cycles the anchors in
+    # document order (Shift+Tab backwards, both wrapping), Enter activates the
+    # anchor the cursor sits on (through the SAME anchorClicked signal the mouse
+    # uses). A document with no anchors keeps Qt's default key handling, so the
+    # focus chain is untouched where there is nothing to navigate.
+    def _anchors(self) -> list[tuple[int, int, str]]:
+        """``[(position, length, href)]`` of every anchor fragment, document order."""
+        out: list[tuple[int, int, str]] = []
+        block = self.document().begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                if frag.isValid() and frag.charFormat().isAnchor():
+                    href = frag.charFormat().anchorHref()
+                    if href:
+                        out.append((frag.position(), frag.length(), href))
+                it += 1
+            block = block.next()
+        return out
+
+    def event(self, e) -> bool:  # noqa: N802 - Qt override (QTextBrowser routes key
+        # events through event() into its text control — the keyPressEvent virtual
+        # never sees them, so the navigation lives HERE)
+        if e.type() == QtCore.QEvent.KeyPress:
+            anchors = self._anchors()
+            key = e.key()
+            if anchors and key in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab):
+                cursor = self.textCursor()
+                pos = cursor.position()
+                if key == QtCore.Qt.Key_Tab:
+                    target = next((p for p, _l, _h in anchors if p > pos), anchors[0][0])
+                else:
+                    before = [p for p, _l, _h in anchors if p < pos]
+                    target = before[-1] if before else anchors[-1][0]
+                cursor.setPosition(target)
+                self.setTextCursor(cursor)
+                self.ensureCursorVisible()
+                e.accept()
+                return True
+            if anchors and key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+                pos = self.textCursor().position()
+                for p, length, href in anchors:
+                    if p <= pos < p + max(length, 1):
+                        self.anchorClicked.emit(QtCore.QUrl(href))
+                        e.accept()
+                        return True
+        return super().event(e)
+
     def loadResource(self, rtype, url):  # noqa: N802 - Qt override
         if self.thumbs is not None and url.scheme() == "es-img":
             image = self.thumbs.by_url(url.toString())
