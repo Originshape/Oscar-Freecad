@@ -13,8 +13,8 @@ name below is a descriptive word or ``<word>_<n>``.
 
 import math
 
-from ._buildcore import (BuildError, Ctx, center_expr, orthonormal_placement,
-                         ref_expr, resolve, tag_object, term)
+from ._buildcore import (BuildError, CAUSE_BAD_ARGUMENT, Ctx, center_expr,
+                         orthonormal_placement, ref_expr, resolve, tag_object, term)
 from . import schema
 
 
@@ -145,13 +145,15 @@ def add_geometry(sketch, profile: dict, plan: dict, feat_id: str) -> dict:
                              "rev": not seg.get("ccw", True)})
             else:
                 raise BuildError(feat_id, f"segment {i}: unknown type "
-                                          f"{seg.get('type')!r}")
+                                          f"{seg.get('type')!r}",
+                             cause=CAUSE_BAD_ARGUMENT)
             cursor = to
         closed = math.hypot(cursor[0] - start[0], cursor[1] - start[1]) < 1e-6
         return {"shape": "profile", "ids": ids, "meta": meta,
                 "closed": closed, "start": start}
 
-    raise BuildError(feat_id, f"profile shape {shape!r} not supported")
+    raise BuildError(feat_id, f"profile shape {shape!r} not supported",
+                             cause=CAUSE_BAD_ARGUMENT)
 
 
 # ---------------------------------------------------------------------------
@@ -402,12 +404,13 @@ def fill_sketch(doc, sketch, profiles: list, plan: dict, fid: str,
                         f"over its chord is singular for a radius dimension: "
                         f"use a 'slot' profile or two quarter arcs")
             raise BuildError(fid, "sketch produced no wires — profile not "
-                                  "closed" + hint)
+                                  "closed" + hint, cause=CAUSE_BAD_ARGUMENT)
         if shape is not None and len(shape.Wires) < len(geoms):
             raise BuildError(fid, f"sketch has {len(shape.Wires)} closed "
                                   f"wire(s) for {len(geoms)} profiles; two "
                                   f"profiles touch or cross - keep them apart "
-                                  f"or nest one inside the other")
+                                  f"or nest one inside the other",
+                             cause=CAUSE_BAD_ARGUMENT)
     return info
 
 
@@ -458,7 +461,8 @@ def sketch_report(sketch, kind: str, bound: int, feature_id: str) -> dict:
         raise BuildError(feature_id,
                          f"sketch constraints {'conflict' if conflicting else 'are malformed'}"
                          f" ({', '.join(names)}); check that the dimensions "
-                         f"describe one consistent closed profile")
+                         f"describe one consistent closed profile",
+                         cause=CAUSE_BAD_ARGUMENT)
     if info.get("solver") == 0 and info.get("fully_constrained") is False:
         # free degrees of freedom stay free — the usual cause is an arc that
         # names no size; the profile still builds (the solver sets the arc's

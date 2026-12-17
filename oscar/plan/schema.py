@@ -91,7 +91,13 @@ FEATURE_KEYS = {
     "sketch": ("id", "op", "note", "plane", "profile"),
     "pad": ("id", "op", "note", "sketch", "length", "midplane", "invert"),
     "pocket": ("id", "op", "note", "sketch", "depth", "through", "midplane",
-               "invert"),
+               "invert", "taper", "opens_at_boundary"),
+               # ``taper``: the draft angle of the pocket's walls (deg from the cut's axis;
+               # negative narrows with depth)
+               # ``opens_at_boundary``: PART 7 (F2) — the planner's flag that the recess
+               # opens at the scan's anchor face; the clarification answer consumes it (a
+               # through slot drops it and the depth binding); the builder ignores it
+
     "revolution": ("id", "op", "note", "sketch", "axis", "angle", "midplane",
                    "invert"),
     "groove": ("id", "op", "note", "sketch", "axis", "angle", "midplane",
@@ -115,17 +121,10 @@ SEGMENT_KEYS = ("type", "to", "center", "ccw", "radius", "length", "diameter",
                 "note")
 
 # fields of each op whose values must be parameter names
-_DIMENSIONAL_FIELDS = {
-    "sketch": (),  # validated per-profile below
-    "pad": ("length",),
-    "pocket": ("depth",),
-    "revolution": ("angle",),
-    "hole": ("diameter", "depth", "x", "y"),
-}
 _NON_DIMENSIONAL = {"plane", "sketch", "id", "op", "direction", "through",
                     "midplane", "exact", "counterbore",
                     "countersink", "cb_diameter", "cb_depth", "cs_diameter",
-                    "cs_angle", "axis", "profile", "invert", "note"}
+                    "cs_angle", "axis", "profile", "invert", "note", "taper"}
 _FLAG_FIELDS = ("through", "midplane", "invert", "exact")
 
 
@@ -751,8 +750,11 @@ def dimension_refs(plan: dict) -> list[tuple[str, str, Any, str]]:
                 add_profile(prof, "sketch" if op == "sketch" else op)
         if op == "pad":
             add("pad.length", feat.get("length"))
-        elif op == "pocket" and not feat.get("through"):
-            add("pocket.depth", feat.get("depth"))
+        elif op == "pocket":
+            if not feat.get("through"):
+                add("pocket.depth", feat.get("depth"))
+            if feat.get("taper") is not None:
+                add("pocket.taper", feat.get("taper"), "taper")
         elif op == "revolution":
             add("revolution.angle", feat.get("angle"), "angle360")
         elif op == "hole":
@@ -790,6 +792,9 @@ def _check_ranges(plan: dict, values: dict[str, float],
             bad = not (2 <= value <= MAX_PATTERN_COUNT
                        and abs(value - round(value)) < 1e-9)
             need = f"a whole number from 2 to {MAX_PATTERN_COUNT}"
+        elif rule == "taper":
+            bad = not -180 < value < 180 or abs(value) < 1e-9
+            need = "an angle in (-180, 180) degrees, not 0 (a pocket narrows with depth when negative)"
         else:
             bad, need = not 0 < value < 180, "an angle in (0, 180) degrees"
         if bad and (fid, role) not in reported:
@@ -1434,16 +1439,28 @@ def _validate_plan(plan: dict, errors: list[str], warnings: list[str]) -> None:
         warnings.append(f"parameters never referenced by features: "
                         f"{sorted(map(str, unused))}")
     # a sketch no later feature consumes is dead geometry: it builds, but
-    # nothing pads / pockets / revolves it (holes and bosses carry their own
-    # profile), so the model shows an orphan sketch
+    # nothing pads / pockets / revolves / lofts / sweeps it (holes and bosses
+    # carry their own profile), so the model shows an orphan sketch
     consumed = {f.get("sketch") for f in features if isinstance(f, dict)}
+    for feat in features:
+        if not isinstance(feat, dict):
+            continue
+        for field in ("sections", "of"):
+            value = feat.get(field)
+            if isinstance(value, str):
+                consumed.add(value)
+            elif isinstance(value, list):
+                consumed.update(v for v in value if isinstance(v, str))
+        value = feat.get("spine")
+        if isinstance(value, str):
+            consumed.add(value)
     for feat in features:
         if (isinstance(feat, dict) and feat.get("op") == "sketch"
                 and isinstance(feat.get("id"), str)
                 and feat["id"] not in consumed):
             warnings.append(f"sketch '{feat['id']}' is never used by a later "
-                            f"pad / pocket / revolution — dead geometry; give "
-                            f"a later feature its id as 'sketch' or remove it")
+                            f"pad / pocket / revolution / loft / sweep — dead geometry; "
+                            f"give a later feature its id as 'sketch' or remove it")
 
 
 def resolve(plan: dict, name: str) -> float:

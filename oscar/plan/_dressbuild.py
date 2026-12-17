@@ -30,7 +30,8 @@ projection of the Body origin onto the face plane.
 
 from . import _edgerules, _featurebuild, _sketchbuild, schema
 from ._schema_v2 import OPEN_FACE_RULES
-from ._buildcore import BuildError, Ctx, feature_of, ref_expr, resolve
+from ._buildcore import (BuildError, CAUSE_BAD_ARGUMENT, CAUSE_MISSING_REFERENCE,
+                         Ctx, feature_of, ref_expr, resolve)
 from ._featurebuild import _bind, _length, _new
 
 # sketch x / y axes (local frame) per boss face rule; the normal is x cross y
@@ -51,7 +52,8 @@ def _tip(body, feat: dict):
     tip = getattr(body, "Tip", None)
     if tip is None:
         raise BuildError(feat["id"], f"{feat['op']} needs an existing solid: "
-                                     f"the Body has no feature yet")
+                                     f"the Body has no feature yet",
+                         cause=CAUSE_MISSING_REFERENCE)
     return tip
 
 
@@ -59,29 +61,104 @@ def _origin(body, role: str):
     for o in body.Origin.OriginFeatures:
         if o.Role == role:
             return o
-    raise BuildError("", f"the Body has no origin feature {role!r}")
+    raise BuildError("", f"the Body has no origin feature {role!r}",
+                         cause=CAUSE_MISSING_REFERENCE)
 
 
-def _feature_shape(built: dict, fid: str, target: str):
+def _feature_shape(built: dict, fid: str, target: str, frame=None):
     """The geometry the feature ``target`` added or removed (a PartDesign
     feature's ``AddSubShape``, else the object's own shape, e.g. a sketch's
-    wires), in the Body-local frame."""
+    wires), expressed in the frame the edge rules evaluate in.
+
+    A feature's ``AddSubShape`` is stored as BRep coordinates in the frame of the feature's own
+    ``Placement`` (on FreeCAD 1.1.4 every feature of a body carries the base sketch's placement —
+    measured: a Pocket built from a sketch on another face reports it too), and the rules evaluate
+    the tip's shape with exactly that placement removed (`_edgerules.local_copy`: the base-sketch
+    frame). So the tool is mapped by the feature's placement (→ world) and back by the inverse of
+    ``frame``, the placement the rule frame removed; for the two coinciding this is the identity,
+    and a feature with a placement of its own still lands in the rule frame."""
     if target not in built:
         raise BuildError(fid, f"edges_of_feature:{target}: feature {target!r} "
-                              f"is not built yet")
+                              f"is not built yet", cause=CAUSE_MISSING_REFERENCE)
     obj = built[target][0]
-    shape = getattr(obj, "AddSubShape", None)
-    if shape is None or shape.isNull():
-        shape = obj.Shape
-    return _edgerules.local_copy(shape)
+    own = getattr(obj, "AddSubShape", None)
+    shape = own if (own is not None and not own.isNull()) else obj.Shape
+    import FreeCAD as App
+
+    out = shape.copy()
+    try:
+        placement = obj.Placement.multiply(shape.Placement)
+        if frame is not None:
+            placement = frame.inverse().multiply(placement)
+        out.Placement = placement
+    except Exception:  # noqa: BLE001 - a feature without a usable placement keeps its frame
+        pass
+    return out
+
+
+def _to_frame(frame, plane):
+    """``(origin, normal)`` given in world coordinates, expressed in the frame ``frame`` defines
+    (the placement `_edgerules.local_copy` removes): the origin as a point, the normal as a
+    direction."""
+    import FreeCAD as App
+
+    if plane is None or frame is None:
+        return plane
+    inverse = frame.inverse()
+    origin, normal = plane
+    return (inverse.multVec(App.Vector(origin[0], origin[1], origin[2])),
+            inverse.Rotation.multVec(App.Vector(normal[0], normal[1], normal[2])))
+
+
+def _rule_target(rule: str):
+    """``(feature id, plane id or "")`` of an ``edges_of_feature`` rule."""
+    target = rule.split(":", 1)[1] if rule.startswith("edges_of_feature:") else None
+    if target is None:
+        return None, ""
+    feature, _, plane = target.partition("@")
+    return feature, plane
+
+
+def _rule_plane(built: dict, fid: str, plane_id: str):
+    """``(origin, normal)`` of the plane an edge rule names: a sketch feature's
+    own plane, or the base pad's two faces (``frame_base``: its sketch plane;
+    ``frame_far``: that plane moved by the pad's length). Raises BuildError
+    when it cannot be resolved."""
+    import FreeCAD as App
+
+    sketches = [obj for obj, _info in built.values()
+                if obj.isDerivedFrom("Sketcher::SketchObject")]
+    if not sketches:
+        raise BuildError(fid, f"edges_of_feature: the part has no sketch to take a plane from",
+                         cause=CAUSE_MISSING_REFERENCE)
+    if plane_id in ("frame_base", "frame_far"):
+        sketch = sketches[0]
+        origin = App.Vector(sketch.Placement.Base)
+        normal = sketch.Placement.Rotation.multVec(App.Vector(0, 0, 1))
+        if plane_id == "frame_far":
+            pads = [obj for obj, _info in built.values() if obj.isDerivedFrom("PartDesign::Pad")]
+            if not pads:
+                raise BuildError(fid, "edges_of_feature: frame_far needs the base pad",
+                         cause=CAUSE_MISSING_REFERENCE)
+            origin = origin + normal * float(pads[0].Length)
+        return origin, normal
+    if plane_id not in built or not built[plane_id][0].isDerivedFrom("Sketcher::SketchObject"):
+        raise BuildError(fid, f"edges_of_feature: plane {plane_id!r} is not a built sketch",
+                         cause=CAUSE_MISSING_REFERENCE)
+    sketch = built[plane_id][0]
+    return (App.Vector(sketch.Placement.Base),
+            sketch.Placement.Rotation.multVec(App.Vector(0, 0, 1)))
 
 
 def _edges(feat: dict, tip, built: dict) -> list[str]:
     rule = feat.get("edges", "all_outer")
-    target = rule.split(":", 1)[1] if rule.startswith("edges_of_feature:") else None
-    fshape = _feature_shape(built, feat["id"], target) if target else None
+    target, plane_id = _rule_target(rule)
+    frame = tip.Shape.Placement            # what local_copy removes: the base-sketch frame
+    fshape = _feature_shape(built, feat["id"], target, frame) if target else None
+    plane = (_to_frame(frame, _rule_plane(built, feat["id"], plane_id))
+             if target and plane_id else None)
     try:
-        return _edgerules.select_edges(rule, _edgerules.local_copy(tip.Shape), fshape)
+        return _edgerules.select_edges(rule, _edgerules.local_copy(tip.Shape), fshape, plane)
     except BuildError as e:
         raise BuildError(feat["id"], f"{feat['op']}.edges: {e.message}") from None
 
@@ -130,9 +207,12 @@ def settle(doc, body, obj, built: dict) -> None:
 
 def _reselect_edges(obj, rule: str, built: dict) -> None:
     base = obj.Base[0]
-    target = rule.split(":", 1)[1] if rule.startswith("edges_of_feature:") else None
-    fshape = _feature_shape(built, "", target) if target else None
-    obj.Base = (base, _edgerules.select_edges(rule, _edgerules.local_copy(base.Shape), fshape))
+    target, plane_id = _rule_target(rule)
+    frame = base.Shape.Placement        # what local_copy removes: the base-sketch frame
+    fshape = _feature_shape(built, "", target, frame) if target else None
+    plane = (_to_frame(frame, _rule_plane(built, "", plane_id))
+             if target and plane_id else None)
+    obj.Base = (base, _edgerules.select_edges(rule, _edgerules.local_copy(base.Shape), fshape, plane))
 
 
 def refresh_edge_rules(doc) -> list[str]:
@@ -230,7 +310,7 @@ def _original(feat: dict, built: dict):
     ref = feat["of"]
     if ref not in built:
         raise BuildError(feat["id"], f"{feat['op']}.of: feature {ref!r} is not "
-                                     f"built yet")
+                                     f"built yet", cause=CAUSE_MISSING_REFERENCE)
     return built[ref][0]
 
 
@@ -240,7 +320,7 @@ def _count(doc, obj, feat: dict, plan: dict, ctx: Ctx) -> int:
     n = resolve(plan, feat["count"], f"{feat['id']} count", feat["id"])
     if abs(n - round(n)) > 1e-9 or n < 2:
         raise BuildError(feat["id"], f"count {feat['count']!r} = {n:g} must be a "
-                                     f"whole number >= 2")
+                                     f"whole number >= 2", cause=CAUSE_BAD_ARGUMENT)
     obj.Occurrences = int(round(n))
     _bind(obj, "Occurrences", feat["count"], ctx)
     return int(round(n))

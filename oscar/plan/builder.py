@@ -83,7 +83,9 @@ from . import _dressbuild, _featurebuild, _partbuild, _sketchbuild, schema  # no
 from ._dressbuild import refresh_edge_rules
 from ._buildcore import (STAGE_BUILD, STAGE_BUILT, STAGE_DOCUMENT,  # noqa: F401
                          STAGE_PARAMETERS, STAGE_VALIDATION, BuildError, Ctx,
-                         CAUSE_DEPENDENTS_EXIST, CAUSE_RECOMPUTE_FAILED,
+                         CAUSE_BAD_ARGUMENT, CAUSE_DEPENDENTS_EXIST,
+                         CAUSE_MISSING_REFERENCE, CAUSE_PARAMETER_WRITE,
+                         CAUSE_RECOMPUTE_FAILED, CAUSE_UNKNOWN_OP,
                          RECOVERY_ALTERNATIVES,
                          body_metrics, check_postconditions, doc_errors,
                          failure, find_feature_object,
@@ -105,11 +107,13 @@ _PREFIX_PROP = "OscarPlanPrefix"
 def checkpoint(doc, label: str):
     """One feature per transaction; abort rolls the document back to the
     last good state (where the document has undo enabled — console documents
-    do not, which is why callers also run ``_remove_created``)."""
+    do not, which is why callers also run ``_remove_created``). BaseException
+    too: a cooperative task cancelled at a pause (``cad.dispatch.TaskCancelled``)
+    or a Ctrl+C must not leave the half-built feature's transaction open."""
     doc.openTransaction(label)
     try:
         yield
-    except Exception:
+    except BaseException:
         doc.abortTransaction()
         raise
     doc.commitTransaction()
@@ -144,7 +148,7 @@ def _alias_error(name: str, error: Exception) -> BuildError:
         "", f"parameter {name!r}: FreeCAD rejected it as a spreadsheet alias "
             f"({error}); rename it — an alias cannot be a unit symbol, a cell "
             f"address such as 'A1' or start with an underscore",
-        stage=STAGE_PARAMETERS)
+        stage=STAGE_PARAMETERS, cause=CAUSE_PARAMETER_WRITE)
 
 
 def _number(value) -> float:
@@ -230,7 +234,8 @@ def _upsert_parameters(doc, sheet, plan: dict) -> dict:
             got = _number(sheet.get(name))
         except Exception as e:  # noqa: BLE001
             raise BuildError("", f"parameter {name!r}: the spreadsheet cannot "
-                                 f"evaluate it ({e})", stage=STAGE_PARAMETERS) from None
+                                 f"evaluate it ({e})", stage=STAGE_PARAMETERS,
+                                 cause=CAUSE_PARAMETER_WRITE) from None
         if want is None or abs(got - want) > 1e-6 * max(1.0, abs(want)):
             raise BuildError(
                 "", f"parameter {name!r}: the spreadsheet holds {got:g} but the "
@@ -265,7 +270,8 @@ def build_spreadsheet(doc, plan: dict, name: str = "Parameters"):
     except Exception as e:  # noqa: BLE001
         _drop(doc, sheet)
         raise BuildError("", f"writing the parameter spreadsheet failed: "
-                             f"{type(e).__name__}: {e}", stage=STAGE_PARAMETERS) from None
+                             f"{type(e).__name__}: {e}", stage=STAGE_PARAMETERS,
+                             cause=CAUSE_PARAMETER_WRITE) from None
     return sheet
 
 
@@ -315,7 +321,8 @@ def _preflight_parameters(doc, plan: dict) -> None:
         raise
     except Exception as e:  # noqa: BLE001
         raise BuildError("", f"writing the parameter spreadsheet failed: "
-                             f"{type(e).__name__}: {e}", stage=STAGE_PARAMETERS) from None
+                             f"{type(e).__name__}: {e}", stage=STAGE_PARAMETERS,
+                             cause=CAUSE_PARAMETER_WRITE) from None
     finally:
         _drop(doc, probe)
 
@@ -339,7 +346,10 @@ def sync_parameters(doc, plan: dict, sheet_name: str = "Parameters") -> dict:
         report = _upsert_parameters(doc, sheet, plan)
     except BuildError as e:
         _restore_sheet(doc, sheet, cells)       # a refused name leaves nothing behind
-        return failure(e.stage, e.message)
+        # N1: the structured cause / alternatives travel with the failure
+        extra = {"cause": e.cause, "alternatives": list(e.alternatives)} \
+            if e.cause else {}
+        return failure(e.stage, e.message, **extra)
     except Exception as e:  # noqa: BLE001
         _restore_sheet(doc, sheet, cells)
         return failure(STAGE_PARAMETERS, f"{type(e).__name__}: {e}")
@@ -367,11 +377,26 @@ def _restore_tip(body) -> None:
         pass
 
 
-def _remove_created(doc, body, before: set[str]) -> None:
+def _newer(doc, before) -> list:
+    """The objects of ``doc`` that were not there when ``before`` was taken.
+
+    ``before`` holds the document objects of that moment and they are compared by IDENTITY:
+    FreeCAD re-uses the name of a removed object, so a re-applied plan's new Body is called like
+    the one it replaced and a name cannot tell them apart (a rollback by name then left the new
+    half-built tree behind). A container of names is still accepted for older callers."""
+    objects = list(doc.Objects)
+    if not before:
+        return objects
+    if isinstance(next(iter(before)), str):
+        return [obj for obj in objects if obj.Name not in before]
+    return [obj for obj in objects if not any(obj is old for old in before)]
+
+
+def _remove_created(doc, body, before) -> None:
     """Console-mode abortTransaction does not undo object creation — delete
     anything the failed feature added, newest first, restore the body tip
     to the last surviving feature, and recompute."""
-    created = [o for o in doc.Objects if o.Name not in before]
+    created = _newer(doc, before)
     for obj in reversed(created):
         try:
             doc.removeObject(obj.Name)
@@ -382,6 +407,32 @@ def _remove_created(doc, body, before: set[str]) -> None:
         doc.recompute()
     except Exception:  # noqa: BLE001
         pass
+
+
+def remove_created_tree(doc, before) -> list[str]:
+    """Roll back a plan build that was interrupted after it had committed features (a
+    Stop, or a cooperative task cancelled between features): delete the tagged Body /
+    spreadsheet added since ``before`` and everything that depends on them — sketches,
+    features, the origin — and NOTHING else, so an object somebody else created meanwhile
+    (it depends on nothing of ours) survives. ``before`` is the document's objects when
+    the build started (identity, see ``_newer``). An outer ``abortTransaction`` does not
+    undo the per-feature commits (verified on FreeCAD 1.1.4), so this is the rollback.
+    Newest first; never raises; returns the names removed."""
+    created = {obj.Name: obj for obj in _newer(doc, before)}
+    ours = {name for name, obj in created.items() if _marked(obj)}
+    if not ours:
+        return []
+    dependants = True
+    while dependants:
+        dependants = False
+        for name, obj in created.items():
+            if name not in ours and any(parent.Name in ours for parent in (obj.InList or ())):
+                ours.add(name)
+                dependants = True
+    for obj in reversed(list(doc.Objects)):          # children and features before their Body
+        if obj.Name in ours:
+            _drop(doc, obj)
+    return sorted(ours)
 
 
 # ---------------------------------------------------------------------------
@@ -402,11 +453,13 @@ def _build_one(doc, body, plan: dict, ctx: Ctx, feat: dict, built: dict,
     solid = op in _featurebuild.SOLID_BUILDERS
     if op != "sketch" and not solid:
         raise BuildError(fid, f"op {op!r} unknown (have: sketch, "
-                              f"{', '.join(_featurebuild.SOLID_BUILDERS)})")
+                              f"{', '.join(_featurebuild.SOLID_BUILDERS)})",
+                         cause=CAUSE_UNKNOWN_OP)
     if "sketch" in feat and feat["sketch"] not in built:
         raise BuildError(fid, f"sketch {feat['sketch']!r} is not in the "
-                              f"document; re-apply the whole plan")
-    names0 = {o.Name for o in doc.Objects}
+                              f"document; re-apply the whole plan",
+                         cause=CAUSE_MISSING_REFERENCE)
+    names0 = list(doc.Objects)             # by identity: a re-applied feature re-uses its old names
     try:
         with checkpoint(doc, f"Oscar: plan {fid}"):
             if prelude is not None:
@@ -484,20 +537,47 @@ def _post_kind_of(plan: dict, feat: dict) -> str | None:
 
 
 def _run_features(doc, body, plan: dict, ctx: Ctx, features: list, built: dict,
-                  out: list, prelude=None) -> BuildError | None:
+                  out: list, prelude=None, pause=None) -> BuildError | None:
     """Build ``features`` in order into ``built`` / ``out``; the BuildError of
     the first failure (document rolled back to the last good feature) or None.
-    ``prelude`` runs inside the transaction of the first feature."""
+    ``prelude`` runs inside the transaction of the first feature. ``pause`` (a
+    cooperative GUI task's ``cad.dispatch.breathe``) is called after every
+    feature — outside any transaction — so a long build hands the event loop
+    back feature by feature; a cancellation it raises propagates untouched.
+    W3: one ``cad_feature`` timing event per feature, emitted at this EXISTING
+    boundary (after the feature's transaction) — no restructures, no extra
+    recomputes; the turn context rides the process-wide turnlog context."""
+    import time as _time
+
     for feat in features:
+        t0 = _time.monotonic()
         try:
             obj, info = _build_one(doc, body, plan, ctx, feat, built, prelude)
         except BuildError as e:
+            _cad_feature_event(feat, t0, "failed", cause=getattr(e, "cause", "") or None)
             return e
         prelude = None
         built[feat["id"]] = (obj, info)
         out.append({"id": feat["id"], "op": feat["op"], "object": obj.Name,
                     **({"info": info} if info else {})})
+        if pause is not None:
+            pause()
+        _cad_feature_event(feat, t0, "built")
     return None
+
+
+def _cad_feature_event(feat: dict, t0: float, outcome: str, cause: str | None = None) -> None:
+    """W3 (2026-12-05 brief): one ``cad_feature`` timing event at the existing per-feature
+    boundary (after the transaction — never inside it). Never raises; never adds a recompute."""
+    try:
+        import time as _time
+
+        from ..turnlog import log_event as _log
+
+        _log("cad_feature", feature=str(feat.get("id") or ""), op=str(feat.get("op") or ""),
+             seconds=round(_time.monotonic() - t0, 2), outcome=outcome, cause=cause)
+    except Exception:  # noqa: BLE001 - observability must never fail the build
+        pass
 
 
 def _failed(err: BuildError, completed: list[str], **extra) -> dict:
@@ -653,7 +733,7 @@ def _find_tagged(doc, plan_id: str, type_id: str, preferred):
 
 
 def apply_plan(doc, plan: dict, *, body_name: str | None = None,
-               sheet_name: str | None = None, prefix: str = "") -> dict:
+               sheet_name: str | None = None, prefix: str = "", pause=None) -> dict:
     """Apply a validated FeaturePlan to an open document.
 
     ``body_name`` / ``sheet_name`` (default ``Body`` / ``Parameters``, or the
@@ -668,7 +748,13 @@ def apply_plan(doc, plan: dict, *, body_name: str | None = None,
     metrics), ``warnings``, ``feature_count``,
     ``parameter_count`` and ``replaced``. Failure adds ``completed`` (the
     features built before it), the failing ``feature_id`` and, for a failed
-    post-condition, ``metrics``; the document stays at the last good feature."""
+    post-condition, ``metrics``; the document stays at the last good feature.
+
+    ``pause`` (optional) is called after the setup step and after every
+    feature: a cooperative GUI task (``cad.dispatch``) passes ``breathe`` so
+    the event loop runs between features. It is never called inside a
+    transaction, and what it raises propagates (a cancellation is not a build
+    failure: nothing is retried around it)."""
     ok, errors, warnings = schema.validate(plan)
     if not ok:
         return failure(STAGE_VALIDATION, errors=errors, warnings=warnings)
@@ -678,7 +764,7 @@ def apply_plan(doc, plan: dict, *, body_name: str | None = None,
     if problem:
         return failure(STAGE_DOCUMENT, problem)
     try:
-        return _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix or "")
+        return _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix or "", pause)
     except BuildError as e:
         return _failed(e, [])
     except Exception as e:  # noqa: BLE001 - never raise into the caller
@@ -715,7 +801,7 @@ def _pick_bodies(doc, plan: dict, units: list, body_name):
     return targets, olds, None
 
 
-def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix) -> dict:
+def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix, pause=None) -> dict:
     plan_id = plan["id"]
     units = _partbuild.units(plan)
     multi = len(units) > 1 or units[0]["part"] is not None
@@ -774,6 +860,8 @@ def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix) -> dict:
     except BuildError as e:
         return _failed(e, [], replaced=[n for n in removed if doc.getObject(n) is None])
     replaced = removed
+    if pause is not None:
+        pause()                      # the setup step is one slice; features follow one by one
 
     ctx = Ctx(sheet.Name, prefix, plan_id)
     built: dict[str, tuple] = {}
@@ -781,7 +869,7 @@ def _apply_plan(doc, plan, warnings, body_name, sheet_name, prefix) -> dict:
               "replaced": replaced}
     for i, (unit, body) in enumerate(zip(units, bodies)):
         err = _run_features(doc, body, plan, ctx, unit["features"], built,
-                            report["features"])
+                            report["features"], pause=pause)
         if err is not None:
             for later in bodies[i + 1:]:        # parts never started leave nothing behind
                 _drop(doc, later)
@@ -864,7 +952,7 @@ def _targets(doc, plan: dict, body_name, sheet_name, part_id=None):
 
 
 def _replay(doc, plan: dict, feature_id: str, body_name, sheet_name, prefix,
-            rebuild_later: bool) -> dict:
+            rebuild_later: bool, pause=None) -> dict:
     ok, errors, warnings = schema.validate(plan)
     if not ok:
         return failure(STAGE_VALIDATION, errors=errors, warnings=warnings)
@@ -901,7 +989,8 @@ def _replay(doc, plan: dict, feature_id: str, body_name, sheet_name, prefix,
         if op != "sketch" and op not in _featurebuild.SOLID_BUILDERS:
             return failure(STAGE_BUILD, f"op {op!r} unknown (have: sketch, "
                            f"{', '.join(_featurebuild.SOLID_BUILDERS)})",
-                           feature_id=fid)
+                           feature_id=fid, cause=CAUSE_UNKNOWN_OP,
+                           alternatives=RECOVERY_ALTERNATIVES[CAUSE_UNKNOWN_OP])
 
     created_sheet = sheet is None
     sheet_before = None if created_sheet else _sheet_cells(sheet)
@@ -944,7 +1033,7 @@ def _replay(doc, plan: dict, feature_id: str, body_name, sheet_name, prefix,
             pass
 
     err = _run_features(doc, body, plan, ctx, features, built, report["features"],
-                        prelude)
+                        prelude, pause)
     if err is not None:
         if not report["features"]:
             # the call changed nothing it can give back: a console document
@@ -969,7 +1058,7 @@ def _replay(doc, plan: dict, feature_id: str, body_name, sheet_name, prefix,
 
 
 def apply_feature(doc, plan: dict, feature_id: str, *, body_name: str | None = None,
-                  sheet_name: str | None = None, prefix: str | None = None) -> dict:
+                  sheet_name: str | None = None, prefix: str | None = None, pause=None) -> dict:
     """(Re-)apply ONE feature from a plan into an existing built document
     (the repair path).
 
@@ -981,7 +1070,7 @@ def apply_feature(doc, plan: dict, feature_id: str, *, body_name: str | None = N
     ``rebuild_from`` or re-apply the whole plan. ``body_name`` /
     ``sheet_name`` / ``prefix`` default to the ones the plan was built with."""
     try:
-        return _replay(doc, plan, feature_id, body_name, sheet_name, prefix, False)
+        return _replay(doc, plan, feature_id, body_name, sheet_name, prefix, False, pause)
     except BuildError as e:
         return _failed(e, [])
     except Exception as e:  # noqa: BLE001 - never raise into the caller
@@ -989,7 +1078,7 @@ def apply_feature(doc, plan: dict, feature_id: str, *, body_name: str | None = N
 
 
 def rebuild_from(doc, plan: dict, feature_id: str, *, body_name: str | None = None,
-                 sheet_name: str | None = None, prefix: str | None = None) -> dict:
+                  sheet_name: str | None = None, prefix: str | None = None, pause=None) -> dict:
     """Rebuild ``feature_id`` and every feature after it from the plan.
 
     Parameters are synced first; the objects of those features are removed
@@ -998,7 +1087,7 @@ def rebuild_from(doc, plan: dict, feature_id: str, *, body_name: str | None = No
     rebuilt ones), ``feature_count`` and ``completed`` (all features present
     afterwards)."""
     try:
-        return _replay(doc, plan, feature_id, body_name, sheet_name, prefix, True)
+        return _replay(doc, plan, feature_id, body_name, sheet_name, prefix, True, pause)
     except BuildError as e:
         return _failed(e, [])
     except Exception as e:  # noqa: BLE001 - never raise into the caller

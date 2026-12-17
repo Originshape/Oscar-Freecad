@@ -15,9 +15,17 @@ inliers must span at least 2σ beyond noise); a torus must beat the sphere and t
 the same way. This stops tessellation ripple and shallow cones from reading as new kinds.
 
 NumPy + SciPy only (both ship inside FreeCAD 1.1.3/1.1.4); no FreeCAD import, thread-safe.
+
+``_frame`` (the orthonormal frame of a fitted axis) is the hottest function of a survey, so
+it is memoised EXACTLY — keyed on the raw bytes of the axis, bounded, LRU — and a repeated
+input returns what the same arithmetic produced before. Its arithmetic also runs without
+NumPy's per-call Python overhead where that is verified bit-identical on the running NumPy
+build. Nothing in it changes one result bit; see the "frame" section below.
 """
 
+import collections
 import math
+import threading
 
 import numpy as np
 
@@ -51,13 +59,145 @@ def _effective_n(P) -> int:
     return max(1, len({tuple(np.round(p, 4)) for p in np.asarray(P, dtype=float)}))
 
 
-def _frame(axis):
+# --------------------------------------------------------------------------- frame
+# ``_frame`` is the hottest function of a survey. The least-squares polish of every curved
+# region evaluates its residual up to a few hundred times and every evaluation builds the
+# frame of the tilted axis. Most of those frames repeat: a 2-point finite-difference Jacobian
+# re-evaluates the residual once more for every parameter that does NOT tilt the axis (three
+# of the five of the cylinder polish), and the recogniser classifies most regions twice (a
+# hint pass, then the decision pass), so whole solves and their axis sequences repeat.
+# Measured on a 5,458-facet scan: 21,940 calls, 7,746 distinct inputs — 65 % of the calls
+# recomputed an input that had already been computed.
+#
+# Two things remove that waste without touching one result bit:
+#
+# * an EXACT memo: the key is the raw 24 bytes of a C-contiguous float64 (3,) axis, so a hit
+#   returns what the very same arithmetic produced for the very same bits. Every call still
+#   hands out fresh arrays, as before (the cache keeps private copies).
+# * on a miss the arithmetic runs without NumPy's per-call Python wrappers (``_frame_exact``):
+#   for a 1-D real vector ``np.linalg.norm(x)`` is ``sqrt(x.dot(x))``, and ``np.cross`` builds
+#   each component with a multiply ufunc followed by an in-place subtract — the three scalar
+#   expressions of ``_cross3``. The same IEEE-754 operations in the same order on the same
+#   bits (there is no fused multiply-add anywhere: each product is rounded before it is
+#   subtracted). The fast path is switched on only while it reproduces the reference BIT FOR
+#   BIT on the running NumPy build (``_frame_exact_is_exact``, once at import).
+#
+# Any other input (another dtype or shape, a list, a strided view, a subclass) bypasses the
+# memo and gets the reference arithmetic, exactly as before.
+FRAME_CACHE_MAX = 8192        # bound of the frame memo, in entries (~0.6 KB each); LRU eviction
+FRAME_FAST_ARITHMETIC = True  # False: keep the memo, compute every miss with NumPy's own calls
+_FRAME_F64 = np.dtype(np.float64)
+_FRAME_REF_X = np.array([1.0, 0.0, 0.0])
+_FRAME_REF_Y = np.array([0.0, 1.0, 0.0])
+for _ref in (_FRAME_REF_X, _FRAME_REF_Y):
+    _ref.setflags(write=False)
+# counters, updated under ``_frame_lock``: calls = hits + computed + bypassed
+FRAME_STATS = {"calls": 0, "hits": 0, "computed": 0, "bypassed": 0, "evicted": 0}
+_frame_cache = collections.OrderedDict()     # 24 raw bytes -> (axis, u, v); private copies
+_frame_lock = threading.Lock()
+
+
+def _frame_reference(axis):
+    """The frame arithmetic as originally written: the oracle of ``_frame_exact`` and the
+    path for inputs the memo does not serve."""
     axis = axis / (np.linalg.norm(axis) + 1e-12)
     ref = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
     u = np.cross(axis, ref)
     u /= np.linalg.norm(u) + 1e-12
     v = np.cross(axis, u)
     return axis, u, v
+
+
+def _cross3(a, b):
+    """``np.cross(a, b)`` of two float64 3-vectors, operation for operation: NumPy computes
+    ``a1*b2 - a2*b1`` (and cyclic) as a rounded product minus a rounded product."""
+    a0, a1, a2 = a
+    b0, b1, b2 = b
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
+
+
+def _frame_exact(axis):
+    """``_frame_reference(axis)`` for a C-contiguous float64 (3,) vector, without NumPy's
+    per-call Python wrappers: bit for bit the same operations in the same order."""
+    axis = axis / (np.sqrt(axis.dot(axis)) + 1e-12)
+    ref = _FRAME_REF_X if abs(axis[0]) < 0.9 else _FRAME_REF_Y
+    u = _cross3(axis, ref)
+    u /= np.sqrt(u.dot(u)) + 1e-12
+    v = _cross3(axis, u)
+    return axis, u, v
+
+
+def _frame_exact_is_exact() -> bool:
+    """True when ``_frame_exact`` reproduces ``_frame_reference`` BIT FOR BIT on the running
+    NumPy build. Random mantissas give any fused or re-associated arithmetic away at once
+    (each component would then disagree with probability one half); the fixed vectors cover
+    both reference branches, the 0.9 switch, the unit axes, signed zeros, subnormals, two
+    NaN payloads in one vector and a NaN axis."""
+    nan_a = np.array([0x7FF8000000000001], dtype=np.uint64).view(np.float64)[0]
+    nan_b = np.array([0x7FF8000000ABCDEF], dtype=np.uint64).view(np.float64)[0]
+    rng = np.random.default_rng(20261128)
+    battery = [rng.standard_normal(3) for _ in range(12)]
+    battery += [np.array(v, dtype=float) for v in (
+        (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0),
+        (0.9, 0.1, 0.1), (0.8999999999999999, 0.1, 0.1), (-0.9, 0.0, 0.0), (0.0, -0.0, 1.0),
+        (-0.0, 0.0, -0.0), (5e-324, -5e-324, 1.0), (1e150, -1e150, 1e150),
+        (1e-300, 1e-300, -1e-300), (nan_a, 1.0, 0.0), (nan_a, nan_b, 1.0),
+        (np.nan, np.nan, np.nan))]
+    try:
+        for v in battery:
+            got = _frame_exact(np.array(v, dtype=float))
+            want = _frame_reference(np.array(v, dtype=float))
+            if any(a.tobytes() != b.tobytes() for a, b in zip(got, want)):
+                return False
+    except Exception:  # noqa: BLE001 - a NumPy that objects to any of this keeps the reference
+        return False
+    return True
+
+
+_FRAME_EXACT = bool(FRAME_FAST_ARITHMETIC and _frame_exact_is_exact())
+
+
+def frame_stats() -> dict:
+    """Snapshot of ``FRAME_STATS`` (a plain copy, consistent under concurrency)."""
+    with _frame_lock:
+        return dict(FRAME_STATS)
+
+
+def clear_frame_cache() -> None:
+    """Forget every memoised frame (tests); the counters are left alone."""
+    with _frame_lock:
+        _frame_cache.clear()
+
+
+def _frame(axis):
+    """Orthonormal frame (axis, u, v) of a 3-vector: the axis normalised (with the usual
+    +1e-12 guard), ``u`` perpendicular to it and to a reference axis, ``v = axis x u``.
+    Pure in the VALUES of its input — the same bits in give the same bits out — which is
+    what the exact memo relies on. Thread-safe: a survey runs on a worker thread and two
+    chats may survey at once; the arithmetic itself runs outside the lock."""
+    if not (type(axis) is np.ndarray and axis.dtype == _FRAME_F64 and axis.ndim == 1
+            and axis.shape[0] == 3 and axis.flags.c_contiguous):
+        with _frame_lock:
+            FRAME_STATS["calls"] += 1
+            FRAME_STATS["bypassed"] += 1
+        return _frame_reference(axis)
+    key = axis.tobytes()
+    with _frame_lock:
+        FRAME_STATS["calls"] += 1
+        hit = _frame_cache.get(key)
+        if hit is not None:
+            _frame_cache.move_to_end(key)                  # LRU: a hit refreshes recency
+            FRAME_STATS["hits"] += 1
+    if hit is not None:
+        return hit[0].copy(), hit[1].copy(), hit[2].copy()  # never hand out a shared array
+    out = _frame_exact(axis) if _FRAME_EXACT else _frame_reference(axis)
+    with _frame_lock:
+        FRAME_STATS["computed"] += 1
+        _frame_cache[key] = tuple(a.copy() for a in out)    # the memo keeps private copies
+        while len(_frame_cache) > FRAME_CACHE_MAX:
+            _frame_cache.popitem(last=False)                # LRU: drop the least recently used
+            FRAME_STATS["evicted"] += 1
+    return out
 
 
 def _profile(P, axis):
@@ -122,7 +262,7 @@ def fit_cylinder(P, N=None, refine=True):
                                                    dtype=float),
                 "radius": float(r_), "rms": rms,
                 "turn_deg": float(np.ptp(np.sort(ang))),
-                "axial_span": float(((P - P.mean(axis=0)) @ axis_).ptp())}
+                "axial_span": float(np.ptp((P - P.mean(axis=0)) @ axis_))}
 
     if refine and least_squares is not None:
         c0 = P.mean(axis=0)
@@ -221,6 +361,20 @@ def fit_cone(P, N=None):
         _, _, vecs = np.linalg.svd(nc, full_matrices=False)
         if float(np.linalg.norm(vecs[-1])) > 0:  # normal-covariance axis (cone normals
             axis = vecs[-1]                      # spread in azimuth around the axis)
+    # The parametrisation is not symmetric under axis -> -axis (the half-angle is bounded positive and
+    # the apex offset must not be negative), and the seed's sign is arbitrary: a perfect 45 deg cone band
+    # came back None in three of four orientations (measured). Fit with both and keep the better.
+    best = None
+    for axis0 in (axis, -axis):
+        got = _cone_about_axis(P, axis0)
+        if got is not None and (best is None or got["rms"] < best["rms"]):
+            best = got
+    return best
+
+
+def _cone_about_axis(P, axis):
+    """The cone fit about one orientation of ``axis`` (TLS profile line in (rho, h), then least_squares
+    over [tilt x2, offset x2, half_angle, r0] on the Lukacs residual); cone parameters or None."""
     rho, h, c0 = _profile(P, axis)
     # TLS line rho = m·h + b  →  tanβ = slope of the wall profile
     hm, rm = h.mean(), rho.mean()
@@ -351,10 +505,6 @@ def fit_torus(P, N=None):
 
 
 # --------------------------------------------------------------------------- gates + classify
-def _rss(fit, P):
-    return (fit["rms"] ** 2) * len(P) if fit else None
-
-
 def cone_significance(P, cone, cylinder, plane_fit, sigma):
     """Accept a cone only when it beats BOTH nested simpler models: extra-sum-of-squares
     F-test at F_ALPHA with the effective sample count, geometric separation >= 2σ, and a
@@ -484,9 +634,19 @@ def classify(P, N, tol, sigma, kinds=KINDS, plane_fit=None, cylinder_fit=None):
         cone = fit_cone(P, N)
         report["cone"] = cone["rms"] if cone else None
         if cone and cone["rms"] <= tol:
+            reason = None
             if cone["radius_max"] > _EXTENT_FACTOR * extent:
-                report["cone_gate"] = (f"radius_max {cone['radius_max']:.3g} exceeds "
-                                       "the region's own extent (a flat impostor)")
+                reason = (f"radius_max {cone['radius_max']:.3g} exceeds "
+                          "the region's own extent (a flat impostor)")
+            elif cone["rms"] > max(8.0 * float(sigma or 0.0), 0.02):
+                # a cone's points lie on it exactly, as a plane's do (the cylinder's 20-sigma gate is for
+                # chord error a cone does not have): a ring of planar strips - a pocket's chamfer - fits a
+                # cone only loosely (measured on the owner's Base.STL: 0.57 mm at a 0.034 mm noise, against
+                # 0.0 mm for its four true cones) and is left for the survey's planar recovery
+                reason = (f"cone rms {cone['rms']:.3g} mm is far outside the scan's noise "
+                          f"({float(sigma or 0.0):.3g} mm): a ring of planar strips, not a cone")
+            if reason is not None:
+                report["cone_gate"] = reason
             else:
                 ok, why = cone_significance(P, cone, cyl, plane, sigma)
                 report["cone_gate"] = why or "accepted"

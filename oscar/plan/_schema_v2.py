@@ -37,6 +37,7 @@ from . import schema as S
 
 EDGE_RULES = ("all_outer", "vertical", "top_outer", "bottom_outer")
 EDGE_OF_FEATURE = "edges_of_feature:"
+EDGE_RULE_PLANES = ("frame_base", "frame_far")     # the base pad's two faces, as plane ids
 FACE_RULES = ("top", "bottom", "front", "back", "left", "right")
 OPEN_FACE_RULES = ("top", "bottom")
 PATTERN_DIRECTIONS = ("x", "y", "z", "-x", "-y", "-z")
@@ -70,7 +71,11 @@ def _enum(feat: dict, fid: str, op: str, key: str, allowed, vc, default=None,
 
 def edge_rule_parts(rule) -> tuple[str, str]:
     """``("all_outer", "")`` or ``("edges_of_feature", "<id>")`` of an edge
-    rule string (the kind is "" when it is not a rule at all)."""
+    rule string (the kind is "" when it is not a rule at all). A rule
+    ``edges_of_feature:<id>@<plane>`` keeps, of the feature's edges, the ones
+    lying in ``<plane>`` (a sketch feature's plane, or ``frame_base`` /
+    ``frame_far``: the base pad's two faces) — the opening edge of one cut on
+    one face, e.g. to chamfer a slot's edge where the scan shows it."""
     if isinstance(rule, str) and rule.startswith(EDGE_OF_FEATURE):
         return "edges_of_feature", rule[len(EDGE_OF_FEATURE):]
     if rule in EDGE_RULES:
@@ -78,18 +83,33 @@ def edge_rule_parts(rule) -> tuple[str, str]:
     return "", ""
 
 
+def edge_rule_targets(target: str) -> tuple[str, str]:
+    """``(feature id, plane id or "")`` of an ``edges_of_feature`` target."""
+    feature, _, plane = target.partition("@")
+    return feature, plane
+
+
 def _check_edges(feat: dict, fid: str, op: str, vc) -> None:
     rule = feat.get("edges", "all_outer")
     kind, target = edge_rule_parts(rule)
-    listed = list(EDGE_RULES) + [EDGE_OF_FEATURE + "<id>"]
+    listed = list(EDGE_RULES) + [EDGE_OF_FEATURE + "<id>", EDGE_OF_FEATURE + "<id>@<plane>"]
     if not isinstance(rule, str) or not kind:
         vc.errors.append(f"feature {fid}: {op}.edges {rule!r} not in {listed}"
                          f"{S.suggest(rule, EDGE_RULES)}")
-    elif kind == "edges_of_feature" and target not in vc.earlier:
-        vc.errors.append(f"feature {fid}: {op}.edges {rule!r} names feature "
-                         f"{target!r}, which does not precede it in this "
-                         f"part{S.suggest(target, vc.earlier)} (earlier: "
-                         f"{list(vc.earlier)})")
+    elif kind == "edges_of_feature":
+        feature, plane = edge_rule_targets(target)
+        if not _IDENT.match(feature) or ("@" in target and not _IDENT.match(plane)):
+            vc.errors.append(f"feature {fid}: {op}.edges {rule!r} is not "
+                             f"'edges_of_feature:<id>' or 'edges_of_feature:<id>@<plane>'")
+        elif feature not in vc.earlier:
+            vc.errors.append(f"feature {fid}: {op}.edges {rule!r} names feature "
+                             f"{feature!r}, which does not precede it in this "
+                             f"part{S.suggest(feature, vc.earlier)} (earlier: "
+                             f"{list(vc.earlier)})")
+        elif plane and plane not in vc.earlier and plane not in EDGE_RULE_PLANES:
+            vc.errors.append(f"feature {fid}: {op}.edges {rule!r} names plane "
+                             f"{plane!r}, which is neither a feature preceding it "
+                             f"nor one of {list(EDGE_RULE_PLANES)}")
 
 
 def _check_dress(op: str):
