@@ -302,7 +302,8 @@ def _export_model(doc_name: str, objects: list | None = None, formats: list | No
                   if (item.verified or {}).get("verdict") != "MISMATCH"]
         raise ToolError(
             "export_model: re-import MISMATCH — " + names + " differ(s) from the model beyond "
-            "tolerance (volume/bbox); the file(s) were written but do not match the geometry. "
+            "tolerance (volume/bbox, or mesh deviation for STL); the file(s) were written "
+            "but do not match the geometry. "
             + (f"Other files were written: {', '.join(others[:6])}. " if others else "")
             + "Check the document (validate_model) and re-export.")
     lines = []
@@ -323,6 +324,11 @@ def _export_model(doc_name: str, objects: list | None = None, formats: list | No
     notes += [f"{os.path.basename(item.path)}: re-import EQUAL" for item in result.files
               if (item.verified or {}).get("verdict") == "EQUAL"]
     lines += [f"Note: {note}." for note in notes[:4]]
+    if isinstance(result.delivery, dict):
+        d = result.delivery
+        lines.append(f"Delivery: {d.get('status')} - {d.get('verified')} verified, "
+                     f"{d.get('failed')} failed, {d.get('skipped')} skipped of "
+                     f"{d.get('files_created')} file(s).")
     folder = os.path.dirname(result.files[0].path)
     lines.append(f"Folder: {folder}")
     return "\n".join(lines)

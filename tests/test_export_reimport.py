@@ -63,7 +63,11 @@ class ExportVerifyWiringTest(unittest.TestCase):
         doc.recompute()
         return doc
 
-    def test_step_files_carry_the_verdict_and_stl_does_not(self):
+    def test_step_and_stl_files_carry_their_verdicts(self):
+        """#60 (V-3): STEP verifies by exact volume+bbox equality; an STL is re-imported
+        as a MESH and verifies by SURFACE deviation against the reference's own
+        tessellation (a tessellation legitimately changes volume by its chord error).
+        The delivery report rides the result."""
         doc = self._doc_with_box("V2Step")
         try:
             target = isolation.fresh_dir("v2w_")
@@ -73,9 +77,16 @@ class ExportVerifyWiringTest(unittest.TestCase):
             by_fmt = {f.format: f for f in result.files}
             self.assertEqual(by_fmt["step"].verified["verdict"], "EQUAL",
                              by_fmt["step"].verified)
-            self.assertIsNone(by_fmt["stl"].verified,
-                              "mesh formats are tessellations — never re-import compared")
+            stl = by_fmt["stl"].verified
+            self.assertEqual(stl["verdict"], "EQUAL", stl)
+            self.assertLessEqual(stl["deviation_max_mm"], stl["tolerance_mm"])
+            self.assertGreater(stl["facets_reimported"], 0)
             self.assertEqual(result.errors, [])
+            report = result.delivery
+            self.assertIsNotNone(report)
+            self.assertEqual(report["status"], "DELIVERED")
+            self.assertEqual(report["verified"], 2)
+            self.assertEqual({r["format"] for r in report["files"]}, {"step", "stl"})
         finally:
             App.closeDocument(doc.Name)
 

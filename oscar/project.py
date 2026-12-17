@@ -1577,6 +1577,53 @@ class Project(SummaryMixin, RewindMixin):
         except Exception as exc:  # noqa: BLE001
             log_event("project_error", where="mark_exported", error=f"{type(exc).__name__}: {exc}"[:200])
 
+    def record_delivery(self, report: dict | None) -> None:
+        """#60: persist the export set's DELIVERY REPORT (files, statuses, sha256s) in
+        the manifest, so the delivered files can be re-verified from disk later
+        (``verify_delivered_exports``) and staleness is judged against what was
+        actually delivered. Never raises."""
+        if not isinstance(report, dict):
+            return
+        try:
+            self.ensure_dir()
+            with self._lock:
+                self.manifest["delivery"] = report
+                self._save_manifest()
+        except Exception as exc:  # noqa: BLE001
+            log_event("project_error", where="record_delivery",
+                      error=f"{type(exc).__name__}: {exc}"[:200])
+
+    def verify_delivered_exports(self) -> list[dict]:
+        """#60 (V-4): re-verify the DELIVERED export files from disk against the
+        recorded delivery report's hashes — the files the user actually has, not the
+        temp files that were written. A file that is gone, was changed after delivery,
+        or was never recorded comes back MISMATCH with the reason: the file-level
+        artifact-staleness signal (the step-level staleness — exports older than the
+        model — stays in the Build Summary). No reference shapes are re-imported
+        here; the hash is the delivery check. Never raises; ``[]`` without a recorded
+        report."""
+        try:
+            report = self.manifest.get("delivery") or {}
+            rows = report.get("files") or []
+        except Exception:  # noqa: BLE001
+            return []
+        from .project_export import verify_delivered  # noqa: PLC0415 - lazy by design
+
+        out = []
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("file"):
+                continue
+            path = row["file"]
+            if not os.path.isabs(path):
+                path = self.path(path)
+            try:
+                verdict = verify_delivered(path, expected_sha256=str(row.get("sha256") or ""))
+            except Exception as exc:  # noqa: BLE001 - a report, never a raise
+                verdict = {"verdict": "MISMATCH", "note": f"{type(exc).__name__}: {exc}"[:160]}
+            out.append({"file": row.get("file"), **{k: v for k, v in verdict.items()
+                                                    if k in ("verdict", "note", "sha256")}})
+        return out
+
     def record_rebuild_check(self, ok: bool, detail: str = "") -> None:
         """Remember the outcome of the headless rebuild check (``export_rebuild_script(run_check=true)``).
 

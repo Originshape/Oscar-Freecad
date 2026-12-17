@@ -24,11 +24,15 @@ FORMATS = ("step", "stl", "3mf", "brep", "svg", "pdf")
 EXPORT_TIMEOUT_S = 120.0
 AS_MODELED = "as_modeled"
 # V-2 re-import equality tolerances: STEP/BREP are exact-BREP formats, so a round-trip
-# differs only by float/precision noise; mesh and drawing formats are tessellations or
-# projections by design and are never re-import-compared.
-VERIFY_FORMATS = ("step", "brep")
+# differs only by float/precision noise. #60 (V-3): an exported STL is re-imported as a
+# MESH and judged by SURFACE deviation against the reference solid's own tessellation
+# (a tessellation legitimately changes volume by its chord error, so volume equality is
+# the wrong test there). Drawing/projection formats (svg, pdf) and 3mf stay skipped by
+# design, with the reason recorded.
+VERIFY_FORMATS = ("step", "brep", "stl")
 VERIFY_VOLUME_TOL = 0.005       # |Δvolume| within 0.5 % of the exported shape
 VERIFY_BBOX_MM = 1e-3           # per-axis bbox delta within 1 µm (+ relative slack)
+VERIFY_STL_MARGIN_MM = 0.05     # beyond the export's own tessellation tolerance
 # The orientations the kit spec accepts per part role (``kit.spec.SHELL_ORIENTATIONS`` / ``LID_ORIENTATIONS``);
 # used only when the kit cannot be imported.
 _DEFAULT_ORIENTATIONS = {"shell": ("floor_down", AS_MODELED), "lid": ("top_down", AS_MODELED)}
@@ -80,7 +84,7 @@ class ExportedFile:
     label: str
     solids: int
     orientation: str = AS_MODELED   # floor_down | top_down | as_modeled (how the part sits in the file)
-    verified: dict | None = None    # V-2 re-import equality verdict (STEP/BREP only)
+    verified: dict | None = None    # V-2/V-3 re-import verdict (STEP/BREP equality; STL mesh deviation)
 
 
 def verify_reimport(path: str, reference) -> dict:
@@ -118,6 +122,189 @@ def verify_reimport(path: str, reference) -> dict:
         return {"verdict": "SKIPPED", "note": f"re-import failed ({type(e).__name__}: {e})"[:160]}
 
 
+def _mesh_pair_deviation_mm(a, b, cap=400) -> dict | None:
+    """Sampled two-way SURFACE deviation between two meshes (mm) through the
+    mesh-deviation system (exact point-to-triangle, both directions, capped
+    samples); ``None`` when it cannot be measured. Points are sliced from the API's
+    list before any attribute is read, so the per-point cost is paid for the sample
+    only."""
+    try:
+        import numpy as np
+
+        from .recon.deviation import _mesh_tri, _points_to_mesh_exact
+
+        def _pts(mesh):
+            points = mesh.Points
+            if len(points) > cap:
+                points = points[:: (len(points) + cap - 1) // cap]
+            return np.array([[p.x, p.y, p.z] for p in points], dtype=float)
+
+        pa, pb = _pts(a), _pts(b)
+        if not len(pa) or not len(pb):
+            return None
+        d1 = _points_to_mesh_exact(pa, b, tri=_mesh_tri(b))   # a's surface -> b
+        d2 = _points_to_mesh_exact(pb, a, tri=_mesh_tri(a))   # b's surface -> a
+        if d1 is None or d2 is None or not len(d1) or not len(d2):
+            return None
+        both = np.concatenate([np.asarray(d1, dtype=float), np.asarray(d2, dtype=float)])
+        return {"max": round(float(both.max()), 4), "mean": round(float(both.mean()), 4),
+                "sample": int(len(both))}
+    except Exception:  # noqa: BLE001 - unmeasurable is None, never a raise
+        return None
+
+
+def _isolated_reference(shape):
+    """A serialization-round-trip copy of ``shape`` (exact volume/bbox, its own TShape).
+    Meshing a shape stores triangulations on the SHARED TShape (FreeCAD's
+    ``Shape.copy()`` shares it too) and measurably perturbs the ORIGINAL's later
+    bounding-box queries — the base-plate reconstruction's Y collapsed 19.76 -> 12.0 mm
+    after an STL export, and every LATER verification of that shape in the same export
+    set would falsely MISMATCH. Verification therefore reads an ISOLATED copy taken
+    before any format ran. Returns ``shape`` itself when the round trip fails."""
+    import Part
+    import tempfile
+
+    fd, path = tempfile.mkstemp(suffix=".brep")
+    os.close(fd)
+    try:
+        shape.exportBrep(path)
+        back = Part.read(path)
+        return back if back is not None and not back.isNull() else shape
+    except Exception:  # noqa: BLE001 - isolation is best-effort, never a blocker
+        return shape
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def verify_stl_reimport(path: str, reference, tolerance: float) -> dict:
+    """V-3 (#60): re-import an exported STL as a MESH and measure its surface
+    deviation against the reference solid's own tessellation — the mesh-deviation
+    system (exact point-to-triangle, both directions, sampled), not volume equality
+    (a tessellation legitimately changes volume by its chord error). ``EQUAL`` when
+    the deviation stays within the export's tessellation tolerance plus margin;
+    ``MISMATCH`` beyond; ``SKIPPED`` when either side cannot be measured — reported,
+    never raised."""
+    try:
+        import Mesh
+        import MeshPart
+
+        imported = Mesh.Mesh(path)
+        if int(imported.CountFacets or 0) == 0:
+            return {"verdict": "SKIPPED", "note": "the re-imported mesh has no facets"}
+        # the reference is meshed on an ISOLATED round-trip copy: BRepMesh stores its
+        # triangulation on the SHARED TShape (FreeCAD's Shape.copy() shares it too), and
+        # meshing a shape with B-spline faces measurably perturbs the original's later
+        # bounding-box queries — the base-plate reconstruction's Y collapsed 19.76 ->
+        # 12.0 mm, and every later verification of that shape would falsely MISMATCH.
+        ref_shape = _isolated_reference(reference)
+        ref_mesh = MeshPart.meshFromShape(Shape=ref_shape,
+                                          LinearDeflection=float(tolerance),
+                                          AngularDeflection=0.5236, Relative=False)
+        if int(ref_mesh.CountFacets or 0) == 0:
+            return {"verdict": "SKIPPED", "note": "the reference shape produced no tessellation"}
+        dev = _mesh_pair_deviation_mm(imported, ref_mesh)
+        if dev is None:
+            return {"verdict": "SKIPPED", "note": "the mesh deviation could not be measured"}
+        limit = float(tolerance) + VERIFY_STL_MARGIN_MM
+        out = {"verdict": "EQUAL" if dev["max"] <= limit else "MISMATCH",
+               "deviation_max_mm": dev["max"], "deviation_mean_mm": dev["mean"],
+               "tolerance_mm": round(limit, 4), "sample": dev["sample"],
+               "facets_reimported": int(imported.CountFacets),
+               "facets_reference": int(ref_mesh.CountFacets)}
+        if out["verdict"] == "MISMATCH":
+            out["note"] = ("the re-imported surface deviates beyond the tessellation "
+                           "tolerance plus margin")
+        return out
+    except Exception as e:  # noqa: BLE001 - verification is honesty, never a blocker
+        return {"verdict": "SKIPPED", "note": f"re-import failed ({type(e).__name__}: {e})"[:160]}
+
+
+def verify_delivered(path: str, *, expected_sha256: str = "", reference=None,
+                     tolerance: float = 0.05) -> dict:
+    """V-4 (#60): verify an ALREADY-DELIVERED export from disk — the file the user
+    actually has, not the temp file that was written. Re-reads the bytes, re-hashes
+    them against ``expected_sha256`` (a modified or replaced file is DETECTED, which
+    is what the artifact-staleness check consumes), then re-imports and compares the
+    geometry (STEP/BREP volume+bbox; STL mesh deviation) when a ``reference`` shape
+    is supplied. A missing file is a MISMATCH with the reason. Never raises."""
+    import hashlib
+
+    out: dict = {"path": path, "exists": os.path.isfile(path)}
+    if not out["exists"]:
+        return {**out, "verdict": "MISMATCH", "note": "the delivered file is gone"}
+    try:
+        with open(path, "rb") as fh:
+            digest = hashlib.sha256(fh.read()).hexdigest()
+    except OSError as e:
+        return {**out, "verdict": "MISMATCH", "note": f"the file cannot be re-read ({e})"[:160]}
+    out["sha256"] = digest
+    if expected_sha256 and digest != expected_sha256:
+        return {**out, "verdict": "MISMATCH",
+                "note": f"the file changed after delivery (expected {expected_sha256[:12]}, "
+                        f"found {digest[:12]})"}
+    fmt = os.path.splitext(str(path))[1].lstrip(".").lower()
+    if reference is None:
+        if expected_sha256:
+            # the recorded digest proves the BYTES: the delivered file is exactly what was
+            # delivered — a geometry re-comparison needs a reference, the hash does not
+            return {**out, "verdict": "EQUAL",
+                    "note": f".{fmt} hash matches the recorded delivery digest"}
+        note = (f".{fmt} has no geometry verification by design" if fmt not in VERIFY_FORMATS
+                else "no reference shape supplied for the geometry comparison")
+        return {**out, "verdict": "SKIPPED", "note": note}
+    if fmt == "stl":
+        geometry = verify_stl_reimport(path, reference, tolerance)
+    elif fmt in ("step", "brep"):
+        geometry = verify_reimport(path, reference)
+    else:
+        geometry = {"verdict": "SKIPPED",
+                    "note": f".{fmt} has no geometry verification by design"}
+    return {**out, "geometry": {k: v for k, v in geometry.items() if k != "verdict"},
+            "verdict": geometry.get("verdict", "SKIPPED")}
+
+
+def delivery_report(result) -> dict:
+    """#60: the delivery report of one ``ExportResult`` — every created file with its
+    status (``verified`` / ``failed`` / ``skipped`` + the reason), the counts, and the
+    final delivery status: ``DELIVERED`` when every created file that has a
+    verification passed; ``PARTIAL`` when some failed or were skipped with a reason
+    worth reading; ``FAILED`` when nothing was created or every created file failed.
+    A format without geometry verification by design counts as skipped with the
+    reason — never as a pass."""
+    rows = []
+    passed = failed = skipped = 0
+    for f in result.files:
+        verdict = ((f.verified or {}).get("verdict")) if hasattr(f, "verified") else None
+        if verdict == "EQUAL":
+            status, reason = "verified", ""
+            passed += 1
+        elif verdict == "MISMATCH":
+            status, reason = "failed", str((f.verified or {}).get("note") or "re-import MISMATCH")
+            failed += 1
+        else:
+            status = "skipped"
+            reason = str((f.verified or {}).get("note")
+                         or f".{f.format} has no geometry verification by design")
+            skipped += 1
+        rows.append({"file": f.rel, "format": f.format, "status": status, "reason": reason,
+                     "sha256": f.sha256, "bytes": f.bytes})
+    if not rows:
+        status = "FAILED"
+    elif failed == 0 and skipped == 0:
+        status = "DELIVERED"
+    elif failed == len(rows):
+        status = "FAILED"
+    else:
+        status = "PARTIAL"
+    return {"status": status, "files_created": len(rows), "verified": passed,
+            "failed": failed, "skipped": skipped,
+            "write_errors": list(result.errors or []),
+            "files": rows}
+
+
 @dataclass
 class ExportResult:
     """What ``export_tips`` produced: the document name, the files written, one text per file that failed and
@@ -127,6 +314,7 @@ class ExportResult:
     files: list[ExportedFile] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    delivery: dict | None = None    # #60: the delivery report (see delivery_report)
 
 
 def safe_stem(text: str, fallback: str = "export") -> str:
@@ -339,6 +527,9 @@ def export_tips(project, doc_name: str, *, objects: list[str] | None = None,
                                           sum(p[2] for p in parts), AS_MODELED)]
         produced, errors = [], []
         for index, (label, shape, solids, mode) in enumerate(groups):
+            iso = _isolated_reference(shape)   # #60: verifications read a shape no
+            # export in this set has meshed (see the helper) — the STL writer meshes
+            # `shape` itself, which perturbs its later bbox queries
             for fmt in wanted:
                 tmp = os.path.join(work, f"{index:02d}-{safe_stem(label, 'part')}.{fmt}")
                 try:
@@ -346,9 +537,13 @@ def export_tips(project, doc_name: str, *, objects: list[str] | None = None,
                     item = {"label": label, "format": fmt, "tmp": tmp, "solids": solids,
                             "orientation": mode}
                     if fmt in VERIFY_FORMATS and verify:
-                        # V-2: the file that was just written is re-imported and its
-                        # geometry compared against the shape that was written
-                        item["verified"] = verify_reimport(tmp, shape)
+                        # V-2: STEP/BREP are re-imported and compared by exact volume +
+                        # bbox equality against the shape that was written. V-3 (#60):
+                        # an STL is re-imported as a MESH and judged by SURFACE
+                        # deviation against the reference's own tessellation. Both
+                        # compare against the ISOLATED copy, never the just-meshed one.
+                        item["verified"] = (verify_stl_reimport(tmp, iso, tolerance)
+                                            if fmt == "stl" else verify_reimport(tmp, iso))
                     produced.append(item)
                 except Exception as e:  # noqa: BLE001 - one bad format must not lose the others
                     errors.append(f"{label}.{fmt}: {type(e).__name__}: {e}")
@@ -397,6 +592,13 @@ def export_tips(project, doc_name: str, *, objects: list[str] | None = None,
         mark = getattr(project, "mark_exported", None)
         if mark is not None:
             mark()
+    result.delivery = delivery_report(result)   # #60: the set's delivery report
+    record = getattr(project, "record_delivery", None) if project is not None else None
+    if callable(record):                          # ... persisted for later re-verification
+        try:
+            record(result.delivery)
+        except Exception:  # noqa: BLE001 - the report is never a blocker
+            pass
     return result
 
 
