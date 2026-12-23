@@ -858,6 +858,51 @@ class HeadlessScreenshotTest(DocCase):
             with mock.patch.object(views, "_active_view", side_effect=AttributeError("getDocument")):
                 self.assertEqual(views.capture_checked("/nonexistent/x.png"), (False, views.HEADLESS_REASON))
 
+    def capture_with(self, view, blank=False):
+        """``capture_checked`` on a stand-in 3D view; what happened, in order."""
+        gui = mock.Mock()
+        gui.runCommand.side_effect = lambda name: view.log.append(name)
+        gui.listCommands.return_value = ["Std_ViewFitAll"]
+        with mock.patch.object(views.App, "GuiUp", True, create=True), mock.patch.object(views, "Gui", gui), \
+                mock.patch.dict(sys.modules, {"FreeCADGui": gui}), \
+                mock.patch.object(views, "_active_view", return_value=view), \
+                mock.patch.object(views, "is_blank_image", return_value=blank):
+            return views.capture_checked("/nonexistent/x.png", width=40, height=30)
+
+    def test_the_camera_does_not_move_while_a_picture_is_taken(self):
+        class View:
+            def __init__(self, enabled, fails=False):
+                self.enabled, self.fails, self.log = enabled, fails, []
+
+            def isAnimationEnabled(self):  # noqa: N802 - FreeCAD's name
+                return self.enabled
+
+            def setAnimationEnabled(self, on):  # noqa: N802
+                self.enabled = on
+                self.log.append(f"animation {on}")
+
+            def stopAnimating(self):  # noqa: N802
+                self.log.append("stop")
+
+            def saveImage(self, *_args):  # noqa: N802
+                self.log.append(f"picture, animation {self.enabled}")
+                if self.fails:
+                    raise RuntimeError("no context")
+
+        view = View(True)
+        self.assertEqual(self.capture_with(view), (True, ""))
+        self.assertEqual(view.log, ["animation False", "stop", "Std_ViewIsometric", "Std_ViewFitAll",
+                                    "picture, animation False", "animation True"])
+        view = View(True, fails=True)
+        self.assertFalse(self.capture_with(view)[0])
+        self.assertTrue(view.enabled)                      # the user's setting is back after a failure too
+        view = View(False)
+        self.assertEqual(self.capture_with(view), (True, ""))
+        self.assertFalse(view.enabled)                     # switched off by the user: it stays off
+        plain = types.SimpleNamespace(log=[], saveImage=lambda *_a: None)     # a view without animations
+        self.assertEqual(self.capture_with(plain), (True, ""))
+        self.assertEqual(self.capture_with(plain, blank=True), (False, views.BLANK_REASON))
+
     def test_get_view_tool_reports_the_reason_instead_of_a_picture(self):
         text, is_error = self.run_tool("get_view", {})
         self.assertTrue(is_error)

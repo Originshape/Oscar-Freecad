@@ -60,6 +60,10 @@
   After this update Oscar asks once for each service you already use.
 
 ### Fixed
+- **Pictures of the model are taken with the camera at rest**: FreeCAD turns the camera to a standard view in an animation
+  of about half a second, and Oscar took its picture during it. The first try was then often blank and the second could
+  show the model from an angle on the way there, or be blank too ("no screenshot: blank frame"). The animation is now off
+  while Oscar takes a picture, and back afterwards.
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn
   rebuilds an imported STL/OBJ into a solid body, the mesh it traced over is hidden at the end of the
   turn (the body is the deliverable; the mesh stays in the tree as a reference and the saved model

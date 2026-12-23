@@ -16,6 +16,10 @@ the view would fight whoever is navigating it and the zoom would be fit
 to a half-built model. The end-of-turn fit (panel) frames the finished
 model once, in the user's own orientation.
 
+A picture shows the view it is named after. FreeCAD turns the camera to a standard view in an animation of about half
+a second, and a picture taken meanwhile shows an angle on the way there, often with the model outside the frame. So the
+view's animation is off while a capture runs.
+
 Two rules keep a picture honest. A console session has no 3D view: ``FreeCADGui`` then has no
 ``getDocument`` / ``ActiveDocument`` (AttributeError, not None), so everything is gated on
 ``App.GuiUp`` first and reports "no 3D view (headless session)". And a blank frame is never
@@ -75,6 +79,19 @@ def orient(view, orientation: str) -> None:
     command = ORIENTATIONS.get(orientation)
     if command:
         Gui.runCommand(command)
+
+
+def _hold_animation(view) -> bool:
+    """Turn the view's camera animation off for a capture, and stop one that is running. True when it was on (then
+    ``view.setAnimationEnabled(True)`` belongs after the capture)."""
+    try:
+        if not view.isAnimationEnabled():
+            return False
+        view.setAnimationEnabled(False)
+        view.stopAnimating()
+        return True
+    except Exception:  # noqa: BLE001 - a view without it: the blank-frame retry is all there is
+        return False
 
 
 def _viewport_size(view) -> tuple[int, int]:
@@ -226,6 +243,7 @@ def capture_checked(
     hidden: list = []
     target_was_hidden = None  # the focus target's view object, if it started hidden
     doc = Gui.ActiveDocument.Document
+    animated = _hold_animation(view)
     try:
         orient(view, orientation)
         if focus:
@@ -272,6 +290,11 @@ def capture_checked(
                 App.Console.PrintWarning(
                     "Oscar: could not restore the user's camera after capture\n"
                 )
+        if animated:
+            try:
+                view.setAnimationEnabled(True)
+            except Exception:  # noqa: BLE001 - the view was closed meanwhile
+                pass
 
 
 def capture(

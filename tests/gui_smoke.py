@@ -606,8 +606,17 @@ def main():
         camera_before = _camera_state()
         proj = Project(os.path.join(tempfile.mkdtemp(prefix="oscar_smoke_project_"), "p"),
                        chat_id="20261002-000000-5a0e01", title="Smoke project")
+        from freecad.Oscar.cad import views as _views
+
+        tries, _is_blank = [], _views.is_blank_image
+        _views.is_blank_image = lambda path: tries.append(_is_blank(path)) or tries[-1]
+        animated = view.isAnimationEnabled()
         rel, note = proj.snapshot("SmokeDoc", "smoke snapshot", 1)
+        _views.is_blank_image = _is_blank
         check("project snapshot is a real picture", bool(rel), note)
+        # the camera was turned a moment ago: a picture taken while it still moves would be blank and need the retry
+        check("the first picture already shows the model", tries == [False], f"blank={tries}")
+        check("camera animation is as the user had it", view.isAnimationEnabled() == animated, f"was {animated}")
         if rel:
             image = _QtGui.QImage(proj.path(rel))
             colors = {image.pixel(x * image.width() // 16, y * image.height() // 12)
