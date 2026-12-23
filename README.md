@@ -258,14 +258,12 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
 - **What is sent to the AI provider:** your messages, the results of Oscar's tools and small images of the 3D view.
   With an OriginShape account this goes to OriginShape's server, which forwards it to the AI model. Use Ollama or LM
   Studio to keep everything on your computer.
-- **API keys** of your own providers are stored in plain text in `oscar_settings.json` in your FreeCAD user folder,
-  and in its backups next to it (`oscar_settings.json.bak`, and `oscar_settings.json.corrupt-*` after a damaged file
-  was replaced). They never leave your computer: signed in, the rest of your AI model settings syncs with your
-  OriginShape account ([above](#your-ai-model-settings-on-the-website)), never the keys or any part of them.
-- **Your OriginShape sign-in** is kept in the system keychain (macOS Keychain, Windows Credential Manager, the
-  Secret Service on Linux). Where none can be used, it is kept in `oscar_credentials.json` next to the settings file,
-  readable by your user account only, and Oscar tells you so once. **Sign out** revokes this computer's sign-in
-  (a personal API key is only removed from this computer: revoke it on the website).
+- **API keys** of your own providers and **your OriginShape sign-in** are kept in the system keychain (macOS Keychain,
+  Windows Credential Manager, the Secret Service on Linux). Where none can be used, they are kept in
+  `oscar_credentials.json` next to the settings file, readable by your user account only, and Oscar tells you so. A key
+  is sent only to its provider: signed in, the rest of your AI model settings syncs with your OriginShape account
+  ([above](#your-ai-model-settings-on-the-website)), never the keys or any part of them. **Sign out** revokes this
+  computer's sign-in (a personal OriginShape API key is only removed from this computer: revoke it on the website).
 - **Network access** (downloading a board's STEP model, reading a datasheet) is asked for first, once per turn or
   always for one tool and site. Saved permissions can be removed in **⚙ → Network permissions**.
 - **The daily update check** asks the OriginShape server for the latest version number, with nothing about you

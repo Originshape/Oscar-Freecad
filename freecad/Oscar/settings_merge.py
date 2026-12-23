@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .settings_wire import (ACCOUNT_PROVIDER, MAX_PROFILES, NAME_LIMIT, OVERRIDE_KEYS, PENDING_KEY, STATE_KEY,
-                            active_index, approval_for, ensure_approvals, ensure_ids, local_secrets, local_settings,
+                            active_index, approval_for, ensure_approvals, ensure_ids, has_key, local_secrets, local_settings,
                             masked_fields, normalise_remote,
                             pending_active, same_settings, set_active, syncable, unusable_reason, wire_profile)
 
@@ -307,8 +307,7 @@ def _usable_here(profile: dict, remote_has_key: bool) -> str:
     key is on another computer), or ``""``."""
     if unusable_reason(profile):
         return "confirm"
-    key = profile.get("api_key") if isinstance(profile.get("api_key"), str) else ""
-    if remote_has_key and not key.strip() and profile.get("provider") != ACCOUNT_PROVIDER:
+    if remote_has_key and not has_key(profile) and profile.get("provider") != ACCOUNT_PROVIDER:
         return "no_key"
     return ""
 

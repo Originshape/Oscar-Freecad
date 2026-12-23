@@ -44,7 +44,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402,F401
 
-from freecad.Oscar import attachments, chats, params  # noqa: E402
+from freecad.Oscar import attachments, chats, params, provider_keys  # noqa: E402
+from freecad.Oscar.auth import keystore  # noqa: E402
 from freecad.Oscar.params import Profile  # noqa: E402
 
 try:
@@ -551,9 +552,15 @@ class ChatsRobustnessTest(unittest.TestCase):
 
 
 class SettingsFileTest(_IsolatedSettings):
-    GOOD = {"profiles": [{"name": "Work", "provider": "anthropic",
-                          "api_key": "sk-REAL", "model": "m"}],
-            "active_profile": "Work", "prefs": {"BridgeAutoStart": True}}
+    REF = keystore.KEY_PREFIX + "5" * 32
+
+    @property
+    def GOOD(self):
+        """A settings file with one profile, and its key where it belongs: in the keychain."""
+        provider_keys.forget()
+        keystore.save_key(self.REF, "sk-REAL")
+        return {"profiles": [{"name": "Work", "provider": "anthropic", "key_ref": self.REF, "model": "m"}],
+                "active_profile": "Work", "prefs": {"BridgeAutoStart": True}}
 
     def _put(self, raw):
         with open(self.settings, "wb") as f:
@@ -597,8 +604,7 @@ class SettingsFileTest(_IsolatedSettings):
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits")
     def test_corrupt_backup_is_owner_only_like_the_live_file(self):
-        # the unparseable file still holds the API keys in clear text
-        self._put(json.dumps(self.GOOD).encode()[:-10])
+        raw = self._put(json.dumps(self.GOOD).encode()[:-10])
         previous = os.umask(0o022)      # the usual default: files come out 0644
         try:
             params.set_bool("PanelAutoOpen", False)
@@ -607,7 +613,7 @@ class SettingsFileTest(_IsolatedSettings):
         backups = self._backups()
         self.assertEqual(len(backups), 1, backups)
         with open(backups[0], "rb") as f:
-            self.assertIn(b"sk-REAL", f.read())
+            self.assertEqual(f.read(), raw)
         self.assertEqual(stat.S_IMODE(os.stat(backups[0]).st_mode) & 0o077, 0)
         self.assertEqual(stat.S_IMODE(os.stat(self.settings).st_mode) & 0o077, 0)
 
@@ -704,6 +710,7 @@ class SettingsWipeRaceTest(_IsolatedSettings):
     the file. Writers read strictly; the dialog learns when its profiles did not come from the file; a profile change
     keeps the previous file as ``.bak``."""
 
+    REF = SettingsFileTest.REF
     GOOD, _put, _bytes, _backups = SettingsFileTest.GOOD, SettingsFileTest._put, SettingsFileTest._bytes, SettingsFileTest._backups
 
     def _flaky(self, failures, partial=False):

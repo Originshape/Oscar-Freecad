@@ -61,6 +61,7 @@ from typing import Any, Generator
 import requests  # noqa: F401  (tests patch ``providers.requests.post``; the transport lives in provider_chat)
 
 from . import models as _models
+from . import profile_gate as _profile_gate
 from .provider_args import decode_tool_arguments  # noqa: F401  (public: shared by the three parsers)
 from .provider_chat import ChatLoop
 from .provider_reasoning import (
@@ -1245,11 +1246,9 @@ def make_provider(profile):
     if kind in COMING_SOON_KINDS:
         raise ProviderError(f"{COMING_SOON_KINDS[kind]} is coming soon and cannot be used yet. "
                             "Choose another provider in Oscar's settings (⚙).")
-    from .settings_wire import unusable_reason   # the one gate: an address the user hasn't approved here
-
-    reason = unusable_reason(profile)
-    if reason:
-        raise ProviderError(reason, code="endpoint_changed")
+    code, reason = _profile_gate.refusal(profile)
+    if code:
+        raise ProviderError(reason, code=code)
     if kind == "anthropic":
         return AnthropicProvider(profile)
     if kind == "originshape":

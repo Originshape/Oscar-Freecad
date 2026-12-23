@@ -15,10 +15,12 @@ The public API is unchanged from the parameter-backed version. Tests (and
 multi-instance setups) can point the store elsewhere with the
 OSCAR_AI_SETTINGS environment variable.
 
-API keys remain plain text in the user config dir; the settings dialog says
-so. Move to the OS keychain if that ever stops being acceptable. The
-OriginShape account's sign-in is never stored here (``freecad.Oscar.auth.keystore``):
-its profile (``account_profile()``) carries no key and no URL.
+API keys are not in the file: a profile holds the ``key_ref`` of its entry in the
+system keychain (``provider_keys``), and ``api_key`` is filled in when the profiles
+are read. A file from an older Oscar holds them in plain text: the first read of the
+profiles moves them, out of its copies (``.bak``, ``.corrupt-*``) and FreeCAD's user
+parameters too. The OriginShape account's sign-in is in the keychain as well
+(``freecad.Oscar.auth.keystore``): its profile (``account_profile()``) carries no key and no URL.
 
 Every profile has a stable ``id`` (``settings_wire.ensure_ids``: a file from before ids reads with ids derived from the
 names, the same on every read, kept by the next write). The active profile is ``active_profile_id`` plus its name in
@@ -45,6 +47,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from . import context_guard as _context_guard
 from . import fsretry as _fsretry
+from . import provider_keys as _keys
 from . import settings_merge as _merge
 from . import settings_wire as _sync
 from .auth import account as _auth_account
@@ -53,6 +56,9 @@ import FreeCAD
 
 _LOCK = threading.Lock()
 _MIGRATED = False
+_KEYS_MOVED: set[str] = set()   # settings files whose old copies were searched for keys in this session
+_MOVE_RETRY_S = 60.0            # keys that couldn't be moved to the keychain are tried again after this
+_move_failed_at: float | None = None
 
 # Provider presets shown in the settings dialog. "openai_compat" covers every
 # OpenAI-chat-completions endpoint: OpenAI itself, Ollama, OpenRouter, Groq,
@@ -353,6 +359,8 @@ class Profile:
     approved: dict | None = None
     # The website removed this profile; it has a key, so it stays (not synced) until the user removes or keeps it.
     removed_remotely: bool = False
+    # The keychain entry of ``api_key`` (``provider_keys``). With an empty ``api_key``: a key that couldn't be read.
+    key_ref: str = ""
 
     def __post_init__(self):
         # A hand-edited settings file must not be able to break the provider layer.
@@ -367,8 +375,16 @@ class Profile:
         elif not isinstance(self.approved, dict):
             self.approved = {}             # unreadable: not approved
         self.removed_remotely = self.removed_remotely is True
-        # Every provider key loaded from the settings file stays out of the model's context (context_guard).
+        # Every provider key stays out of the model's context (context_guard).
         _context_guard.remember(self.api_key)
+
+    def set_key(self, key: str) -> None:
+        """The user's edit of the API key. Emptying it removes it from the keychain with the next save; leaving a key
+        that could not be read as it is does not."""
+        key = key.strip()
+        if self.api_key and not key:
+            self.key_ref = ""
+        self.api_key = key
 
 
 def effective_limits(profile) -> tuple[float, int]:
@@ -523,6 +539,10 @@ def _backup_corrupt(path: str) -> None:
     understand (hand edit, truncation, another tool's file)."""
     with open(path, "rb") as f:
         raw = f.read()
+    try:
+        raw = _keys.redact(raw, save=True)   # this copy may be all that is left of a key: into the keychain with it
+    except _keys.KeyNotSaved:
+        pass                                 # kept as it is; the next session tries again (_move_plain_keys)
     stem = f"{path}.corrupt-"
     existing = sorted(glob.glob(glob.escape(stem) + "*"))
     for backup in existing:
@@ -537,8 +557,8 @@ def _backup_corrupt(path: str) -> None:
     while os.path.exists(target):
         suffix += 1
         target = f"{stem}{time.strftime('%Y%m%d%H%M%S')}-{suffix}"
-    # The copy can still hold API keys in clear text: owner-only like the
-    # live file (mkstemp makes that one 0600), not the umask default.
+    # It is a copy of the user's settings: owner-only like the live file
+    # (mkstemp makes that one 0600), not the umask default.
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                  | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as f:
@@ -552,16 +572,19 @@ def _backup_corrupt(path: str) -> None:
 
 
 def _backup_previous(path: str) -> None:
-    """Keep the file a write is about to replace as ``<name>.bak`` (owner-only, atomic), so the previous set of
-    profiles and API keys survives whatever replaced it."""
+    """Keep the file a write is about to replace as ``<name>.bak`` (owner-only, atomic, without keys), so the previous
+    set of profiles survives whatever replaced it."""
     with open(path, "rb") as f:
         raw = f.read()
-    directory = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".oscar_ai_", suffix=".bak.tmp")   # 0600 like the live file
+    _replace_bytes(path + _PREVIOUS_SUFFIX, _keys.redact(raw))
+
+
+def _replace_bytes(path: str, raw: bytes) -> None:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".oscar_ai_", suffix=".tmp")   # 0600
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
-        _fsretry.replace(tmp, path + _PREVIOUS_SUFFIX)
+        _fsretry.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -570,8 +593,8 @@ def _backup_previous(path: str) -> None:
         raise
 
 
-def _guard_existing(path: str, new_state: dict[str, Any]) -> None:
-    """Never destroy a settings file we could not make sense of.
+def _guard_existing(path: str, new_state: dict[str, Any]) -> set[str]:
+    """Never destroy a settings file we could not make sense of. Returns the key refs of the file being replaced.
 
     Content that is not valid settings JSON is copied aside before it is
     replaced; a file that exists but cannot be read (OSError) is not
@@ -583,20 +606,34 @@ def _guard_existing(path: str, new_state: dict[str, Any]) -> None:
         existing = _read_file_state(path)
     except ValueError:
         _backup_corrupt(path)
-        return
+        return set()
     if existing is None:
-        return
+        return set()
     if not _well_formed(existing):
         _backup_corrupt(path)
-    elif existing.get("profiles") != new_state.get("profiles"):
+        return set()   # the copy may be put back by hand: its keys stay
+    if existing.get("profiles") != new_state.get("profiles"):
         _backup_previous(path)
+    return _keys.refs(existing.get("profiles"))
 
 
 def _write_state(state: dict[str, Any]) -> None:
+    """Write ``state``, its keys to the keychain: new ones before the file, the ones it no longer uses removed after
+    it. Whatever fails (``KeyNotSaved`` is an ``OSError`` too), the file and the keys it uses stay as they were."""
     path = settings_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    profiles, made = _keys.detach(state["profiles"])
+    try:
+        before = _guard_existing(path, {**state, "profiles": profiles})
+        _replace_file(path, {**state, "profiles": profiles})
+    except BaseException:
+        _keys.discard(made)
+        raise
+    _keys.discard(before - _keys.refs(profiles))
+
+
+def _replace_file(path: str, state: dict[str, Any]) -> None:
     directory = os.path.dirname(path) or "."
-    os.makedirs(directory, exist_ok=True)
-    _guard_existing(path, state)
     # Atomic replace: a crash mid-write can never truncate the live file.
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".oscar_ai_", suffix=".tmp")
     try:
@@ -636,6 +673,55 @@ def _migrate_from_user_parameters(state: dict[str, Any]) -> None:
             )
     except Exception:
         pass  # migration is best-effort; defaults are fine
+
+
+def _move_plain_keys(profiles: list[dict]) -> None:
+    """Take the keys an older Oscar wrote in plain text out of the settings file (``profiles`` is what it holds), out of
+    the copies beside it, and out of FreeCAD's user parameters. When the keychain can't take them now, everything stays
+    as it is and a later read tries again."""
+    global _move_failed_at
+    path = settings_path()
+    on_main_thread = threading.current_thread() is threading.main_thread()   # FreeCAD's parameters are used only there
+    plain = _keys.in_plain_text(profiles)
+    if not plain and path in _KEYS_MOVED:
+        return
+    if _move_failed_at is not None and time.monotonic() - _move_failed_at < _MOVE_RETRY_S:
+        return
+    try:
+        if plain:
+            with _LOCK:
+                _write_state(_read_state(for_write=True))
+        for copy in [path + _PREVIOUS_SUFFIX, *glob.glob(glob.escape(path + ".corrupt-") + "*")]:
+            _redact_copy(copy, save=not copy.endswith(_PREVIOUS_SUFFIX))
+        if on_main_thread:
+            _redact_user_parameters()
+    except OSError as e:
+        _move_failed_at = time.monotonic()
+        FreeCAD.Console.PrintWarning(f"Oscar: API keys are still in plain text in its settings file ({e.strerror or e}).\n")
+        return
+    _move_failed_at = None
+    if on_main_thread:
+        _KEYS_MOVED.add(path)
+
+
+def _redact_copy(path: str, *, save: bool) -> None:
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return
+    clean = _keys.redact(raw, save=save)
+    if clean != raw:
+        _replace_bytes(path, clean)
+
+
+def _redact_user_parameters() -> None:
+    """The profiles of the parameter backend stay in FreeCAD's user.cfg after their import: without their keys."""
+    group = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Oscar")
+    raw = group.GetString("Profiles", "")
+    clean = _keys.redact(raw.encode("utf-8")).decode("utf-8")
+    if clean != raw:
+        group.SetString("Profiles", clean)
 
 
 # ---------------------------------------------------------------------------
@@ -780,8 +866,16 @@ def ensure_account_profile(*, activate: bool) -> str:
 
 
 def _load_checked() -> tuple[list[dict], bool, str | None]:
-    """``(stored profiles, from_file, active id)``, seeding the account profile into a file without profiles (see
-    ``load_profiles_checked``)."""
+    """``(stored profiles with their keys, from_file, active id)``, seeding the account profile into a file without
+    profiles (see ``load_profiles_checked``)."""
+    raw, from_file, active = _load_stored()
+    if from_file:
+        _move_plain_keys(raw)
+    _keys.attach(raw)   # outside _LOCK: asking the keychain can take a moment
+    return raw, from_file, active
+
+
+def _load_stored() -> tuple[list[dict], bool, str | None]:
     with _LOCK:
         state = _read_state()
     if state["profiles"]:
@@ -833,6 +927,7 @@ def save_profiles(profiles: list[Profile], *, active_id: str | None = None,
     (``active_pending``); otherwise that choice is followed once this computer can use it."""
     with _LOCK:
         state = _read_state(for_write=True)
+        _keys.attach(state["profiles"])
         current = state["profiles"][_sync.active_index(state)].get("id") if state["profiles"] else None
         new = [asdict(p) for p in profiles]
         if base is not None:   # all three as Profile dicts, so a field an older file lacks is not taken for an edit
@@ -856,9 +951,11 @@ def save_profiles(profiles: list[Profile], *, active_id: str | None = None,
 def update_state(mutate):
     """One locked, strict read-modify-write of the whole settings state, for ``settings_sync``: ``mutate(state)``
     changes the dict in place and returns ``(write, result)``; the file is written when ``write``. Returns ``result``.
-    Raises ``SettingsUnavailable`` (an ``OSError``) instead of working on a read that failed."""
+    The profiles have their ``api_key`` here; it goes to the keychain, never to the file. Raises ``SettingsUnavailable``
+    (an ``OSError``) instead of working on a read that failed."""
     with _LOCK:
         state = _read_state(for_write=True)
+        _keys.attach(state["profiles"])
         write, result = mutate(state)
         if write:
             _write_state(state)
@@ -892,6 +989,7 @@ def profile_by_id(profile_id: str) -> Profile | None:
     """The stored profile with this id (with its key), or None."""
     with _LOCK:
         raw = _read_state()["profiles"]
+    _keys.attach(raw)
     return next((p for p in _profiles_from(raw) if p.id == profile_id), None)
 
 
@@ -959,13 +1057,21 @@ def update_model_caps(key: str, mutate) -> None:
 
 
 def backup_state() -> str:
-    """Snapshot the settings file content as a json string."""
+    """The settings file as a json string, its keys included: for ``restore_state``, never for a file."""
     with _LOCK:
         path = settings_path()
         if not os.path.exists(path):
             return ""
         with open(path, "r", encoding="utf-8") as f:
-            return f.read()
+            blob = f.read()
+        try:
+            state = json.loads(blob)
+        except ValueError:
+            return blob
+        if not isinstance(state, dict) or not _well_formed(state):
+            return blob
+        _keys.attach(state.setdefault("profiles", []))
+        return json.dumps(state)
 
 
 def restore_state(blob: str) -> None:
@@ -978,12 +1084,16 @@ def restore_state(blob: str) -> None:
             except FileNotFoundError:
                 pass
             return
-        directory = os.path.dirname(path) or "."
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".oscar_ai_", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(blob)
-        _fsretry.replace(tmp, path)
+        try:
+            state = json.loads(blob)
+        except ValueError:
+            state = None
+        if isinstance(state, dict) and _well_formed(state):
+            state.setdefault("profiles", [])
+            _write_state(state)
+        else:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            _replace_bytes(path, blob.encode("utf-8"))
 
 
 # ---------------------------------------------------------------------------

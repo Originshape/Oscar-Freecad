@@ -37,6 +37,7 @@ import re
 import requests
 
 from . import models as _models
+from . import profile_gate as _profile_gate
 from .provider_transport import anthropic_base
 
 _USER_AGENT = "Oscar-FreeCAD"
@@ -264,9 +265,7 @@ _PROBES = {"openrouter": _probe_openrouter, "ollama": _probe_ollama, "lmstudio":
 def probe(profile, *, timeout: float = 8.0) -> dict:
     """The probe result for ``profile`` (see the module docstring); ``{}`` for a host without a probe or on failure."""
     try:
-        from .settings_wire import unusable_reason
-
-        if unusable_reason(profile):   # the one gate: an address the user hasn't approved here gets no request
+        if _profile_gate.refusal(profile)[0]:
             return {}
         probe_fn = _PROBES.get(_models.host_class(profile))
         if probe_fn is None or not getattr(profile, "model", ""):
@@ -299,10 +298,8 @@ def list_models(profile) -> tuple[list[str], str]:
     """
     if getattr(profile, "provider", "") == "originshape":
         return _originshape_models(), ""
-    from .settings_wire import unusable_reason
-
-    reason = unusable_reason(profile)   # the one gate: an address the user hasn't approved here gets no request
-    if reason:
+    code, reason = _profile_gate.refusal(profile)
+    if code:
         return [], reason
     try:
         if profile.provider == "anthropic":

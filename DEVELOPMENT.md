@@ -96,7 +96,8 @@ freecad/Oscar/
 ├── project*.py       the per-chat project folder: checkpoints, docs (NOTES.md, rebuild.py), export, replay, rewind
 ├── netguard.py       network permission gate and the audit hook for model-written scripts; codeguard.py: the
 │                     approval of model-written scripts (off by default); review_dialog.py: the window that shows one
-├── params.py         settings file, profiles (each with a stable id) and provider presets; settings_model.py /
+├── params.py         settings file, profiles (each with a stable id) and provider presets; provider_keys.py: their API
+│                     keys, in the keychain; profile_gate.py: whether a profile may be used now; settings_model.py /
 │                     settings_ui.py: the dialog and the AccountHub (the account state the panel and the dialog share)
 ├── settings_sync.py  the AI model settings synced with the account (pure): the Syncer, its thread and triggers, the
 │                     website's Test in FreeCAD; settings_wire.py (ids, the active profile, the gate, the wire format),
@@ -412,7 +413,10 @@ If the default root is not writable, Oscar falls back to `<FreeCAD user folder>/
 ## Settings, files and environment
 
 Settings live in `oscar_settings.json` in the FreeCAD user folder (atomic writes), never in FreeCAD's own
-parameters. Chats are stored in `<FreeCAD user folder>/Oscar/chats`. Its top-level keys: `profiles` (each with an `id`),
+parameters. API keys are not in it: a profile's `key_ref` names the entry of its key in the keychain (`provider_keys`,
+on top of `auth/keystore.py`), `params` fills `Profile.api_key` in when it reads the profiles and stores a changed key
+before it writes the file. A key that can't be read (a locked keychain) leaves `api_key` empty and `key_ref` set, and
+is never dropped for it: code that removes a key calls `Profile.set_key("")`. Chats are stored in `<FreeCAD user folder>/Oscar/chats`. Its top-level keys: `profiles` (each with an `id`),
 `active_profile` (a name) and `active_profile_id`, `prefs`, `model_caps`, `net_grants` and `ai_sync` (the snapshot of
 the last settings sync). Keep new keys additive: an older Oscar keeps top-level keys it doesn't know as they are and
 drops profile fields it doesn't know when it saves (ids are then found again by name, see
@@ -430,7 +434,7 @@ drops profile fields it doesn't know when it saves (ids are then found again by 
 | `OSCAR_API_URL` | the OriginShape server (wins over the account settings' Use a custom server switch and Server field, `OriginShapeCustomServer` / `OriginShapeServer`); plain `http://` only for loopback hosts. The app serves the API's paths too, so this is the app's address | `https://app.originshape.design` |
 | `OSCAR_UPDATE_CHECK` | `0` turns off the daily check for a newer Oscar (`updates.py`; also the `CheckForUpdates` setting, Settings → Tools & permissions → Updates) | on |
 | `OSCAR_SETTINGS_SYNC` | `0` keeps the AI model settings on this computer: no sync with the OriginShape account, and no Test in FreeCAD from the website (`settings_sync.py`) | on |
-| `OSCAR_CREDENTIAL_STORE` | where the OriginShape sign-in is kept: `auto` (the system keychain, else the credential file), `keychain`, `file` or `memory` (this process only) | `auto` |
+| `OSCAR_CREDENTIAL_STORE` | where the OriginShape sign-in and the providers' API keys are kept: `auto` (the system keychain, else the credential file), `keychain`, `file` or `memory` (this process only: with your real settings file, the keys in it are lost) | `auto` |
 | `OSCAR_CREDENTIAL_FILE` | the credential file (0600) | `oscar_credentials.json` next to the settings file |
 | `OSCAR_NET_AUDIT` | `0` disables the audit hook that blocks network calls from model-written scripts | `1` |
 | `OSCAR_DNS_PIN` | `0` disables pinning a checked host to its validated public addresses during a download | `1` |

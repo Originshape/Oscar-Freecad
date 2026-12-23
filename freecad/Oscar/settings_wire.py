@@ -342,6 +342,12 @@ def masked_fields(profile: dict, secrets: tuple[str, ...] = ()) -> list[str]:
     return found
 
 
+def has_key(profile: dict) -> bool:
+    """Whether this computer holds a key for the stored ``profile``, one the keychain can't give right now included."""
+    key = profile.get("api_key")
+    return isinstance(key, str) and bool(key.strip()) or bool(profile.get("key_ref"))
+
+
 def to_wire(profile: dict, secrets: tuple[str, ...] = ()) -> dict:
     """What OriginShape receives of a stored profile (a ``params.Profile`` as a dict): see the module docstring."""
     provider = _text(profile.get("provider"), 64)
@@ -357,7 +363,6 @@ def to_wire(profile: dict, secrets: tuple[str, ...] = ()) -> dict:
         model = _account_wire_model(model)
     name = " ".join(outgoing(_text(profile.get("name"), 4 * NAME_LIMIT), secrets).split())[:NAME_LIMIT] or "Profile"
     reasoning = profile.get("reasoning") if profile.get("reasoning") in REASONING_LEVELS else "auto"
-    api_key = profile.get("api_key")
     return {
         "id": profile.get("id"),
         "name": name,
@@ -367,7 +372,7 @@ def to_wire(profile: dict, secrets: tuple[str, ...] = ()) -> dict:
         "model": model[:MODEL_LIMIT],
         "reasoning": reasoning,
         "overrides": overrides_of(profile.get("caps_override")),
-        "has_key": isinstance(api_key, str) and bool(api_key.strip()),
+        "has_key": has_key(profile),
     }
 
 

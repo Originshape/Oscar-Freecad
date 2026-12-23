@@ -43,6 +43,11 @@
   can enlarge, with characters that can't be seen on screen written out. *Run all scripts this turn* is gone: each script
   is asked about. The workspace offers a script for approval only when it can show all of it, and `OSCAR_ALLOW_CODE=1`
   no longer skips the question while FreeCAD's window is open. The operations of a mesh repair are shown the same way.
+- **Your providers' API keys are in the system keychain** (macOS Keychain, Windows Credential Manager, the Secret Service
+  on Linux), like your OriginShape sign-in, and no longer in plain text in `oscar_settings.json`. Oscar moves the keys you
+  have when it first reads them, out of the settings file's copies and FreeCAD's user parameters too. Where no keychain
+  can be used they go to `oscar_credentials.json`, readable by your user account only, and Settings says so. An older
+  Oscar doesn't find them: after going back to one, enter the keys again.
 
 ### Fixed
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn

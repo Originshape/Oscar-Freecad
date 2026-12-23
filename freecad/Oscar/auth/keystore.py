@@ -1,7 +1,9 @@
-"""Where Oscar keeps the OriginShape sign-in between sessions: one entry per API URL.
+"""Where Oscar keeps its secrets between sessions: the OriginShape sign-in (one entry per API URL) and the API keys of
+the user's own providers (one entry per key, see ``provider_keys``).
 
-An entry holds only ``{"kind": "oauth", "refresh_token", "email"}`` or ``{"kind": "api_key", "api_key", "email"}``;
-access tokens live in memory only. ``OSCAR_CREDENTIAL_STORE`` picks the backend at call time:
+A sign-in holds only ``{"kind": "oauth", "refresh_token", "email"}`` or ``{"kind": "api_key", "api_key", "email"}``;
+access tokens live in memory only. A provider's key is ``{"kind": "provider_key", "key"}``. ``OSCAR_CREDENTIAL_STORE`` picks
+the backend at call time:
 
 * ``auto`` (default): the operating system's store; when it is missing or fails, the file below, with a one-time
   notice for the UI (``file_notice_pending()`` / ``acknowledge_file_notice()``). The file only ever holds the entry
@@ -19,7 +21,8 @@ Operating-system stores:
 * Linux Secret Service through ``secret-tool``, with the secret on stdin.
 
 They store the entry as one blob, ``osk1.`` + base64url(JSON), which needs no quoting anywhere. The service is
-"Oscar for FreeCAD" and the account ``originshape:`` + 12 hex digits of the API URL's SHA-256.
+"Oscar for FreeCAD" and the account ``originshape:`` + 12 hex digits of the API URL's SHA-256, or ``provider-key:`` +
+32 random hex digits (which say nothing about the provider or the key).
 
 The module is deliberately NOT called ``credentials.py``: the repository's ``.gitignore`` ignores ``credentials*``,
 so such a file would silently be left out of the release.
@@ -32,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -116,17 +120,60 @@ class StoredCredential:
         return f"StoredCredential(kind={self.kind!r}, email={self.email!r}, secret=<hidden>)"
 
 
+KEY_KIND = "provider_key"
+KEY_PREFIX = "provider-key:"
+_KEY_REF = re.compile(KEY_PREFIX + r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True, repr=False)
+class StoredKey:
+    """The API key of one of the user's own providers. Any text: a local server takes whatever its user made up."""
+
+    secret: str
+
+    def __post_init__(self) -> None:
+        _context_guard.remember(self.secret)
+
+    def to_dict(self) -> dict[str, str]:
+        return {"kind": KEY_KIND, "key": self.secret}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "StoredKey | None":
+        key = data.get("key") if isinstance(data, dict) and data.get("kind") == KEY_KIND else None
+        return cls(key) if isinstance(key, str) and key else None
+
+    def __repr__(self) -> str:
+        return "StoredKey(secret=<hidden>)"
+
+
+Entry = StoredCredential | StoredKey
+
+
+def _entry(data: Any) -> "Entry | None":
+    """The entry from its dict form, or None when it is damaged."""
+    return StoredKey.from_dict(data) or StoredCredential.from_dict(data)
+
+
+def new_key_ref() -> str:
+    """A new account for a provider's key."""
+    return KEY_PREFIX + secrets.token_hex(16)
+
+
+def is_key_ref(value: Any) -> bool:
+    return isinstance(value, str) and _KEY_REF.fullmatch(value) is not None
+
+
 def account_name(api_url: str) -> str:
     """The store's account for one API URL (``originshape:<12 hex>``), so the store's UI never shows the URL."""
     return "originshape:" + hashlib.sha256(api_url.encode("utf-8")).hexdigest()[:12]
 
 
-def encode_blob(cred: StoredCredential) -> str:
+def encode_blob(cred: Entry) -> str:
     raw = json.dumps(cred.to_dict(), separators=(",", ":"), ensure_ascii=True).encode("ascii")
     return BLOB_PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def decode_blob(text: Any) -> StoredCredential | None:
+def decode_blob(text: Any) -> "Entry | None":
     """The entry of a blob, or None for anything else (never raises)."""
     if not isinstance(text, str):
         return None
@@ -138,7 +185,7 @@ def decode_blob(text: Any) -> StoredCredential | None:
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
     except (binascii.Error, ValueError):
         return None
-    return StoredCredential.from_dict(data)
+    return _entry(data)
 
 
 # -- backends ---------------------------------------------------------------------------------------------
@@ -152,28 +199,28 @@ class Backend:
     def available(self) -> bool:
         return True
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         raise NotImplementedError
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         raise NotImplementedError
 
     def delete(self, account: str) -> None:
         raise NotImplementedError
 
 
-_MEMORY: dict[str, StoredCredential] = {}
+_MEMORY: "dict[str, Entry]" = {}
 _MEMORY_LOCK = threading.Lock()
 
 
 class MemoryBackend(Backend):
     name = "memory"
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         with _MEMORY_LOCK:
             return _MEMORY.get(account)
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         with _MEMORY_LOCK:
             _MEMORY[account] = cred
 
@@ -226,7 +273,7 @@ class MacKeychainBackend(Backend):
             raise KeystoreUnavailable(f"The macOS keychain could not be used ({failure}).")
         return proc.returncode, proc.stdout or "", proc.stderr or ""
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         rc, out, err = self._security(f"find-generic-password -a {_quoted(account)} -s {_quoted(SERVICE)} -w")
         if rc == 0:
             for line in out.splitlines():
@@ -238,7 +285,7 @@ class MacKeychainBackend(Backend):
             return None
         raise KeystoreError(f"The macOS keychain could not read the sign-in (security exit status {rc}).")
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         rc, _out, _err = self._security(f"add-generic-password -U -a {_quoted(account)} -s {_quoted(SERVICE)} "
                                         f"-l {_quoted(SERVICE)} -w {_quoted(encode_blob(cred))}")
         if rc != 0:
@@ -328,7 +375,7 @@ class WindowsCredentialBackend(Backend):
     def _target(account: str) -> str:
         return f"{SERVICE}/{account}"
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         import ctypes
 
         api = self._api()
@@ -346,7 +393,7 @@ class WindowsCredentialBackend(Backend):
             api.CredFree(handle)
         return decode_blob(data.decode("ascii", "replace"))
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         import ctypes
 
         api = self._api()
@@ -407,7 +454,7 @@ class SecretToolBackend(Backend):
     def _attributes(account: str) -> list[str]:
         return ["service", SERVICE, "account", account]
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         rc, out, err = self._secret_tool(["lookup", *self._attributes(account)])
         if rc == 0:
             return decode_blob(out)
@@ -415,7 +462,7 @@ class SecretToolBackend(Backend):
             return None   # exit status 1 and no message: there is no such entry
         raise KeystoreUnavailable("The Secret Service is not available (is a keyring running?).")
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         rc, _out, _err = self._secret_tool(["store", "--label", SERVICE, *self._attributes(account)],
                                            stdin=encode_blob(cred))
         if rc != 0:
@@ -504,15 +551,15 @@ class FileBackend(Backend):
         if failure:
             raise KeystoreError(f"The credential file could not be written ({failure}).")
 
-    def read(self, account: str) -> StoredCredential | None:
+    def read(self, account: str) -> "Entry | None":
         with _FILE_LOCK:
             try:
                 state, _damaged = self.load_state()
             except KeystoreUnavailable:   # no settings folder: nothing can have been stored there
                 return None
-        return StoredCredential.from_dict(state["entries"].get(account))
+        return _entry(state["entries"].get(account))
 
-    def write(self, account: str, cred: StoredCredential) -> None:
+    def write(self, account: str, cred: Entry) -> None:
         with _FILE_LOCK:
             state, _damaged = self.load_state()
             state["entries"][account] = cred.to_dict()
@@ -576,7 +623,18 @@ def backend_name() -> str:
 
 def load(api_url: str) -> StoredCredential | None:
     """The stored sign-in of ``api_url`` (a normalised API URL), or None."""
-    account = account_name(api_url)
+    cred = _load(account_name(api_url))
+    return cred if isinstance(cred, StoredCredential) else None
+
+
+def load_key(ref: str) -> str:
+    """The provider key stored as ``ref``, or ``""`` when it could not be read: a keychain that is locked can look the
+    same as one without the entry, so ``""`` never means that the key is gone."""
+    entry = _load(ref)
+    return entry.secret if isinstance(entry, StoredKey) else ""
+
+
+def _load(account: str) -> "Entry | None":
     current = mode()
     if current == "memory":
         return MemoryBackend().read(account)
@@ -609,7 +667,15 @@ def load(api_url: str) -> StoredCredential | None:
 def save(api_url: str, cred: StoredCredential) -> str:
     """Store ``cred`` for ``api_url``; returns the name of the backend that holds it. Raises ``KeystoreError`` when
     no backend allowed by the mode could store it."""
-    account = account_name(api_url)
+    return _save(account_name(api_url), cred)
+
+
+def save_key(ref: str, key: str) -> str:
+    """Store a provider's ``key`` as ``ref`` (``new_key_ref``); as ``save``."""
+    return _save(ref, StoredKey(key))
+
+
+def _save(account: str, cred: Entry) -> str:
     current = mode()
     if current == "memory":
         MemoryBackend().write(account, cred)
@@ -645,7 +711,15 @@ def save(api_url: str, cred: StoredCredential) -> str:
 def delete(api_url: str) -> None:
     """Remove the stored sign-in of ``api_url`` from every store the mode allows (missing entries are fine).
     In ``auto`` mode failures are logged, not raised: the in-memory sign-out has already happened."""
-    account = account_name(api_url)
+    _remove(account_name(api_url))
+
+
+def delete_key(ref: str) -> None:
+    """Remove the provider key stored as ``ref``; as ``delete``."""
+    _remove(ref)
+
+
+def _remove(account: str) -> None:
     current = mode()
     if current == "memory":
         MemoryBackend().delete(account)
@@ -764,7 +838,17 @@ def file_notice_pending() -> bool:
             state, _damaged = FileBackend().load_state()
     except KeystoreError:
         return False
-    return bool(state["entries"]) and not state.get("notice_shown")
+    return any(not is_key_ref(account) for account in state["entries"]) and not state.get("notice_shown")
+
+
+def keys_in_file() -> bool:
+    """Whether a provider key had to be kept in the credential file (``auto`` mode, the system's store failed)."""
+    try:
+        with _FILE_LOCK:
+            state, _damaged = FileBackend().load_state()
+    except KeystoreError:
+        return False
+    return any(is_key_ref(account) for account in state["entries"])
 
 
 def file_notice_text() -> str:

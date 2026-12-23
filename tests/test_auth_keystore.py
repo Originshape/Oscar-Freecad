@@ -649,6 +649,14 @@ class RealKeychainTest(unittest.TestCase):
         self.assertIsNone(backend.read(account))
         backend.delete(account)
 
+    def test_a_provider_key_in_the_login_keychain(self):
+        backend, ref = keystore.MacKeychainBackend(), keystore.new_key_ref()
+        self.addCleanup(backend.delete, ref)
+        for key in (_secret("sk-ant-test-"), 'odd "key" \\ $HOME ü 日本 \' x'):
+            backend.write(ref, keystore.StoredKey(key))
+            self.assertEqual(backend.read(ref).secret, key)
+        backend.delete(ref)
+        self.assertIsNone(backend.read(ref))
 
 
 class RefreshLockTest(unittest.TestCase):

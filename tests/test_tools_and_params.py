@@ -175,7 +175,9 @@ class ParamsTest(unittest.TestCase):
         ])
         with open(params.settings_path(), "r", encoding="utf-8") as f:
             on_disk = f.read()
-        self.assertIn("sk-ant-test-123", on_disk)
+        self.assertIn('"keyed"', on_disk)
+        self.assertNotIn("sk-ant-test-123", on_disk)      # the key is in the keychain
+        self.assertEqual(params.load_profiles()[0].api_key, "sk-ant-test-123")
 
     def test_backup_and_restore_state(self):
         from freecad.Oscar import params

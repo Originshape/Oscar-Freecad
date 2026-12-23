@@ -34,6 +34,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from . import keyguard as _keyguard
+from . import profile_gate as _profile_gate
 from .auth.transport import AuthError, AuthUnavailable, SignedOut, api_error, error_details, safe_text
 # Re-exported: the names params, settings_ui, panel, providers, provider_probe, connect_gui and the tests use.
 from .settings_merge import (DERIVED_FIELDS, Entry, Merged, Plan, adopt_remote_ids, apply_merge,  # noqa: F401
@@ -466,6 +467,10 @@ def run_profile_test(profile_id: str, *, store: Any = None, run: Callable[..., A
     if unusable_reason(profile):   # created or redirected on the website: nothing is sent until confirmed here
         _log("ai_settings_test", outcome="needs_confirmation")
         return False, NEEDS_CONFIRMATION_TEXT, dict(_NO_CHECKS)
+    code, reason = _profile_gate.refusal(profile)
+    if code:
+        _log("ai_settings_test", outcome=code)
+        return False, reason, dict(_NO_CHECKS)
     if run is None:
         from .provider_check import run_connection_test as run
     deadline = time.monotonic() + timeout

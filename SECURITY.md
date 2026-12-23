@@ -24,9 +24,12 @@ What Oscar can do on your machine, and how it is limited:
   LM Studio or another local endpoint to keep everything on your machine. Once a day Oscar also asks the OriginShape
   server for the latest Oscar version number (`GET /v1/plugin`, nothing about you is sent); Settings > Updates, or
   `OSCAR_UPDATE_CHECK=0`, turns that off.
-- **API keys** of your own providers are stored in plain text in Oscar's settings file (`oscar_settings.json` in your
-  FreeCAD user folder) and in its backups next to it (`oscar_settings.json.bak`, and `oscar_settings.json.corrupt-*`
-  after a damaged file was replaced). They are entered, stored and used only on this computer: OriginShape never
+- **API keys** of your own providers are kept in the system keychain (macOS Keychain, Windows Credential Manager, the
+  Secret Service on Linux), else in `oscar_credentials.json` next to the settings file, readable by your user account
+  only; Settings says which. Oscar's settings file (`oscar_settings.json`) holds a random reference to each key and never
+  the key. The first start after an update moves the keys of an older version out of that file, out of its copies
+  (`.bak`, `.corrupt-*`) and out of FreeCAD's own user parameters. Copies you or a backup program made still hold them:
+  replace a key you want to be sure of. Keys are entered, stored and used only on this computer: OriginShape never
   receives a key, a part of one or a hash of one.
 - **AI model settings sync with your OriginShape account** while you are signed in with OriginShape (not with a
   personal API key; `OSCAR_SETTINGS_SYNC=0` turns it off). What is sent, for each provider profile: its id, name,

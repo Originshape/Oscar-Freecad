@@ -407,8 +407,8 @@ class ModelChoiceTest(_DialogCase):
     def test_the_key_note_says_where_each_secret_lives(self):
         d = self.dialog()
         note = d.findChild(QtWidgets.QLabel, "oscarKeyStorageNote").text()
-        self.assertIn("settings file on this computer", note)
-        self.assertIn("keychain", note)
+        self.assertIn("Your API keys are kept in the system keychain.", note)
+        self.assertNotIn("settings file", note)
         self.assertNotIn("plain text", note)
 
 

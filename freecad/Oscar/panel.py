@@ -68,6 +68,8 @@ from . import attachments as _attach
 from . import consent_gui, panel_chats, paths
 from . import panel_theme as _theme
 from . import params as _params
+from . import profile_gate as _profile_gate
+from . import provider_keys as _provider_keys
 from . import settings_sync as _settings_sync
 from . import settings_ui
 from .agent import AgentWorker
@@ -1062,7 +1064,8 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
 
     def _send_blocker(self, profile) -> str:
         """Why a send must not start a turn, from LOCAL facts only (no network): ``no_profile``, ``endpoint`` (a sync
-        made the profile or changed its provider or base URL, and the user hasn't confirmed it yet), ``no_key``, ``server``
+        made the profile or changed its provider or base URL, and the user hasn't confirmed it yet), ``key`` (its key
+        could not be read from the keychain), ``no_key``, ``server``
         (the configured OriginShape server is refused), ``signed_out``, ``waitlisted``, ``outdated`` (this Oscar is
         older than the server's minimum version), ``consent`` (the account has not accepted OriginShape's current
         Terms: never for another provider); ``""`` lets the turn go. The
@@ -1070,8 +1073,9 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         some), and a sign-in that is not known yet (the OS keychain is still being read) is left to the turn."""
         if profile is None:
             return "no_profile"
-        if _settings_sync.unusable_reason(profile):   # made or redirected on the website: its address is confirmed first
-            return "endpoint"
+        code = _profile_gate.refusal(profile)[0]
+        if code:
+            return {"endpoint_changed": "endpoint", "key_unreadable": "key"}.get(code, code)
         if not _params.is_account_profile(profile):
             if not profile.api_key and profile.provider == "anthropic":
                 return "no_key"
@@ -1102,8 +1106,8 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         if blocker == "no_profile":
             self._append(Block.ERROR, "No chat profile is configured — open ⚙ settings and add one.")
             self._render()
-        elif blocker == "endpoint":
-            self._append(Block.ERROR, _settings_sync.unusable_reason(_params.active_profile()))
+        elif blocker in ("endpoint", "key"):
+            self._append(Block.ERROR, _profile_gate.refusal(_params.active_profile())[1])
             self._render()
         elif blocker == "server":
             problem = self._account_state().get("error") or "The OriginShape server URL cannot be used."
@@ -1504,6 +1508,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             return
         # The latest AI model settings first, for the user's turns and the workspace's alike: a pull older than a
         # minute is renewed, waited for up to two seconds (then the turn goes on with what is here).
+        _provider_keys.retry()   # unlocked the keychain meanwhile?
         _settings_sync.pull_before_turn()
         if workspace is not None:
             text, pending, profile = workspace.text.strip(), list(workspace.attachments), workspace.profile

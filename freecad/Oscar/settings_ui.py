@@ -100,6 +100,7 @@ from . import __version__
 from . import codeguard as _codeguard
 from . import connect as _connect
 from . import params as _params
+from . import provider_keys as _provider_keys
 from . import settings_model as _model
 from . import settings_sync as _settings_sync
 from . import updates as _updates
@@ -121,6 +122,8 @@ from .params import Profile
 OFFER_API_KEY_SIGNIN = False
 ACCOUNT_REFRESH_AGE_S = 60.0       # a snapshot older than this is fetched again by the next refresh
 SIGN_IN_TIMEOUT_S = 600.0          # how long a browser sign-in waits: the server keeps the request 10 minutes
+_KEY_PLACEHOLDER = "Paste your provider's API key"
+_KEY_UNREADABLE = "Saved, but the keychain can't be read now"
 _ACCOUNT_JOBS = ("account_signin", "account_code", "account_poll", "account_key", "account_signout")
 
 class _Mailbox:
@@ -1373,7 +1376,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.key_edit = QtWidgets.QLineEdit()
         self.key_edit.setObjectName("oscarProfileKey")
         self.key_edit.setEchoMode(QtWidgets.QLineEdit.Password)
-        self.key_edit.setPlaceholderText("Paste your provider's API key")
+        self.key_edit.setPlaceholderText(_KEY_PLACEHOLDER)
         form.addRow("API key", self.key_edit)
         # What a sync left for the user to decide about this profile: an address to confirm (made or redirected on the
         # website), or a removal on the website to follow or not.
@@ -1446,10 +1449,9 @@ class SettingsDialog(QtWidgets.QDialog):
         right.addStretch(1)                      # the rows stay together at the top, whatever the list's height
         columns.addLayout(right, 1)
 
-        note = self._hint("Your provider's API key is saved in Oscar's settings file on this computer, readable only "
-                          "by your user account; use a key you can revoke. It never leaves this computer: signed in, "
-                          "the profile's other settings (not its key or notes) sync with your OriginShape account. Your "
-                          "OriginShape sign-in is kept separately, in the system keychain.", "oscarKeyStorageNote")
+        note = self._hint(f"{_provider_keys.storage_note()} Use a key you can revoke. Oscar sends it only to its "
+                          "provider: signed in, the profile's other settings (not its key or notes) sync with your "
+                          "OriginShape account.", "oscarKeyStorageNote")
         outer.addWidget(note)
         return self.byok_box
 
@@ -2422,9 +2424,10 @@ class SettingsDialog(QtWidgets.QDialog):
         profile.temperature = float(self.temp_spin.value())
         profile.max_tokens = int(self.max_tokens_spin.value())
         _model.apply_advanced(profile, self._advanced_values())
-        profile.api_key = self.key_edit.text().strip()   # a key approves nothing: only an edited address does
+        profile.set_key(self.key_edit.text())   # a key approves nothing: only an edited address does
         if preset.get("account"):     # never: the account's preset is not offered here; kept as a guard
-            profile.base_url, profile.api_key = "", ""
+            profile.base_url = ""
+            profile.set_key("")
         if _settings_sync.endpoint_of(profile) != before:   # the user edited the provider or base URL: approved
             profile.approved = _settings_sync.approval_for(profile)
 
@@ -2446,6 +2449,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.name_edit.setText(profile.name)
         self.base_edit.setText(profile.base_url)
         self.key_edit.setText(profile.api_key)
+        self.key_edit.setPlaceholderText(_KEY_UNREADABLE if _provider_keys.unreadable(profile) else _KEY_PLACEHOLDER)
         self.model_combo.clear()
         if profile.model:
             self.model_combo.addItem(profile.model)
