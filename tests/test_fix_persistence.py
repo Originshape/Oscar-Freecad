@@ -591,15 +591,15 @@ class SettingsFileTest(_IsolatedSettings):
 
     def test_truncated_file_is_backed_up_before_the_defaults_replace_it(self):
         raw = self._put(json.dumps(self.GOOD).encode()[:-10])
-        profiles = params.load_profiles()
-        self.assertEqual([(p.name, p.provider) for p in profiles], [("OriginShape", "originshape")])   # the new-install seed
+        self.assertEqual(params.load_profiles(), [])
+        params.set_bool("PanelAutoOpen", True)
         backups = self._backups()
         self.assertEqual(len(backups), 1, backups)
         with open(backups[0], "rb") as f:
             self.assertEqual(f.read(), raw)
         # and the live file is valid again
-        self.assertEqual(params.load_profiles()[0].name, "OriginShape")
-        self.assertEqual(params.active_profile_name(), "OriginShape")
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertTrue(params.get_bool("PanelAutoOpen"))
         self.assertEqual(len(self._backups()), 1)
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits")
@@ -641,7 +641,7 @@ class SettingsFileTest(_IsolatedSettings):
                 params.get_string("x", "d")
                 params.active_profile_name()
                 params.active_profile()
-                self.assertGreaterEqual(len(params.load_profiles()), 1)
+                self.assertIsInstance(params.load_profiles(), list)
 
     def test_wrong_shaped_file_keeps_what_is_valid_and_is_backed_up(self):
         raw = self._put(json.dumps({"profiles": self.GOOD["profiles"],
@@ -668,8 +668,7 @@ class SettingsFileTest(_IsolatedSettings):
 
         with mock.patch.object(params, "open", flaky_open, create=True), \
                 mock.patch("time.sleep", lambda s: None):
-            profiles = params.load_profiles()
-            self.assertGreaterEqual(len(profiles), 1)  # an in-memory seed
+            self.assertEqual(params.load_profiles_checked(), ([], False))
             with self.assertRaises(OSError):
                 params.set_bool("PanelAutoOpen", False)
             self.assertFalse(params.get_bool("BridgeAutoStart", True))  # the addon default is off
@@ -781,16 +780,12 @@ class SettingsWipeRaceTest(_IsolatedSettings):
                 mock.patch("time.sleep", lambda s: None):
             profiles, from_file = params.load_profiles_checked()
         self.assertFalse(from_file)
-        self.assertEqual([p.provider for p in profiles], ["originshape"])     # an in-memory starter only
+        self.assertEqual(profiles, [])
         self.assertEqual(params.load_profiles_checked(), (params.load_profiles(), True))
 
-    def test_a_missing_file_is_seeded_once_and_reads_as_from_file(self):
-        profiles, from_file = params.load_profiles_checked()
-        self.assertTrue(from_file)
-        self.assertEqual([(p.name, p.provider, p.base_url, p.api_key) for p in profiles],
-                         [("OriginShape", "originshape", "", "")])
-        self.assertTrue(os.path.exists(self.settings))
-        self.assertEqual(params.load_profiles_checked(), (profiles, True))
+    def test_a_missing_file_reads_as_no_profiles_and_can_be_saved(self):
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertFalse(os.path.exists(self.settings))
 
     def test_migration_runs_only_for_a_missing_file(self):
         raw = self._put(json.dumps(self.GOOD).encode())

@@ -218,6 +218,12 @@ class MovingOldKeysTest(_Settings):
         self.assertIn(b'"key_ref": "provider-key:', self.raw(backup))
         self.assertEqual(list(self.entries().values()), [KEY])
 
+    def test_a_damaged_file_loses_its_keys_without_a_write(self):
+        self.put(json.dumps({"profiles": [OLD]}).encode()[:-3])
+        self.assertEqual(params.load_profiles(), [])
+        self.assertNoKeyOnDisk()
+        self.assertEqual(list(self.entries().values()), [KEY])
+
     def test_freecads_own_parameters_lose_theirs(self):
         group = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Oscar")
         before = group.GetString("Profiles", "")
@@ -333,6 +339,25 @@ class FailureTest(_Settings):
         profiles[0].set_key(OTHER)
         params.save_profiles(profiles)
         self.assertEqual(list(self.entries().values()), [OTHER])
+
+
+class NoServiceTest(unittest.TestCase):
+    """Oscar never fills in a provider or an address the user didn't choose."""
+
+    def test_a_profile_without_a_service_gets_no_request(self):
+        for profile in (Profile(name="A", provider="", base_url="", model=""),
+                        Profile(name="B", provider="openai_compat", base_url=" ", model="m", api_key=KEY)):
+            with self.subTest(profile.name), \
+                    mock.patch.object(provider_probe.requests, "get", side_effect=AssertionError("sent")):
+                code, text = profile_gate.refusal(profile)
+                self.assertEqual(code, "no_service")
+                self.assertIn(f"“{profile.name}”", text)
+                with self.assertRaises(providers.ProviderError):
+                    providers.make_provider(profile)
+                self.assertEqual(providers.list_models(profile), ([], text))
+                self.assertEqual(provider_probe.probe(profile), {})
+        self.assertEqual(profile_gate.refusal(Profile(name="C", provider="openai_compat", base_url="http://localhost:1/v1")),
+                         ("", ""))
 
 
 if __name__ == "__main__":

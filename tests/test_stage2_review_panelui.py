@@ -111,12 +111,13 @@ class SettingsRemoveTest(_SettingsCase):
         dialog._remove()
         self.assertEqual(dialog.profiles[1].model, "m-gamma-edited")
 
-    def test_the_last_remaining_profile_cannot_be_removed(self):
+    def test_the_last_remaining_profile_can_be_removed_too(self):
         dialog = self.dialog(profiles=_profiles()[:1])
-        with mock.patch.object(QtWidgets.QMessageBox, "information") as info:
-            dialog._remove()
-        self.assertEqual(len(dialog.profiles), 1)
-        info.assert_called_once()
+        dialog._remove()
+        self.assertEqual(dialog.profiles, [])
+        self.assertFalse(dialog.use_own_radio.isChecked() or dialog.use_account_radio.isChecked())
+        dialog._save()
+        self.assertEqual(_params.load_profiles(), [])
 
 
 class SettingsActiveProfileTest(_SettingsCase):

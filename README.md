@@ -92,6 +92,9 @@ The Oscar panel opens on the right.
 
 ## Connect an AI model
 
+Oscar starts without an AI service and sends nothing until you choose one: an OriginShape account, your own provider,
+or a local model that keeps everything on your computer.
+
 ### With an OriginShape account (no API key)
 
 Create an account at [app.originshape.design](https://app.originshape.design), then:

@@ -74,6 +74,7 @@ class PresetTest(unittest.TestCase):
         self.assertIs(params.preset_for("originshape", "http://hand.edited/v1"), params.ORIGINSHAPE_PRESET)
         self.assertEqual(params.preset_for("anthropic")["label"], "Anthropic (Claude)")
         self.assertEqual(params.preset_for("no_such_kind")["label"], "Custom (OpenAI-compatible)")
+        self.assertEqual(params.preset_for("openai_compat")["label"], "Custom (OpenAI-compatible)", "no vendor is guessed")
 
     def test_the_aliases_have_predefined_limits(self):
         self.assertEqual(params.MODEL_LIMITS[:2], [("origin1", 32000), ("oscar-", 32000)])
@@ -124,19 +125,21 @@ class PresetTest(unittest.TestCase):
 
 
 class SeedTest(_Settings):
-    def test_a_new_install_starts_on_the_account(self):
-        profiles = params.load_profiles()
-        self.assertEqual([(p.name, p.provider) for p in profiles], [("OriginShape", "originshape")])
-        self.assertEqual(params.active_profile_name(), "OriginShape")
-        self.assertTrue(params.is_account_profile(params.active_profile()))
-        seeded = self.stored()["profiles"][0]
-        self.assertEqual((seeded.get("key_ref"), seeded["base_url"], seeded["model"]), (None, "", "origin1"))
+    def test_a_new_install_has_no_ai_service(self):
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertIsNone(params.active_profile())
+        self.assertEqual((params.active_profile_name(), params.active_profile_id()), ("", ""))
+        self.assertFalse(os.path.exists(self.settings), "reading writes nothing")
 
-    def test_a_file_without_profiles_is_seeded_but_keeps_its_prefs(self):
-        self.put([])
-        params.load_profiles()
-        self.assertEqual([p["provider"] for p in self.stored()["profiles"]], ["originshape"])
-        self.assertEqual(self.stored()["prefs"], {"DockArea": 1})
+    def test_a_file_without_profiles_stays_without(self):
+        raw = self.put([])
+        self.assertEqual(params.load_profiles(), [])
+        self.assertIsNone(params.active_profile())
+        self.assertEqual(self.raw(), raw)
+
+    def test_signing_in_on_a_new_install_is_a_choice(self):
+        self.assertEqual(params.ensure_account_profile(activate=True), "OriginShape")
+        self.assertTrue(params.is_account_profile(params.active_profile()))
 
     def test_existing_users_keep_their_profiles_untouched(self):
         raw = self.put([NO_KEY, LOCAL], active="Local")

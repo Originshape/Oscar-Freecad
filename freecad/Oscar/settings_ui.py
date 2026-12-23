@@ -537,8 +537,8 @@ class SettingsDialog(QtWidgets.QDialog):
         self.setWindowTitle("Oscar — Settings")
         self.setMinimumSize(640, 500)
         self.resize(800, 700)
-        # ``_from_file`` is False when the settings file could not be read just now: the list is then an in-memory
-        # starter profile, and saving it would replace the user's profiles (``_save`` refuses). ``_base`` is what the
+        # ``_from_file`` is False when the settings file could not be read just now: the list is then empty,
+        # and saving it would replace the user's profiles (``_save`` refuses). ``_base`` is what the
         # file held for them: Save merges with what a sync wrote meanwhile (``params.save_profiles(base=...)``).
         self.profiles, self._from_file, self._base = _params.load_profiles_for_edit()
         # The ACTIVE profile object: a rename in the dialog must not change which profile is active
@@ -1360,6 +1360,7 @@ class SettingsDialog(QtWidgets.QDialog):
         # account is the radio button above).
         self.preset_combo = QtWidgets.QComboBox()
         self.preset_combo.setObjectName("oscarProfileProvider")
+        self.preset_combo.setPlaceholderText("Choose a provider…")     # shown until the user picks one (index -1)
         for index, preset in enumerate(_params.PROVIDER_PRESETS):
             if not preset.get("account"):
                 self.preset_combo.addItem(preset["label"], index)
@@ -1481,8 +1482,8 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _choose(self, account: bool) -> None:
         """The user picked "OriginShape account" or "Your own provider": that becomes the profile Save makes active.
-        The account profile is added when there is none; an own provider without any profile starts a blank one from
-        Anthropic (dropped again if the account is chosen before it got a key)."""
+        The account profile is added when there is none; an own provider without any profile starts a blank one, whose
+        provider the user picks (dropped again if the account is chosen before it got a key)."""
         self._stash_editor()
         shown = self._editor_profile
         if account:
@@ -1523,13 +1524,18 @@ class SettingsDialog(QtWidgets.QDialog):
             self._refresh_choice()
 
     def _refresh_choice(self) -> None:
-        """The AI model tab from the data: which choice is on, the profile in use, the account's model."""
+        """The AI model tab from the data: which choice is on (none without a profile), the profile in use, the
+        account's model."""
         active = self._shown_active()
         account = _params.is_account_profile(active)
-        (self.use_account_radio if account else self.use_own_radio).setChecked(True)
+        own = active is not None and not account
+        self._mode_group.setExclusive(False)       # an exclusive group can't be left without a choice
+        self.use_account_radio.setChecked(account)
+        self.use_own_radio.setChecked(own)
+        self._mode_group.setExclusive(True)
         self.account_details.setVisible(account)
-        self.own_details.setVisible(not account)
-        self.byok_box.setVisible(not account)
+        self.own_details.setVisible(own)
+        self.byok_box.setVisible(own)
         self.own_active_combo.blockSignals(True)
         try:
             self.own_active_combo.clear()
@@ -2375,7 +2381,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self._apply_predefined()
         self._refresh_effective()
 
-    def _select_preset(self, preset: dict) -> None:
+    def _select_preset(self, preset: dict | None) -> None:
+        if preset is None:
+            self.preset_combo.setCurrentIndex(-1)     # "Choose a provider…"
+            return
         for i in range(self.preset_combo.count()):
             data = self.preset_combo.itemData(i)
             if isinstance(data, int) and 0 <= data < len(_params.PROVIDER_PRESETS) \
@@ -2455,7 +2464,7 @@ class SettingsDialog(QtWidgets.QDialog):
             self.model_combo.addItem(profile.model)
             self.model_combo.setCurrentIndex(0)
         # picked by base URL (several presets share the openai_compat provider)
-        self._select_preset(_params.preset_for(profile.provider, profile.base_url))
+        self._select_preset(_params.preset_for(profile.provider, profile.base_url) if profile.provider else None)
         self._loading = False
         self._load_advanced(profile)
         self._apply_predefined()
@@ -2535,18 +2544,8 @@ class SettingsDialog(QtWidgets.QDialog):
     # -- add / duplicate / remove ----------------------------------------------
 
     def _new_profile(self) -> Profile:
-        """A new own-provider profile from the preset shown (Anthropic when there is none)."""
-        preset = self._preset()
-        if not preset or preset.get("account"):
-            preset = _params.preset_for("anthropic")
-        return Profile(
-            name=self._unique_name(f"Profile {len(self.profiles) + 1}"),
-            provider=preset["provider"],
-            base_url=preset["base_url"],
-            model=preset["default_model"],
-            temperature=preset.get("temperature", 0.2),
-            max_tokens=preset.get("max_tokens", 8192),
-        )
+        """A new own-provider profile without a provider: the user picks it."""
+        return Profile(name=self._unique_name(f"Profile {len(self.profiles) + 1}"), provider="", base_url="", model="")
 
     def _add(self):
         self._stash_editor()
@@ -2569,12 +2568,13 @@ class SettingsDialog(QtWidgets.QDialog):
         row = self.list.currentRow()
         if not (0 <= row < len(self._rows)):
             return
-        if len(self.profiles) <= 1:
-            QtWidgets.QMessageBox.information(
-                self, "Oscar", "Keep at least one profile."
-            )
-            return
         profile = self._rows[row]
+        self._drop(profile)
+        own = self._own_profiles()
+        self._reload_list(select_profile=own[min(row, len(own) - 1)] if own else None)
+
+    def _drop(self, profile: Profile) -> None:
+        """Take ``profile`` out of the list (Save removes it from the file)."""
         # By identity: list.remove() compares by value and would take the first profile that merely EQUALS the
         # selected one.
         del self.profiles[self._index_of(profile)]
@@ -2586,9 +2586,7 @@ class SettingsDialog(QtWidgets.QDialog):
         if self._starter is profile:
             self._starter = None
         if self._active is profile:            # the first profile takes over, as Save always did
-            self._active = self.profiles[0]
-        own = self._own_profiles()
-        self._reload_list(select_profile=own[min(row, len(own) - 1)] if own else None)
+            self._active = self.profiles[0] if self.profiles else None
 
     # -- model listing -----------------------------------------------------------
 
@@ -2601,6 +2599,8 @@ class SettingsDialog(QtWidgets.QDialog):
         self._stash_editor()
         profile = self._selected()
         if profile is None:
+            return
+        if self._no_provider_yet(profile):
             return
         if not profile.base_url:
             self.test_label.setText("✗ Set the Base URL first, then load models.")
@@ -2660,7 +2660,7 @@ class SettingsDialog(QtWidgets.QDialog):
         else:
             self._stash_editor()
             profile = self._selected()
-        if profile is None:
+        if profile is None or self._no_provider_yet(profile):
             return
         self._test_account = account
         self._test_says(account, "Testing…")
@@ -2673,6 +2673,12 @@ class SettingsDialog(QtWidgets.QDialog):
 
         button = self.account_test_btn if account else self.test_btn
         self._start_job("test", work, self._test_finished, button=button, busy_text="Cancel test")
+
+    def _no_provider_yet(self, profile: Profile) -> bool:
+        if profile.provider:
+            return False
+        self.test_label.setText("✗ Choose a provider first.")
+        return True
 
     def _test_says(self, account: bool, text: str) -> None:
         if account:
@@ -2717,6 +2723,11 @@ class SettingsDialog(QtWidgets.QDialog):
             self._save_failed("✗ " + (self.account_status.text() or "The OriginShape server URL cannot be used."),
                               _TAB_ACCOUNT)
             return
+        for profile in [p for p in self.profiles if not p.provider]:
+            if profile.api_key or profile.base_url or profile.model:
+                self._save_failed(f"✗ Choose a provider for the profile “{profile.name}”, or remove it.", _TAB_MODEL)
+                return
+            self._drop(profile)         # added and left empty: nothing to save
         seen: set[str] = set()
         for profile in self.profiles:   # profiles stored by an older build may share a name
             if profile.name.casefold() in seen:

@@ -309,7 +309,7 @@ def list_models(profile) -> tuple[list[str], str]:
                 "anthropic-version": "2023-06-01",
             }
         else:
-            base = (profile.base_url or "https://api.openai.com/v1").rstrip("/")
+            base = (profile.base_url or "").rstrip("/")
             if base.endswith("/chat/completions"):      # chats fine with it, so accept it here too
                 base = base[: -len("/chat/completions")].rstrip("/")
             url = f"{base}/models"

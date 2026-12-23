@@ -70,8 +70,9 @@ _move_failed_at: float | None = None
 #
 # The first preset is the OriginShape account ("account": True): no key and no
 # base URL (the provider finds its server through ``freecad.Oscar.auth.config`` and
-# signs in with the account), the model is one of ``models``. New installs
-# start on it; "Add" in the dialog starts from Anthropic.
+# signs in with the account), the model is one of ``models``. No preset is the
+# default: a new install has no profile, and "Add" in the dialog starts one
+# without a provider, until the user picks it.
 ACCOUNT_PROVIDER = "originshape"
 ACCOUNT_PROFILE_NAME = "OriginShape"
 # The account's model lineup, by the server's alias and each model's own name: Claude Sonnet 5.5 (the everyday
@@ -298,13 +299,14 @@ def preset_for(provider: str, base_url: str = "") -> dict[str, Any]:
 
     Exact base URL first, then a preset whose ``hosts`` appear in the URL
     (a vendor's alternative endpoints), then the provider's generic preset
-    (the one without a base URL).
+    (the one without a base URL; also for a profile that has none: no vendor
+    is guessed).
     """
     candidates = [p for p in PROVIDER_PRESETS if p["provider"] == provider]
     if not candidates:
         return PROVIDER_PRESETS[-1]   # an unknown kind: the generic Custom preset
     if not base_url:
-        return candidates[0]
+        return next((p for p in candidates if not p["base_url"]), candidates[0])
     wanted = base_url.rstrip("/").lower()
     for preset in candidates:
         if preset["base_url"] and preset["base_url"].rstrip("/").lower() == wanted:
@@ -688,9 +690,11 @@ def _move_plain_keys(profiles: list[dict]) -> None:
     if _move_failed_at is not None and time.monotonic() - _move_failed_at < _MOVE_RETRY_S:
         return
     try:
-        if plain:
-            with _LOCK:
+        with _LOCK:
+            if plain:
                 _write_state(_read_state(for_write=True))
+            else:
+                _redact_copy(path, save=True)   # a damaged file: no profiles in it to read, but perhaps their keys
         for copy in [path + _PREVIOUS_SUFFIX, *glob.glob(glob.escape(path + ".corrupt-") + "*")]:
             _redact_copy(copy, save=not copy.endswith(_PREVIOUS_SUFFIX))
         if on_main_thread:
@@ -824,10 +828,6 @@ def is_account_profile(profile) -> bool:
     return getattr(profile, "provider", "") == ACCOUNT_PROVIDER
 
 
-def _seed_profile() -> Profile:
-    return account_profile()   # new installs start on the account; existing files are never re-seeded
-
-
 def ensure_account_profile(*, activate: bool) -> str:
     """The name of the OriginShape account profile, adding one (first in the list, named ``OriginShape``, or
     ``OriginShape 2`` ... when the name is taken) when there is none. ``activate`` makes it the active profile; without
@@ -866,39 +866,27 @@ def ensure_account_profile(*, activate: bool) -> str:
 
 
 def _load_checked() -> tuple[list[dict], bool, str | None]:
-    """``(stored profiles with their keys, from_file, active id)``, seeding the account profile into a file without
-    profiles (see ``load_profiles_checked``)."""
-    raw, from_file, active = _load_stored()
-    if from_file:
-        _move_plain_keys(raw)
+    """``(stored profiles with their keys, from_file, active id)`` (see ``load_profiles_checked``)."""
+    state = None
+    for _attempt in range(2):
+        with _LOCK:
+            try:
+                state = _read_state(for_write=True)   # strictly: a read that failed is not a file without profiles
+                break
+            except OSError:
+                continue
+    if state is None:
+        return [], False, None
+    raw = state["profiles"]
+    _move_plain_keys(raw)
     _keys.attach(raw)   # outside _LOCK: asking the keychain can take a moment
-    return raw, from_file, active
-
-
-def _load_stored() -> tuple[list[dict], bool, str | None]:
-    with _LOCK:
-        state = _read_state()
-    if state["profiles"]:
-        index = _sync.active_index(state)
-        return state["profiles"], True, state["profiles"][index].get("id")
-    seed = asdict(_seed_profile())
-    try:
-        with _LOCK:   # one transaction: re-read strictly, seed only a file that really has no profiles
-            state = _read_state(for_write=True)
-            if state["profiles"]:   # the first read failed and this one did not: never seed over real profiles
-                index = _sync.active_index(state)
-                return state["profiles"], True, state["profiles"][index].get("id")
-            state["profiles"] = [seed]
-            _sync.set_active(state, 0)
-            _write_state(state)
-    except OSError:
-        return [seed], False, seed["id"]   # unreadable right now: the starter profile in memory, the file untouched
-    return [seed], True, seed["id"]
+    index = _sync.active_index(state)
+    return raw, True, raw[index].get("id") if index >= 0 else None
 
 
 def load_profiles_checked() -> tuple[list[Profile], bool]:
-    """``(profiles, from_file)``. ``from_file`` is False when the list is an in-memory starter profile because the
-    settings file exists but cannot be read right now: a caller that would SAVE the list must not."""
+    """``(profiles, from_file)``. ``from_file`` is False when the settings file exists but cannot be read right now: the
+    list is then empty, and a caller that would SAVE it must not."""
     raw, from_file, _active = _load_checked()
     return _profiles_from(raw), from_file
 
@@ -911,8 +899,7 @@ def load_profiles_for_edit() -> tuple[list[Profile], bool, dict]:
 
 
 def load_profiles() -> list[Profile]:
-    """Load all profiles, seeding the OriginShape account profile on first run (never over a file that could not be
-    read)."""
+    """All profiles: none on a new install (Oscar never picks an AI service for the user)."""
     return load_profiles_checked()[0]
 
 

@@ -169,6 +169,44 @@ class _PanelCase(unittest.TestCase):
         return [b for b in p.blocks if b.kind == Block.ACCOUNT and (kind is None or b.detail == kind)]
 
 
+class NoServiceTest(_PanelCase):
+    """A new install: no AI service is chosen, and Oscar asks which one to use."""
+
+    def test_a_new_install_offers_the_choice_and_sends_nothing(self):
+        params.save_profiles([])
+        p = self.panel()
+        (card,) = self.onboarding(p)
+        self.assertIn("Choose the AI service Oscar should use", card.text)
+        self.assertEqual([target for target, _label in card.actions],
+                         ["oscar://settings", "oscar://account/signin", "oscar://account/device"])
+        self.assertIn(">AI service</div>", card.html())
+        self.assertEqual(p.profile_button.text(), "Choose AI service")
+        self.assertFalse(p.model_button.isEnabled())
+        p.input.setPlainText("build a flange")
+        p._send()
+        self.assertEqual(RecordingWorker.instances, [])
+        self.assertEqual(p.input.toPlainText(), "build a flange")
+        self.assertEqual(self.onboarding(p)[-1].reason, "no_service")
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(params.load_profiles(), [])
+
+    def test_the_card_goes_when_a_service_is_chosen(self):
+        params.save_profiles([])
+        p = self.panel()
+        self.assertEqual(len(self.onboarding(p)), 1)
+        self.use([_own()])
+        p._reload_profiles()
+        self.assertEqual(self.onboarding(p), [])
+        self.assertEqual(p.profile_button.text(), "Mine")
+
+    def test_settings_that_cannot_be_read_are_not_a_new_install(self):
+        with mock.patch.object(params, "_read_file_state", side_effect=PermissionError(13, "busy")):
+            p = self.panel()
+            self.assertEqual(self.onboarding(p), [])
+            p._block_send("no_profile")
+        self.assertIn("could not read its settings file", p.blocks[-1].text)
+
+
 class BadgeTest(_PanelCase):
     def test_your_own_provider_signed_out_shows_no_badge_and_asks_no_server(self):
         self.use([_own()])

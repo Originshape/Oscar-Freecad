@@ -885,7 +885,7 @@ class OpenAICompatProvider(BaseProvider):
     kind = "openai_compat"
 
     def _endpoint(self) -> str:
-        base = (self.profile.base_url or "https://api.openai.com/v1").rstrip("/")
+        base = (self.profile.base_url or "").rstrip("/")   # never empty here: profile_gate refuses a profile without one
         if not base.endswith("/chat/completions"):
             base = base + "/chat/completions"
         return base
@@ -897,7 +897,7 @@ class OpenAICompatProvider(BaseProvider):
         return headers
 
     def _is_openai_host(self) -> bool:
-        return "api.openai.com" in (self.profile.base_url or "https://api.openai.com")
+        return "api.openai.com" in (self.profile.base_url or "")
 
     def _body(self, system, messages, tools, **opts):
         caps = self._caps()

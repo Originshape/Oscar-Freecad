@@ -2008,7 +2008,8 @@ def account_menu(state: Any) -> list[tuple[str, str]]:
 def account_card(kind: str, *, reason: str = "", returned: bool = False,
                  trial: bool = False) -> tuple[str, list[tuple[str, str]]]:
     """``(markdown, actions)`` of an ``ACCOUNT`` card. ``kind`` is one of ``ACCOUNT_CARD_KINDS`` (anything else:
-    ``("", [])``). ``reason="no_key"`` words the onboarding card for a profile that lacks its API key;
+    ``("", [])``). ``reason="no_service"`` words the onboarding card for an Oscar without a profile (nothing is chosen
+    for the user), ``"no_key"`` for a profile that lacks its API key;
     ``reason="declined"`` the ``consent`` card after the user left the Terms box unticked. ``returned``
     says the message the user sent is back in the input (its very first request failed). ``trial``: a trial account,
     which gets more credits with a plan (packs are for subscribers)."""
@@ -2016,6 +2017,12 @@ def account_card(kind: str, *, reason: str = "", returned: bool = False,
     signin = [("oscar://account/signin", "Sign in with browser"), ("oscar://account/device", "Sign in with a code")]
     own_key = ("oscar://settings", "Use my own API key")
     if kind == "onboarding":
+        if reason == "no_service":
+            return ("**Choose the AI service Oscar should use.** None is chosen for you, and nothing is sent until you "
+                    "choose one: your own provider with your API key, a local model such as Ollama that keeps everything "
+                    "on this computer, or an OriginShape account.",
+                    [("oscar://settings", "Use my own provider or a local model"),
+                     ("oscar://account/signin", "Sign in to OriginShape"), ("oscar://account/device", "Sign in with a code")])
         if reason == "no_key":
             text = ("**This profile has no API key.** Add your provider's key in ⚙ Settings, or sign in to OriginShape "
                     "to chat with your account instead: no key needed.")
@@ -2052,7 +2059,7 @@ def account_card(kind: str, *, reason: str = "", returned: bool = False,
 
 
 def account_card_html(markdown: str, actions: "list[tuple[str, str]] | None" = None, *, kind: str = "",
-                      muted: str = "#888888") -> str:
+                      reason: str = "", muted: str = "#888888") -> str:
     """An ``ACCOUNT`` card: a caption, the markdown in a bordered box (warning-coloured for ``signed_out``,
     ``waitlisted`` and ``no_credits``) and a row of action links. Only the panel's own account targets
     (``ACCOUNT_TARGETS``) become links; every label is escaped. ``""`` when there is neither text nor a link."""
@@ -2064,8 +2071,9 @@ def account_card_html(markdown: str, actions: "list[tuple[str, str]] | None" = N
         return ""
     row = f"<div style='margin:4px 0 2px 0;'>{' &nbsp;·&nbsp; '.join(links)}</div>" if links else ""
     border = _WARN if _text(kind) in _WARN_CARDS else "rgba(128,128,128,0.28)"
+    caption = "AI service" if reason == "no_service" else "OriginShape account"
     return (f"<div style='border:1px solid {border};border-radius:8px;padding:4px 10px;margin:6px 0 2px 4px;'>"
-            f"<div style='color:{_css(muted)};font-size:small;'>OriginShape account</div>{body}{row}</div>")
+            f"<div style='color:{_css(muted)};font-size:small;'>{caption}</div>{body}{row}</div>")
 
 
 def account_problem_card(problem: Any) -> str:

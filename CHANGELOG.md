@@ -48,6 +48,10 @@
   have when it first reads them, out of the settings file's copies and FreeCAD's user parameters too. Where no keychain
   can be used they go to `oscar_credentials.json`, readable by your user account only, and Settings says so. An older
   Oscar doesn't find them: after going back to one, enter the keys again.
+- **No AI service is chosen for you**: a new Oscar started on the OriginShape account's profile, and *Add* in the
+  settings started from Anthropic. Now nothing is selected: the panel asks which service to use (your own provider, a
+  local model or an OriginShape account), a new profile has no provider until you pick one, and a profile without a base
+  URL is refused instead of going to OpenAI. The last profile can be removed too. Your existing profiles stay as they are.
 
 ### Fixed
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn

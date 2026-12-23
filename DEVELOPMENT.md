@@ -178,7 +178,11 @@ lists are empty today (the OriginShape account, announced this way before it wor
 in `make_provider`, add a preset, and remove it from both lists.
 
 **A preset with `"account": True`** (only OriginShape's) has no Base URL, API key or model listing in the editor:
-those rows are hidden, the model is one of the preset's `models`, and "Add" starts from Anthropic instead.
+those rows are hidden and the model is one of the preset's `models`.
+
+**No preset is the default.** A new install has no profile (`params.load_profiles()` is empty, `active_profile()` is
+None) and the panel's `no_service` card asks which service to use; "Add" makes a profile without a provider until the
+user picks one. `profile_gate.refusal` refuses a profile without a provider or an address: never fill one in.
 
 ## The OriginShape account
 

@@ -13,12 +13,19 @@ from .settings_wire import field_of, unusable_reason
 
 def refusal(profile: Any) -> tuple[str, str]:
     """``("", "")`` when ``profile`` may be used now, else ``(code, what to tell the user)``: ``endpoint_changed`` (the
-    user hasn't confirmed its address here, see ``settings_wire``) or ``key_unreadable``."""
+    user hasn't confirmed its address here, see ``settings_wire``), ``no_service`` (no provider or no address yet: Oscar
+    never fills one in) or ``key_unreadable``."""
+    name = field_of(profile, "name") or "Profile"
+    provider = field_of(profile, "provider") or ""
+    if profile is not None and not provider:
+        return "no_service", f"The profile “{name}” has no AI provider yet. Choose one in Oscar's settings (⚙ → AI model)."
+    if provider == "openai_compat" and not (field_of(profile, "base_url") or "").strip():
+        return "no_service", (f"The profile “{name}” has no base URL. Enter its server's address in Oscar's settings "
+                              "(⚙ → AI model).")
     reason = unusable_reason(profile)
     if reason:
         return "endpoint_changed", reason
     if provider_keys.unreadable(profile):
-        return "key_unreadable", (f"The API key of the profile “{field_of(profile, 'name') or 'Profile'}” could not be read "
-                                  "from the system keychain. Unlock the keychain and try again, or enter the key again in "
-                                  "Oscar's settings (⚙ → AI model).")
+        return "key_unreadable", (f"The API key of the profile “{name}” could not be read from the system keychain. Unlock "
+                                  "the keychain and try again, or enter the key again in Oscar's settings (⚙ → AI model).")
     return "", ""

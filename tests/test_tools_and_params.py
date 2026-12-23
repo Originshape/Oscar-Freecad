@@ -158,8 +158,7 @@ class ParamsTest(unittest.TestCase):
 
         with open(params.settings_path(), "w", encoding="utf-8") as f:
             f.write("{not json")
-        profiles = params.load_profiles()
-        self.assertGreaterEqual(len(profiles), 1)
+        self.assertEqual(params.load_profiles_checked(), ([], True))
         # and the fallback state is writable again
         params.set_bool("PanelAutoOpen", True)
         self.assertTrue(params.get_bool("PanelAutoOpen", False))

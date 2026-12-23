@@ -351,7 +351,7 @@ class ModelChoiceTest(_DialogCase):
         d.use_own_radio.click()
         self.assertEqual(len(d.profiles), 2)
         added = d.profiles[1]
-        self.assertEqual(added.provider, "anthropic")
+        self.assertEqual((added.provider, added.base_url, added.model), ("", "", ""), "the user picks the provider")
         self.assertIs(d._active, added)
         self.assertFalse(d.base_edit.isHidden())
         d.use_account_radio.click()                              # no key was entered: nothing to keep
@@ -361,6 +361,52 @@ class ModelChoiceTest(_DialogCase):
         d.use_account_radio.click()                              # a key was entered: it is kept
         self.assertEqual(len(d.profiles), 2)
         self.assertEqual(d.profiles[1].api_key, "sk-new")
+
+    def new_install(self):
+        params.save_profiles([])
+        dialog = settings_ui.SettingsDialog()
+        dialog._open_url = self.open_url
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog._cancel_all_jobs)
+        return dialog
+
+    def test_a_new_install_has_nothing_chosen_and_saves_nothing_for_you(self):
+        d = self.new_install()
+        self.assertFalse(d.use_account_radio.isChecked() or d.use_own_radio.isChecked())
+        self.assertTrue(d.account_details.isHidden() and d.own_details.isHidden() and d.byok_box.isHidden())
+        d._save()
+        self.assertEqual(params.load_profiles(), [])
+        self.assertIsNone(params.active_profile())
+
+    def test_your_own_provider_is_picked_by_you(self):
+        d = self.new_install()
+        d.use_own_radio.click()
+        self.assertEqual((d.preset_combo.currentIndex(), d.preset_combo.currentText()), (-1, ""))
+        self.assertEqual((d.base_edit.text(), d.model_combo.currentText()), ("", ""))
+        with mock.patch.object(d, "_start_job", side_effect=AssertionError("asked a provider")):
+            d._load_models()
+            d._test()
+        self.assertEqual(d.test_label.text(), "✗ Choose a provider first.")
+        d.key_edit.setText("sk-new")
+        d._save()                                                # a key for no provider: say so, keep it
+        self.assertIn("Choose a provider for the profile", d.save_label.text())
+        self.assertEqual(params.load_profiles(), [])
+        d.preset_combo.setCurrentIndex(d.preset_combo.findText("OpenRouter"))
+        self.assertEqual(d.base_edit.text(), "https://openrouter.ai/api/v1")
+        d.key_edit.setText("sk-new")
+        d._save()
+        (stored,) = params.load_profiles()
+        self.assertEqual((stored.provider, stored.base_url, stored.api_key),
+                         ("openai_compat", "https://openrouter.ai/api/v1", "sk-new"))
+        self.assertEqual(settings_ui._settings_sync.unusable_reason(stored), "", "chosen here: approved")
+
+    def test_a_profile_left_empty_is_not_saved(self):
+        d = self.new_install()
+        d.use_own_radio.click()
+        d._add()
+        self.assertEqual([p.provider for p in d.profiles], ["", ""])
+        d._save()
+        self.assertEqual(params.load_profiles(), [])
 
     def test_choosing_the_account_adds_its_profile_without_a_url_or_key(self):
         d = self.dialog([_own_provider()])

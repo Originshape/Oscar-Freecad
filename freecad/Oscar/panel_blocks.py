@@ -236,7 +236,8 @@ class Block:
         if self.kind == Block.SUMMARY:
             return summary_block_html(self.text, self.actions, muted=_muted())
         if self.kind == Block.ACCOUNT:
-            return account_card_html(self.text, self.actions, kind=self.detail, muted=_muted())
+            return account_card_html(self.text, self.actions, kind=self.detail, reason=getattr(self, "reason", ""),
+                                     muted=_muted())
         if self.kind == Block.RATING:
             from .rating import card_html
 

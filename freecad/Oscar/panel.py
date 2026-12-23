@@ -663,7 +663,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
     def _reload_profiles(self):
         old = {p.name: p for p in self._profiles}
         old_default = getattr(self, "_profile_default_name", _params.active_profile_name())
-        self._profiles = list(_params.load_profiles())
+        self._profiles, self._profiles_read = _params.load_profiles_checked()
         fresh = {p.name: p for p in self._profiles}
         new_default = _params.active_profile_name()
         for session in getattr(self, "sessions", []):
@@ -747,11 +747,11 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         profile = self._chat_profile()
         idle = getattr(self, "worker", None) is None
         if profile is None:
-            profile_button.setText("Choose profile")
-            profile_button.setToolTip("No configured profiles. Open Settings to add one.")
+            profile_button.setText("Choose AI service")
+            profile_button.setToolTip("No AI service is chosen yet. Open Settings to choose one.")
             profile_button.setEnabled(idle)
             model_button.setText("Choose model")
-            model_button.setToolTip("Choose a configured profile first.")
+            model_button.setToolTip("Choose an AI service first.")
             model_button.setEnabled(False)
             return
         catalog = self._model_catalogs.get(profile.name, {})
@@ -841,8 +841,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
                               f"Configured model: {profile.model or 'none'}")
             action.triggered.connect(lambda _checked=False, n=profile.name: self._select_chat_model(n))
         if not self._profiles:
-            empty = menu.addAction("No profiles configured — open Settings")
-            empty.setEnabled(False)
+            menu.addAction("Choose an AI service in Settings…").triggered.connect(lambda *_: self._open_settings())
         menu.addSeparator()
         refresh = menu.addAction("Refresh model catalogs")
         refresh.triggered.connect(self._refresh_model_catalogs)
@@ -1002,10 +1001,11 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             self._flash_status("Signing out of OriginShape…")
 
     def _onboarding_reason(self, profile, state: dict) -> str:
-        """Why the empty chat should offer the account: ``signed_out`` (the account profile, known to be signed out),
-        ``no_key`` (an Anthropic profile without its key), else ``""``. Local facts only."""
+        """Why the empty chat should offer a choice: ``no_service`` (no profile: Oscar never picks an AI service itself),
+        ``signed_out`` (the account profile, known to be signed out), ``no_key`` (an Anthropic profile without its key),
+        else ``""``. Local facts only."""
         if profile is None:
-            return ""
+            return "no_service" if self._profiles_read else ""
         if _params.is_account_profile(profile):
             known = state.get("known") and state.get("error_code") not in ("invalid_url", "insecure_url")
             return "signed_out" if known and not state.get("signed_in") else ""
@@ -1104,8 +1104,12 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
     def _block_send(self, blocker: str) -> None:
         """Show why the send did not start a turn; the typed text and the attachments stay where they are."""
         if blocker == "no_profile":
-            self._append(Block.ERROR, "No chat profile is configured — open ⚙ settings and add one.")
-            self._render()
+            if self._profiles_read:
+                self._show_account_card("onboarding", reason="no_service")
+            else:
+                self._append(Block.ERROR, "Oscar could not read its settings file just now (another program may have it "
+                                          "open). Try again in a moment.")
+                self._render()
         elif blocker in ("endpoint", "key"):
             self._append(Block.ERROR, _profile_gate.refusal(_params.active_profile())[1])
             self._render()
