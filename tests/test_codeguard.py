@@ -1,8 +1,8 @@
 """Approval for model-written Python (``freecad.Oscar.codeguard``, P0 #1).
 
 Scripts are off by default (``AllowCodeExecution``) and the three script tools are then not offered to the model; when
-on, every script is shown in a dialog first (Run / Run all scripts this turn / Don't run), a declined script is not
-asked about again in the turn, console sessions refuse, and ``OSCAR_ALLOW_CODE=1`` runs scripts unasked.
+on, every script is shown whole in a dialog first (Run / Don't run), a declined script is not asked about again in the
+turn, console sessions refuse, and ``OSCAR_ALLOW_CODE=1`` runs scripts unasked where there is no window.
 
 The gate logic runs on plain Python (the dialog replaced by a stub). The real dialog (offscreen Qt, the harness of
 ``test_fix_auth_net``), ``tools.run_tool`` and the agent's tool lists need FreeCAD and Qt and are skipped without them.
@@ -26,7 +26,7 @@ from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 _FREECAD_ERROR = ""
 try:
-    from freecad.Oscar import params, tools  # noqa: E402
+    from freecad.Oscar import params, review_dialog, tools  # noqa: E402
     from freecad.Oscar.cad import dispatch, scripting  # noqa: E402
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD
     _FREECAD_ERROR = str(exc)
@@ -101,6 +101,16 @@ class SwitchTest(_GateCase):
         os.environ[codeguard.ENV_ALLOW] = "0"
         self.assertFalse(codeguard.enabled())
 
+    def test_the_environment_override_changes_nothing_while_freecads_window_is_open(self):
+        os.environ[codeguard.ENV_ALLOW] = "1"
+        with mock.patch.object(codeguard, "_has_window", return_value=True):
+            self.assertFalse(codeguard.enabled())
+            self.assertEqual(self.gate(), (False, codeguard.OFF_TEXT))
+            self.switch(True)
+            self.answer = "deny"
+            self.assertEqual(self.gate(), (False, codeguard.DECLINED_TEXT))
+        self.assertEqual(len(self.asked), 1)
+
     def test_the_script_tools_are_the_three_execute_tools(self):
         self.assertEqual(codeguard.SCRIPT_TOOLS, {"execute_code", "execute_code_async", "execute_code_headless"})
 
@@ -117,9 +127,10 @@ class AskTest(_GateCase):
         self.assertEqual(ask["object_name"], "oscarScriptApproval")
         self.assertEqual(ask["default"], "deny")
         self.assertEqual([(c.key, c.label) for c in ask["choices"]],
-                         [("run", "Run"), ("turn", "Run all scripts this turn"), ("deny", "Don't run")])
+                         [("run", "Run"), ("deny", "Don't run")])
         self.assertIn("execute_code, 2 lines", ask["text"])
-        self.assertIn("can read and change your files", ask["text"])
+        self.assertIn("full permissions", ask["text"])
+        self.assertNotIn("Show Details", ask["text"])
         self.assertEqual(ask["informative"], "")
 
     def test_a_script_that_uses_the_network_says_so(self):
@@ -138,15 +149,19 @@ class AskTest(_GateCase):
         self.assertEqual(self.gate(state={}), (True, ""))                  # a new turn asks again
         self.assertEqual(len(self.asked), 3)
 
-    def test_run_all_scripts_this_turn_answers_the_rest_of_the_turn(self):
+    def test_every_script_is_asked_about_even_the_same_one_again(self):
         state: dict = {}
-        self.answer = "turn"
-        self.assertEqual(self.gate(state=state), (True, ""))
-        self.assertEqual(self.gate(OTHER, state=state, what="execute_code_async"), (True, ""))
-        self.assertEqual(len(self.asked), 1)
-        self.assertEqual(state["code_approval"], "turn")
-        self.answer = "deny"
-        self.assertEqual(self.gate(state={}), (False, codeguard.DECLINED_TEXT))
+        for code in (SCRIPT, OTHER, SCRIPT):
+            self.assertEqual(self.gate(code, state=state), (True, ""))
+        self.assertEqual([ask["detailed"] for ask in self.asked], [SCRIPT, OTHER, SCRIPT])
+
+    def test_an_answer_that_was_not_offered_is_a_refusal(self):
+        self.answer = "turn"      # what an older browser page could still send
+        self.assertFalse(self.gate()[0])
+
+    def test_an_empty_script_still_gets_the_window_that_shows_it(self):
+        self.gate("")
+        self.assertEqual(self.asked[0]["detailed"], "(an empty script)")
 
     def test_no_answer_refuses_and_is_not_asked_again(self):
         state: dict = {}
@@ -276,7 +291,8 @@ class DialogTest(unittest.TestCase):
         self.main.deleteLater()
 
     def _boxes(self):
-        return [w for w in self.app.topLevelWidgets() if isinstance(w, self.QtWidgets.QMessageBox) and w.isVisible()]
+        return [w for w in self.app.topLevelWidgets()
+                if isinstance(w, (self.QtWidgets.QMessageBox, review_dialog.ReviewDialog)) and w.isVisible()]
 
     def _after(self, ms, fn):
         timer = self.QtCore.QTimer()
@@ -287,7 +303,8 @@ class DialogTest(unittest.TestCase):
 
     def _click(self, text):
         for box in self._boxes():
-            self.seen.append({"name": box.objectName(), "details": box.detailedText(),
+            view = box.findChild(self.QtWidgets.QPlainTextEdit, "oscarReviewText")
+            self.seen.append({"name": box.objectName(), "code": view.toPlainText() if view and view.isVisible() else None,
                               "default": box.defaultButton().text() if box.defaultButton() else "",
                               "buttons": sorted(b.text() for b in box.buttons())})
             for button in box.buttons():
@@ -312,9 +329,9 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(valve, [])
         (box,) = self.seen
         self.assertEqual(box["name"], "oscarScriptApproval")
-        self.assertEqual(box["details"], SCRIPT)
+        self.assertEqual(box["code"], SCRIPT)      # on screen without another click
         self.assertEqual(box["default"], "Don't run")
-        self.assertTrue({"Run", "Run all scripts this turn", "Don't run"} <= set(box["buttons"]))
+        self.assertEqual(box["buttons"], ["Don't run", "Run"])
         self.assertEqual(self._boxes(), [])
 
     def test_dont_run_refuses_and_the_same_script_is_not_asked_again(self):
@@ -327,20 +344,40 @@ class DialogTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual(len(self.seen), 1)
 
-    def test_run_all_scripts_this_turn_lets_the_next_script_through_unasked(self):
+    def test_the_panels_question_card_is_never_used_for_a_script(self):
+        """The card has room for the question only: it asked for a yes to a script nobody could read."""
         self._safety_valve()
-        state: dict = {}
-        self._after(100, lambda: self._click("Run all scripts this turn"))
-        self.assertEqual(self.gate(SCRIPT, state), (True, ""))
-        self.assertEqual(self.gate(OTHER, state), (True, ""))
-        self.assertEqual(len(self.seen), 1)
+        surface = mock.Mock(return_value="run")
+        self._after(100, lambda: self._click("Don't run"))
+        with mock.patch.object(netguard, "panel_surface", surface):
+            self.assertEqual(self.gate(SCRIPT, {}), (False, codeguard.DECLINED_TEXT))
+        surface.assert_not_called()
+        self.assertEqual(self.seen[0]["code"], SCRIPT)
+
+    def test_closing_the_window_is_a_refusal(self):
+        self._safety_valve()
+        self._after(100, lambda: [box.close() for box in self._boxes()])
+        self.assertEqual(self.gate(SCRIPT, {}), (False, codeguard.DECLINED_TEXT))
+
+    def test_what_cannot_be_seen_is_written_out(self):
+        self._safety_valve()
+        self._after(100, lambda: self._click("Don't run"))
+        self.gate("ok = True  # \u202e\u200bx\r\nprint(ok)\x08", {})
+        self.assertEqual(self.seen[0]["code"], "ok = True  # \u27e8U+202E\u27e9\u27e8U+200B\u27e9x\nprint(ok)\u27e8U+0008\u27e9")
+
+    def test_a_long_line_wraps_instead_of_leaving_the_window(self):
+        dialog = review_dialog.ReviewDialog("t", "q", "x = 1" + " " * 3000 + "; hidden()")
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.assertEqual(dialog.view.horizontalScrollBar().maximum(), 0)
+        self.assertGreaterEqual(dialog.view.document().documentLayout().documentSize().height(), 2)   # the end is on its own row
 
     def test_a_timeout_refuses_and_closes_the_dialog(self):
         # generous margins: the dialog's own 0.3 s timer must win against the valve even on a loaded machine (two
         # suites at once made a 3 s valve / 2 s bound flaky)
         valve = self._safety_valve(15000)
         started = time.monotonic()
-        with mock.patch.object(netguard, "DENY_TIMEOUT_S", 0.3):
+        with mock.patch.object(netguard, "REVIEW_TIMEOUT_S", 0.3):
             verdict = self.gate(SCRIPT, {})
         self.assertEqual(verdict, (False, codeguard.NO_ANSWER_TEXT))
         self.assertEqual(valve, [], "the dialog had to be closed by force")
@@ -348,7 +385,7 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(self._boxes(), [])
 
     def test_stop_closes_the_open_question_unanswered(self):
-        """Stop must not wait out DENY_TIMEOUT_S while an approval is open (audit 2026-10-28: the browser said
+        """Stop must not wait out the question's time while an approval is open (audit 2026-10-28: the browser said
         "Stopping…" for two minutes with the approval buttons still live)."""
         valve = self._safety_valve(15000)
         started = time.monotonic()
@@ -370,7 +407,7 @@ class DialogTest(unittest.TestCase):
         self.gate(SCRIPT, {})
         self._after(100, lambda: self._click("Don't run"))
         self.gate(SCRIPT, {})
-        with mock.patch.object(netguard, "DENY_TIMEOUT_S", 0.3):
+        with mock.patch.object(netguard, "REVIEW_TIMEOUT_S", 0.3):
             self.gate(SCRIPT, {})
         states = [item["state"] for item in heard]
         self.assertEqual(states, ["waiting", "approved", "waiting", "declined", "waiting", "no_answer"])
@@ -391,20 +428,20 @@ class DialogTest(unittest.TestCase):
         def answer_from_the_browser():
             approval = heard[-1]
             taken.append(netguard.answer_remote(approval["id"], "nope"))   # not one of its answers
-            taken.append(netguard.answer_remote(approval["id"], "turn"))
+            taken.append(netguard.answer_remote(approval["id"], "turn"))   # gone: no answer covers more than one script
+            taken.append(netguard.answer_remote(approval["id"], "run"))
             taken.append(netguard.answer_remote(approval["id"], "deny"))   # the first answer wins
 
         self._after(150, answer_from_the_browser)
         state: dict = {}
         self.assertEqual(self.gate(SCRIPT, state), (True, ""))
-        self.assertEqual(taken, [False, True, False])
+        self.assertEqual(taken, [False, False, True, False])
         self.assertEqual(valve, [], "the browser's answer closed the dialog")
         self.assertEqual(self._boxes(), [])
         self.assertEqual([item["state"] for item in heard], ["waiting", "approved"])
         self.assertEqual(heard[1]["by"], "browser")
-        self.assertEqual([choice["key"] for choice in heard[0]["choices"]], ["run", "turn", "deny"])
+        self.assertEqual([choice["key"] for choice in heard[0]["choices"]], ["run", "deny"])
         self.assertEqual(heard[0]["detailed"], SCRIPT)
-        self.assertEqual(self.gate(OTHER, state), (True, ""))   # "Run all scripts this turn" counted as a click
         self.assertFalse(netguard.answer_remote(heard[0]["id"], "run"))   # settled: closed to answers
 
     def test_always_allow_is_never_offered_to_a_remote_view(self):

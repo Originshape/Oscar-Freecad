@@ -8,10 +8,11 @@ What Oscar can do on your machine, and how it is limited:
 - **Python scripts written by the model are off by default.** `execute_code`, `execute_code_async` and
   `execute_code_headless` run scripts the model writes, with your user rights, and file access from those scripts is
   not restricted. They are not offered to the model until you turn on *Let Oscar run Python scripts it writes* in
-  Settings > Scripts. Even then Oscar shows you each script before it runs (*Run*, *Run all scripts this turn* or
-  *Don't run*); nobody can answer that dialog in a console session, so scripts are refused there. Read a script
-  before you run it, and keep backups of important files. `OSCAR_ALLOW_CODE=1` runs scripts without asking; it
-  exists for tests and unattended runs only.
+  Settings > Scripts. Even then Oscar shows you every script in full before it runs and asks about each one (*Run* or
+  *Don't run*); no answer covers the scripts that follow. Characters you can't see on screen, which could disguise what a
+  script does, are written out. Nobody can answer that dialog in a console session, so scripts are refused there. Read a
+  script before you run it, and keep backups of important files. `OSCAR_ALLOW_CODE=1` runs scripts without asking in a
+  console session only (tests and unattended runs); with FreeCAD's window open it does nothing.
 - **Network access is asked for.** Oscar's download and web tools, and scripts it runs, may reach the network only
   after you allow it (once for the turn, or always for one tool and host). Saved permissions can be removed in
   Settings. For scripts the check also covers threads a script starts, callbacks it leaves behind, host name lookups,

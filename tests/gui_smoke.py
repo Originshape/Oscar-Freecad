@@ -43,10 +43,9 @@ for _key, _sub in (("OSCAR_PROJECTS_DIR", "projects"), ("OSCAR_LOG_DIR", "logs")
     os.environ[_key] = os.path.join(_SMOKE_ROOT, _sub)
 os.environ.setdefault("OSCAR_AI_SETTINGS", os.path.join(_SMOKE_ROOT, "settings.json"))
 # The OriginShape account: never the user's keychain or credential file, never a real server (the smoke profile is a
-# local mock provider anyway). Scripts run without the approval dialog: the run checks execute_code.
+# local mock provider anyway).
 os.environ.setdefault("OSCAR_CREDENTIAL_STORE", "memory")
 os.environ.setdefault("OSCAR_API_URL", "http://127.0.0.1:9")
-os.environ.setdefault("OSCAR_ALLOW_CODE", "1")
 
 RESULTS = []
 FAILURES = []
@@ -159,7 +158,7 @@ def main():
     server = make_server(reactive=reactive_script, port=mock_port)
 
     # Open the panel (the addon opens it at startup only when PanelAutoOpen is on); show_panel() is idempotent.
-    from PySide import QtWidgets
+    from PySide import QtCore, QtWidgets
 
     oscar_panel.show_panel()
     mw = Gui.getMainWindow()
@@ -408,9 +407,27 @@ def main():
         "include_screenshot": False,
     })
     check("draft polygon factory works in GUI", not is_error and "Failed" not in text, text[:120])
-    text, _image, is_error = _tools.run_tool("execute_code", {
-        "code": "print('area check', 30 * 12)", "include_screenshot": False,
-    })
+    # a script is shown whole and runs after a click on Run, whatever OSCAR_ALLOW_CODE says: there is a window here
+    script = "print('area check', 30 * 12)"
+    params.set_bool("AllowCodeExecution", True)
+    approval = {}
+
+    def _approve():
+        dialog = next((w for w in QtWidgets.QApplication.topLevelWidgets()
+                       if w.objectName() == "oscarScriptApproval" and w.isVisible()), None)
+        if dialog is None:
+            return
+        poll.stop()
+        approval["code"] = dialog.view.toPlainText() if dialog.view.isVisible() else ""
+        approval["default"] = dialog.defaultButton().text()
+        next(b for b in dialog.buttons() if b.text() == "Run").click()
+
+    poll = QtCore.QTimer()
+    poll.timeout.connect(_approve)
+    poll.start(100)
+    text, _image, is_error = _tools.run_tool("execute_code", {"code": script, "include_screenshot": False})
+    poll.stop()
+    check("script shown whole before it runs", approval == {"code": script, "default": "Don't run"}, str(approval))
     check("execute_code via engine", not is_error and "360" in text, text[:120])
 
 

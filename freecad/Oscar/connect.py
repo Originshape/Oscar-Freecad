@@ -736,18 +736,24 @@ def step_event(payload: dict[str, Any]) -> dict[str, Any] | None:
     return event
 
 
+def fits_browser(script: str) -> bool:
+    """Whether the browser can show all of ``script``. Nobody approves a script they have seen only a part of."""
+    return len(script) <= SCRIPT_LIMIT
+
+
 def approval_event(approval_id: Any, state: str, what: str, *, choices: Any = (), script: str = "",
                    by: str = "") -> dict[str, Any]:
     """One approval asked at this computer, as a step the browser updates in place (same ``key``): ``state`` is
     ``waiting``, ``approved``, ``declined`` or ``no_answer``; ``what`` says what was asked.
 
     ``choices`` (``[{"key", "label", "role"}]``, given only when the browser may answer) offer the question in the
-    browser too, with the ``script`` it is about; ``by`` ("browser" or "freecad") says who settled it."""
+    browser too, with the ``script`` it is about (what the person has to read first); one that doesn't fit there whole
+    (``fits_browser``) is answered in FreeCAD. ``by`` ("browser" or "freecad") says who settled it."""
     state = state if state in APPROVAL_TITLES else "no_answer"
     offered = [{"key": str(item["key"]), "label": _clip(item.get("label") or item["key"], 120),
                 "tone": "approve" if item.get("role") in APPROVE_ROLES else "decline"}
                for item in choices or () if isinstance(item, dict) and item.get("key")][:4]
-    remote = state == "waiting" and bool(offered)
+    remote = state == "waiting" and bool(offered) and fits_browser(script)
     if remote:
         title = APPROVAL_REMOTE_WAIT_TEXT
     elif by == "browser" and state in APPROVAL_BROWSER_TITLES:
@@ -760,7 +766,7 @@ def approval_event(approval_id: Any, state: str, what: str, *, choices: Any = ()
     if remote:
         event["choices"] = offered
         if script:
-            event["script"] = script[:SCRIPT_LIMIT]
+            event["script"] = script
     if state != "waiting" and by in ("browser", "freecad"):
         event["by"] = by
     return event

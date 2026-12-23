@@ -4,10 +4,11 @@ Scripts run with the user's rights and can read and change any file, so they are
 
 * the Settings switch ``AllowCodeExecution`` (default off) turns them on; while it is off the three tools are not
   even offered to the model (``hidden_tools``) and a call that arrives anyway is refused (``OFF_TEXT``);
-* when it is on, every script is shown to the user first (Run / Run all scripts this turn / Don't run), through the
-  same dialog machinery as the network permission (``netguard.ask_user``). A script the user declined is refused
-  again without a second dialog for the rest of the turn; "Run all scripts this turn" answers the rest of the turn;
-* ``OSCAR_ALLOW_CODE=1`` turns scripts on WITHOUT asking (tests and unattended runs, like ``OSCAR_ALLOW_NET``).
+* when it is on, every script is shown to the user in full and runs only after a yes to that script (Run / Don't run),
+  through the same dialog machinery as the network permission (``netguard.ask_user``). There is no answer that covers
+  the scripts to come. A script the user declined is refused again without a second dialog for the rest of the turn;
+* ``OSCAR_ALLOW_CODE=1`` turns scripts on WITHOUT asking in a session without a window (unattended runs, tests). With
+  FreeCAD's window open it changes nothing: there is somebody to ask.
 
 Console sessions have nobody to ask, so they refuse unless the environment override is set. The network gate
 (``netguard.gate_code``) still runs after this one: allowing a script never allows its network use.
@@ -25,8 +26,7 @@ PREF = "AllowCodeExecution"
 ENV_ALLOW = "OSCAR_ALLOW_CODE"
 SCRIPT_TOOLS = frozenset({"execute_code", "execute_code_async", "execute_code_headless"})
 
-# per-turn keys in ToolContext.state (the agent creates one state dict per turn)
-_TURN_KEY = "code_approval"        # "turn": the user chose "Run all scripts this turn"
+# per-turn key in ToolContext.state (the agent creates one state dict per turn)
 _DECLINED_KEY = "code_declined"    # {script hash: refusal text} of the scripts declined (or not answered) this turn
 
 _STRUCTURED = ("create_object, edit_object, apply_feature_plan, set_parameter and the kit tools")
@@ -53,9 +53,19 @@ def _params():
     return params
 
 
+def _has_window() -> bool:
+    """Whether this FreeCAD shows its window, so somebody can be asked."""
+    try:
+        import FreeCAD
+
+        return bool(getattr(FreeCAD, "GuiUp", False))
+    except Exception:  # noqa: BLE001 - no FreeCAD at all: a plain Python test run
+        return False
+
+
 def env_override() -> bool:
-    """True when ``OSCAR_ALLOW_CODE=1``: scripts run without asking (read at call time)."""
-    return os.environ.get(ENV_ALLOW, "").strip() == "1"
+    """True when ``OSCAR_ALLOW_CODE=1`` in a session without a window: scripts run without asking (read at call time)."""
+    return os.environ.get(ENV_ALLOW, "").strip() == "1" and not _has_window()
 
 
 def enabled() -> bool:
@@ -95,8 +105,8 @@ def _question(code: str, what: str) -> tuple[str, str]:
     """(text, informative) of the approval dialog."""
     count = len((code or "").splitlines()) or 1
     text = (f"Oscar wants to run a Python script it wrote ({what}, {count} line{'s' if count != 1 else ''}).\n\n"
-            "Scripts run with your user rights and can read and change your files. "
-            "The code is under Show Details.")
+            "Scripts run with your full permissions: they can read, change and delete your files. Read the script "
+            "first; exactly what you see here runs.")
     verdict = netguard.analyze(code or "")
     informative = ""
     if verdict["network"]:
@@ -126,27 +136,21 @@ def gate_execution(code: str, what: str) -> tuple[bool, str]:
         log("off")
         return False, OFF_TEXT
     state = _turn_state()
-    if state.get(_TURN_KEY) == "turn":
-        log("allow_cached_turn")
-        return True, ""
     refused = state.get(_DECLINED_KEY)
     if isinstance(refused, dict) and digest in refused:
         log("deny_cached_turn")
         return False, refused[digest]
     text, informative = _question(code, what)
     answer = netguard.ask_user(
-        "Oscar — run a script?", text, informative=informative, detailed=code or "",
+        "Oscar — run a script?", text, informative=informative, detailed=code or "(an empty script)",
         choices=(netguard.Choice("run", "Run", "YesRole"),
-                 netguard.Choice("turn", "Run all scripts this turn", "AcceptRole"),
                  netguard.Choice("deny", "Don't run", "RejectRole")),
         default="deny", object_name="oscarScriptApproval", op="code_permission")
     if answer in (netguard.NO_QT, netguard.NO_HUMAN):
         log("deny_console")
         return False, NO_HUMAN_TEXT
-    if answer in ("run", "turn"):
-        if answer == "turn":
-            state[_TURN_KEY] = "turn"
-        log("allow" if answer == "run" else "allow_turn")
+    if answer == "run":
+        log("allow")
         return True, ""
     if answer == "deny":
         log("deny")

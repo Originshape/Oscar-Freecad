@@ -38,6 +38,11 @@
   `OSCAR_BRIDGE_REQUIRE_TOKEN=0`, which switched that off, is gone. Starting the bridge now shows in FreeCAD what a
   connected AI app can do (run code with your full permissions) and starts only if you say so; a bridge set to start
   with FreeCAD shows the warning as a notification and in the Report view.
+- **You see every script before it runs**: with *Let Oscar run Python scripts it writes* on, the question now shows the
+  whole script at once (it was under *Show Details*, and the question in the chat panel left it out), in a window you
+  can enlarge, with characters that can't be seen on screen written out. *Run all scripts this turn* is gone: each script
+  is asked about. The workspace offers a script for approval only when it can show all of it, and `OSCAR_ALLOW_CODE=1`
+  no longer skips the question while FreeCAD's window is open. The operations of a mesh repair are shown the same way.
 
 ### Fixed
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn

@@ -748,10 +748,8 @@ class SettingsDialog(QtWidgets.QDialog):
         self.allow_code_check.setObjectName("oscarAllowCode")
         self.allow_code_check.setChecked(_params.get_bool(_codeguard.PREF, False))
         layout.addWidget(self.allow_code_check)
-        info = ("Off: Oscar builds with its CAD tools only. On: Oscar may also write Python scripts; each one is shown "
-                "to you before it runs, and you decide.")
-        if _codeguard.env_override():
-            info += " (OSCAR_ALLOW_CODE=1 is set, so scripts run without asking in this session.)"
+        info = ("Off: Oscar builds with its CAD tools only. On: Oscar may also write Python scripts, which run with your full "
+                "permissions; each one is shown to you in full before it runs, and you decide.")
         layout.addWidget(self._hint(info))
         return box
 

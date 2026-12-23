@@ -95,7 +95,7 @@ freecad/Oscar/
 │                     (measured; meshes made solids on import_file's as_solid)
 ├── project*.py       the per-chat project folder: checkpoints, docs (NOTES.md, rebuild.py), export, replay, rewind
 ├── netguard.py       network permission gate and the audit hook for model-written scripts; codeguard.py: the
-│                     approval of model-written scripts (off by default)
+│                     approval of model-written scripts (off by default); review_dialog.py: the window that shows one
 ├── params.py         settings file, profiles (each with a stable id) and provider presets; settings_model.py /
 │                     settings_ui.py: the dialog and the AccountHub (the account state the panel and the dialog share)
 ├── settings_sync.py  the AI model settings synced with the account (pure): the Syncer, its thread and triggers, the
@@ -426,7 +426,7 @@ drops profile fields it doesn't know when it saves (ids are then found again by 
 | `OSCAR_CACHE_DIR` | cache root (`scripts/`, `headless/`, `reload/`) | `~/.cache/oscar` |
 | `OSCAR_DOWNLOAD_DIR` | where downloads are saved | `~/Downloads/Oscar` |
 | `OSCAR_ALLOW_NET` | `1` allows network access without the permission dialog (unattended runs) | unset |
-| `OSCAR_ALLOW_CODE` | `1` runs model-written scripts without the approval dialog (tests, unattended runs) | unset |
+| `OSCAR_ALLOW_CODE` | `1` runs model-written scripts without the approval dialog in a console session (tests, unattended runs); ignored while FreeCAD's window is open | unset |
 | `OSCAR_API_URL` | the OriginShape server (wins over the account settings' Use a custom server switch and Server field, `OriginShapeCustomServer` / `OriginShapeServer`); plain `http://` only for loopback hosts. The app serves the API's paths too, so this is the app's address | `https://app.originshape.design` |
 | `OSCAR_UPDATE_CHECK` | `0` turns off the daily check for a newer Oscar (`updates.py`; also the `CheckForUpdates` setting, Settings → Tools & permissions → Updates) | on |
 | `OSCAR_SETTINGS_SYNC` | `0` keeps the AI model settings on this computer: no sync with the OriginShape account, and no Test in FreeCAD from the website (`settings_sync.py`) | on |

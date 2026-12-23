@@ -453,9 +453,13 @@ class GuiTurn:
 
     def on_approval(self, info: dict) -> None:
         """A question asked at this computer (``netguard.on_approval``; any thread). Offered to the browser too
-        when the setting allows it."""
+        when the setting allows it and the browser can show everything there is to read first."""
+        from .review_dialog import visible
+
         state = str(info.get("state") or "")
-        remote = state == "waiting" and remote_approvals() and bool(info.get("choices"))
+        script = visible(str(info.get("detailed") or ""))   # what the dialog in FreeCAD shows
+        remote = (state == "waiting" and remote_approvals() and bool(info.get("choices"))
+                  and connect.fits_browser(script))
         approval_id = info.get("id")
         with self._lock:
             if remote and isinstance(approval_id, int):
@@ -465,7 +469,7 @@ class GuiTurn:
         self.events.step(connect.approval_event(
             approval_id, state, _approval_what(info),
             choices=info.get("choices") if remote else (),
-            script=str(info.get("detailed") or "") if remote and info.get("op") == "code_permission" else "",
+            script=script if remote else "",
             by=str(info.get("by") or "")))
 
     def _on_account_problem(self, payload: str) -> None:

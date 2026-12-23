@@ -517,13 +517,18 @@ class StepReportTests(ConnectCase):
 
     def test_an_approval_offered_to_the_browser_carries_its_answers_and_script(self):
         choices = [{"key": "run", "label": "Run", "role": "YesRole"},
-                   {"key": "turn", "label": "Run all scripts this turn", "role": "AcceptRole"},
+                   {"key": "always", "label": "Always", "role": "AcceptRole"},
                    {"key": "deny", "label": "Don't run", "role": "RejectRole"}]
-        waiting = connect.approval_event(4, "waiting", "Run a script", choices=choices, script="x" * 30_000)
+        waiting = connect.approval_event(4, "waiting", "Run a script", choices=choices, script="x" * connect.SCRIPT_LIMIT)
         self.assertEqual(waiting["title"], "Waiting for your approval")
         self.assertEqual([(c["key"], c["tone"]) for c in waiting["choices"]],
-                         [("run", "approve"), ("turn", "approve"), ("deny", "decline")])
-        self.assertEqual(len(waiting["script"]), connect.SCRIPT_LIMIT)
+                         [("run", "approve"), ("always", "approve"), ("deny", "decline")])
+        self.assertEqual(waiting["script"], "x" * connect.SCRIPT_LIMIT)
+        too_long = connect.approval_event(4, "waiting", "Run a script", choices=choices,
+                                          script="x" * (connect.SCRIPT_LIMIT + 1))   # never approved half seen
+        self.assertEqual(too_long["title"], "Waiting for your approval in FreeCAD")
+        self.assertNotIn("choices", too_long)
+        self.assertNotIn("script", too_long)
         approved = connect.approval_event(4, "approved", "Run a script", choices=choices, script="x", by="browser")
         self.assertEqual((approved["title"], approved["by"], approved["ok"]), ("Approved in the browser", "browser", True))
         self.assertNotIn("choices", approved)

@@ -140,8 +140,9 @@ built here, in your FreeCAD:
 Oscar never takes a workspace task while it is busy with one of yours; the task waits. Everything a workspace task
 does stays behind the same approvals as your own chats: scripts and network access ask **here**, at this computer.
 **Approve scripts and network access from the workspace** is on by default once you connect: the website then
-offers the same question, with the script to read first, and an answer there is clicked in this dialog (which stays
-answerable here; *Always allow* is only ever offered here). With it on, anyone signed in to your OriginShape account
+offers the same question, with the whole script to read first, and an answer there is clicked in this dialog (which
+stays answerable here; *Always allow*, and a script too long for the website to show in full, are only ever answered
+here). With it on, anyone signed in to your OriginShape account
 can run code on this computer through Oscar, so turn it off if others use your account or you want to answer only
 at this computer. Turn **Connect to the OriginShape workspace** off to stop taking tasks.
 
@@ -250,8 +251,8 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
 ## Safety
 
 - **Python scripts are off by default.** Oscar builds with its CAD tools. If you switch on **⚙ → Scripts → Let
-  Oscar run Python scripts it writes**, the model may also write scripts, and Oscar shows you each one and asks
-  before it runs (with your user rights). Oscar blocks network access from those scripts unless you allow it, but
+  Oscar run Python scripts it writes**, the model may also write scripts, and Oscar shows you each one in full and
+  asks before it runs (with your full permissions). Oscar blocks network access from those scripts unless you allow it, but
   that block is a safeguard, not a sandbox, and file access is not restricted. Use a provider and model you trust,
   save your work, and keep backups.
 - **What is sent to the AI provider:** your messages, the results of Oscar's tools and small images of the 3D view.

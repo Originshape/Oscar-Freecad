@@ -345,7 +345,12 @@ class ConnectPanelTest(FlowTestCase):
         self.assertEqual((on["title"], on["script"]), ("Waiting for your approval", "print('hi')"))
         self.assertEqual([(c["key"], c["tone"]) for c in on["choices"]], [("run", "approve"), ("deny", "decline")])
         self.assertTrue(turn.awaiting_answer())
+        long = "x = 1\n" * connect.SCRIPT_LIMIT      # more than the browser shows: answered in FreeCAD only
+        netguard.on_approval({**info, "id": 23, "detailed": long, "state": "waiting"})
+        (whole,) = (event["data"] for event in turn.events.drain())
+        self.assertNotIn("choices", whole)
         with mock.patch.object(netguard, "answer_remote", return_value=True) as answer_remote:
+            turn.answer("approval-23", "run")
             turn.answer("approval-21", "run")     # not offered to the browser
             turn.answer("approval-22", "run")
         answer_remote.assert_called_once_with(22, "run")

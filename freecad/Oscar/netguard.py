@@ -177,6 +177,7 @@ def _bypass_reasons(code: str) -> list[str]:
 
 
 DENY_TIMEOUT_S = 120
+REVIEW_TIMEOUT_S = 600   # a question with a script to read first
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 
 # UI hook: the panel sets this so "Waiting for your approval…" replaces
@@ -510,7 +511,9 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
     Without a human to ask nothing is shown: ``NO_QT`` / ``NO_HUMAN`` (console sessions), and the caller must refuse.
     The dialog closes itself after ``timeout_s`` (default ``DENY_TIMEOUT_S``) with ``NO_ANSWER``; a request the busy
     GUI thread only reaches after that deadline answers ``NO_ANSWER`` without showing anything, and a GUI thread that
-    does not run it at all gives ``FAILED``. ``detailed`` goes into the scrollable "Show Details" area (plain text).
+    does not run it at all gives ``FAILED``. ``detailed`` is what the user must read first (a script, a list of
+    operations): all of it is shown with the question (``review_dialog``), never behind a button, the panel's question
+    card, which has no room for it, is not used, and the default time is ``REVIEW_TIMEOUT_S``.
     The panel shows "Waiting for your approval" meanwhile (``on_permission_wait``). The dialog is dispatched with
     ``reentrant=True``: it holds no transaction, so other GUI tasks keep running while it waits.
 
@@ -525,7 +528,7 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
     from .cad import dispatch
 
     app = QtWidgets.QApplication.instance()
-    limit = float(DENY_TIMEOUT_S if timeout_s is None else timeout_s)
+    limit = float((REVIEW_TIMEOUT_S if detailed else DENY_TIMEOUT_S) if timeout_s is None else timeout_s)
     # One deadline for the whole request. The dialog closes itself at it, and a request the GUI thread only reaches
     # afterwards (it was busy) is answered without a dialog: dispatch stops waiting 30 s later, so nobody is shown a
     # question the agent has already given up on.
@@ -551,7 +554,7 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
                 early.on_click()
             return early.key
         # The panel's question card gets the first chance (same rules; None falls through to the dialog)
-        if panel_surface is not None:
+        if panel_surface is not None and not detailed:
             try:
                 key = panel_surface(info, choices, max(0.0, remaining),
                                     lambda: _cancel_count() != asked_at, take_remote, by_remote)
@@ -577,15 +580,18 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
                 parent = Gui.getMainWindow()
             except Exception:  # noqa: BLE001
                 parent = None
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, title, text, QtWidgets.QMessageBox.NoButton, parent)
-        box.setObjectName(object_name)   # the rebrand stylesheet (ui_rebrand) and the GUI smoke test find the dialog by this name
-        plain = getattr(box, "setTextFormat", None)
-        if plain is not None:
-            plain(QtCore.Qt.PlainText)   # model-written text is data, never markup
-        if informative:
-            box.setInformativeText(informative)
         if detailed:
-            box.setDetailedText(detailed)
+            from .review_dialog import ReviewDialog
+
+            box = ReviewDialog(title, text, detailed, informative, parent)
+        else:
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, title, text, QtWidgets.QMessageBox.NoButton, parent)
+            plain = getattr(box, "setTextFormat", None)
+            if plain is not None:
+                plain(QtCore.Qt.PlainText)   # model-written text is data, never markup
+            if informative:
+                box.setInformativeText(informative)
+        box.setObjectName(object_name)   # tests and the GUI smoke test find the dialog by this name
         buttons = {}
         for choice in choices:
             role = getattr(QtWidgets.QMessageBox, choice.role, None)
