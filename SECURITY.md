@@ -19,11 +19,24 @@ What Oscar can do on your machine, and how it is limited:
   other programs it starts, and the separate process of `execute_code_headless`; imports that could get around the
   check (computed module names, Qt networking, `ctypes`, `multiprocessing`) are asked about before the script runs.
   This is a safeguard, not a sandbox: code written to get around it can.
-- **What leaves your machine:** your prompts, the tool results and small view images go to the model provider you
-  configure (with an OriginShape account: OriginShape's server, which forwards them to the AI model). Choose Ollama,
-  LM Studio or another local endpoint to keep everything on your machine. Once a day Oscar also asks the OriginShape
-  server for the latest Oscar version number (`GET /v1/plugin`, nothing about you is sent); Settings > Updates, or
-  `OSCAR_UPDATE_CHECK=0`, turns that off.
+- **Nothing goes to a remote AI service before you allow it in FreeCAD.** Oscar names the service and every kind of data it
+  sends there: your messages, the chat and the project's notes; names, dimensions, parameters, positions and materials in
+  your documents; pictures of the 3D view that Oscar takes by itself; the files you attach; file names and paths; scripts,
+  their output and error messages; what it read on the web; and the API key for that service. With an OriginShape account it
+  goes to OriginShape's server, which forwards it to the AI model, and the question adds the sign-in and this computer's
+  name, versions and operating system, your AI model settings (never a key), a copy of each chat and its files, and
+  ratings; connecting to the workspace is asked about separately. *Don't allow* is the default. The answer is kept per
+  address (scheme, host and port) in `oscar_settings.json`, and Oscar asks again when the address or the kinds of data
+  change. The check sits in front of the requests themselves (chat, Test connection, model lists, metadata, sign-in,
+  account, sync, workspace, update check), so a request nobody asked about is refused, not sent. Settings > Tools &
+  permissions > AI services takes an answer back; a turn that is already running finishes first, and signing out still
+  tells the server to end the sign-in.
+- **A server on this computer** (`localhost`, `127.0.0.0/8`, `::1`) needs no answer: with Ollama, LM Studio or another local
+  model everything stays on your machine. Oscar can't tell when a local server passes data on, except for the models
+  Ollama runs in its cloud (tags ending in `cloud`), which it asks about.
+- **The update check** asks the OriginShape server for the latest Oscar version number (`GET /v1/plugin`, nothing about you
+  is sent) once a day, only after you allowed Oscar to contact that server; Settings > Tools & permissions > Updates, or
+  `OSCAR_UPDATE_CHECK=0`, turns it off.
 - **API keys** of your own providers are kept in the system keychain (macOS Keychain, Windows Credential Manager, the
   Secret Service on Linux), else in `oscar_credentials.json` next to the settings file, readable by your user account
   only; Settings says which. Oscar's settings file (`oscar_settings.json`) holds a random reference to each key and never

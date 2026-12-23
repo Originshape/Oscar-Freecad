@@ -49,7 +49,7 @@ from typing import Any
 from PySide import QtCore
 
 from . import chats as _chats
-from . import connect
+from . import connect, data_consent
 from . import params as _params
 from .auth import account as _account
 from .providers import Message
@@ -85,7 +85,12 @@ BLOCKER_TEXT = {
     "no_profile": "Oscar in FreeCAD has no chat profile.",
     "outdated": "Oscar in FreeCAD is older than OriginShape supports. Update Oscar, then restart FreeCAD.",
     "consent": "Accept OriginShape’s Terms and Privacy Policy before Oscar can build: in FreeCAD, or on the website.",
+    "data_consent": "Allow Oscar to send data to OriginShape first: in FreeCAD, send Oscar a message or choose Refresh in the "
+                    "account menu.",
 }
+
+NOT_ALLOWED_TEXT = ("Not connected: Oscar sends nothing to the workspace until you allow it. Turn “Connect to the OriginShape "
+                    "workspace” off and on again to see what is sent.")
 
 _current: WorkspaceConnector | None = None
 
@@ -871,7 +876,10 @@ class WorkspaceConnector(QtCore.QObject):
     # setting and lifecycle ----------------------------------------------------------------------------------------
 
     def apply_setting(self) -> None:
-        on = _params.get_bool(connect.PREF, False)
+        """Start or stop the loop: it runs while the setting is on and the user allowed the data it sends."""
+        wanted = _params.get_bool(connect.PREF, False)
+        service = data_consent.account_service(data_consent.WORKSPACE_KINDS)
+        on = wanted and data_consent.allowed(service)
         if on and self._loop is None:
             self._loop = connect.Loop(self._session, start_turn=self._start_turn, is_idle=self._is_idle,
                                       on_state=self._state_reported.emit, versions=connect.versions(_freecad_version()),
@@ -885,6 +893,10 @@ class WorkspaceConnector(QtCore.QObject):
             self._loop = None
             self._on_state("off", "")
             _log("connect_off")
+        if wanted and not on:
+            self._on_state("blocked", NOT_ALLOWED_TEXT)
+        elif not wanted and self.state[0] == "blocked":
+            self._on_state("off", "")
 
     def shutdown(self) -> None:
         global _current
@@ -904,6 +916,7 @@ class WorkspaceConnector(QtCore.QObject):
     def _session() -> Any:
         from .auth import config, session
 
+        data_consent.require_account(data_consent.WORKSPACE_KINDS)   # another server since, or taken back
         try:
             return session.get_session(config.api_url())
         except Exception:  # noqa: BLE001 - an unusable server URL: nothing to connect to

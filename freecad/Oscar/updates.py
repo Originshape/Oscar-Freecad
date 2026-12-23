@@ -7,7 +7,8 @@ say an update is out to everyone, also to people who use their own AI provider a
 ``account.plugin_update`` reads them (``"available"``, or ``"required"`` when this Oscar is older than the server's
 minimum: then only the OriginShape account stops working, never a provider of your own).
 
-The check is made at most once a day per server (``CHECK_EVERY_S``), on a daemon thread of the account hub
+The check is made only once the user allowed Oscar to contact OriginShape (``data_consent``: asked by the menu command,
+the setting and a sign-in), at most once a day per server (``CHECK_EVERY_S``), on a daemon thread of the account hub
 (``settings_ui.AccountHub.check_updates``), and on demand from **Oscar → Check for Updates…**. It sends what any web
 request does (this computer's address, the ``Oscar-FreeCAD/<version>`` user agent) and nothing else. It is on by
 default; the ``CheckForUpdates`` preference (Settings) or ``OSCAR_UPDATE_CHECK=0`` turns it off.
@@ -22,7 +23,7 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from . import __version__
+from . import __version__, data_consent
 from .auth import account, config, transport
 from .auth.transport import AuthError
 
@@ -77,8 +78,18 @@ def parse(data: Any, *, checked_at: float | None = None) -> Release:
                    at if math.isfinite(at) else 0.0)
 
 
+def allowed() -> bool:
+    """Whether the user allowed Oscar to ask OriginShape's server for the latest version."""
+    return data_consent.allowed(data_consent.account_service(data_consent.UPDATE_KINDS))
+
+
 def enabled() -> bool:
-    """The daily check is on: not switched off by ``OSCAR_UPDATE_CHECK=0`` or the ``CheckForUpdates`` preference."""
+    """The daily check runs: switched on (``wanted``) and allowed by the user (``allowed``)."""
+    return wanted() and allowed()
+
+
+def wanted() -> bool:
+    """The daily check is not switched off by ``OSCAR_UPDATE_CHECK=0`` or the ``CheckForUpdates`` preference."""
     if (os.environ.get(ENV) or "").strip() == "0":
         return False
     try:
@@ -109,12 +120,13 @@ def due(api_url: str, *, now: float | None = None) -> bool:
 
 
 def fetch(api_url: str | None = None) -> Release:
-    """``GET {api_url}/v1/plugin`` now (blocking, ``TIMEOUT``), remembered for ``cached``. Raises ``AuthUnavailable``
+    """``GET {api_url}/v1/plugin`` now (blocking, ``TIMEOUT``), remembered for ``cached``. Raises ``NotAllowed`` (the user
+    hasn't allowed it), ``AuthUnavailable``
     (network, 429, 5xx) or ``AuthError`` (a server that doesn't answer like OriginShape)."""
     url = config.normalise_url(api_url) if api_url else config.api_url()
     with _LOCK:
         _ASKED[url] = time.time()
-    reply = transport.request("GET", url + PATH, timeout=TIMEOUT)
+    reply = transport.request("GET", url + PATH, timeout=TIMEOUT, sends=data_consent.UPDATE_KINDS)
     if transport.is_unavailable(reply.status):
         raise transport.unavailable(reply)
     if reply.status != 200:

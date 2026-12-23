@@ -1091,7 +1091,8 @@ class Loop:
                 self._stop.wait(BACKOFF_S[min(failures, len(BACKOFF_S)) - 1])
             except AuthError as e:
                 greeted = False
-                if getattr(e, "code", "") in ("waitlisted", "suspended", "forbidden", _account.PLUGIN_OUTDATED):
+                if getattr(e, "code", "") in ("waitlisted", "suspended", "forbidden", transport.NotAllowed.code,
+                                              _account.PLUGIN_OUTDATED):
                     self._state_is("blocked", str(e))
                     self._stop.wait(BLOCKED_RETRY_S)
                 else:

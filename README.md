@@ -241,10 +241,10 @@ the model (`model.FCStd`), every step and script, snapshots, `NOTES.md`, exports
 
 ## Updates
 
-Oscar asks the OriginShape server once a day whether a newer version is out (only the version number comes back;
-nothing about you or your work is sent). When one is, the panel header says so, with a link to the download page.
-**Oscar → Check for Updates…** asks at any time, and **⚙ → Tools & permissions → Updates** turns the daily check
-off.
+**Oscar → Check for Updates…** asks the OriginShape server whether a newer version is out (nothing about you or your work
+is sent). The first time, Oscar asks whether it may contact that server; once you allow it, or allow Oscar to use an
+OriginShape account, it also checks once a day. When a newer version is out, the panel header says so, with a link to the
+download page. **⚙ → Tools & permissions → Updates** turns the daily check on or off.
 
 To update: in the **Addon Manager**, select **Oscar** and click **Update** (an install from the Addon Manager), or
 replace the `Mod/Oscar` folder with the new release ZIP (a ZIP install); then restart FreeCAD. Your chats, projects and settings
@@ -258,9 +258,18 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
   asks before it runs (with your full permissions). Oscar blocks network access from those scripts unless you allow it, but
   that block is a safeguard, not a sandbox, and file access is not restricted. Use a provider and model you trust,
   save your work, and keep backups.
-- **What is sent to the AI provider:** your messages, the results of Oscar's tools and small images of the 3D view.
-  With an OriginShape account this goes to OriginShape's server, which forwards it to the AI model. Use Ollama or LM
-  Studio to keep everything on your computer.
+- **Oscar asks before it sends anything to an AI service.** The first time you use one (a message, **Test connection**,
+  **Load models**, a sign-in), Oscar names the service and lists the data it sends there: your messages, the names,
+  dimensions and positions in your documents, pictures of the 3D view that Oscar takes by itself, what you attach, file
+  paths, scripts with their output and error messages, and web pages it read for you. Nothing goes out before you click
+  **Allow**. Your answer is kept per service; Oscar asks again if a later version sends another kind of data. Take it back
+  in **⚙ → Tools & permissions → AI services**.
+- **OriginShape accounts:** the same data goes to OriginShape's server, which forwards it to the AI model. The question also
+  lists what an account adds: your sign-in, your AI model settings, a copy of your chats and files, and, if you turn it on,
+  the workspace.
+- **To keep everything on your computer** use Ollama or LM Studio with a local model. Oscar doesn't ask about a server on
+  this computer, and can't tell when such a server passes your data on; it does ask about the models Ollama runs in its
+  own cloud (their names end in `cloud`).
 - **API keys** of your own providers and **your OriginShape sign-in** are kept in the system keychain (macOS Keychain,
   Windows Credential Manager, the Secret Service on Linux). Where none can be used, they are kept in
   `oscar_credentials.json` next to the settings file, readable by your user account only, and Oscar tells you so. A key
@@ -270,7 +279,7 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
 - **Network access** (downloading a board's STEP model, reading a datasheet) is asked for first, once per turn or
   always for one tool and site. Saved permissions can be removed in **⚙ → Network permissions**.
 - **The daily update check** asks the OriginShape server for the latest version number, with nothing about you
-  or your work; turn it off in **⚙ → Tools & permissions → Updates**.
+  or your work, and only after you allowed it; turn it off in **⚙ → Tools & permissions → Updates**.
 - **MCP bridge** (the **Toggle Oscar MCP bridge** button) lets other AI apps on your computer drive FreeCAD, which
   includes running code with your full permissions; Oscar warns you before it starts. It is off by default, listens
   only on `127.0.0.1:9876`, and accepts only requests with the token it writes to a file that only you can read.

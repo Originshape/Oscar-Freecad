@@ -6,6 +6,9 @@ Why a single door: every auth request needs the same guarantees.
 * The ``Oscar-FreeCAD/<version>`` user agent.
 * No redirects. ``requests`` re-sends a form body (a refresh token, a code) to wherever a 307/308 points, and a
   token must only ever reach the server it was meant for.
+* The user's consent: nothing goes to OriginShape before the user allowed it in FreeCAD (``data_consent``); a request
+  they didn't allow raises ``NotAllowed`` and is never made. ``sends`` names the kinds of data in it, all of an account's
+  by default. A sign-out needs none (``revoke_quietly``).
 * A capped body: an auth answer is a few hundred bytes, so a flood is refused instead of being buffered.
 * Failures that are safe to show and log. ``requests`` quotes header values and URLs in its exception messages, and
   a header can hold a token, so a transport failure becomes ``AuthUnavailable`` built from the host and the
@@ -116,6 +119,12 @@ class SignInTimedOut(AuthError):
     """No answer from the browser within the time allowed."""
 
     code = "timeout"
+
+
+class NotAllowed(AuthError):
+    """The user hasn't allowed Oscar to send data to OriginShape (``data_consent``), or took it back. A session is kept."""
+
+    code = "not_allowed"
 
 
 class InvalidServerURL(AuthError):
@@ -254,15 +263,22 @@ def _read_capped(response: requests.Response) -> bytes | None:
     return b"".join(chunks)
 
 
+def _require_consent(url: str, sends: tuple[str, ...] | None) -> None:
+    from .. import data_consent
+
+    data_consent.require_account(data_consent.ACCOUNT_KINDS if sends is None else sends, url)
+
+
 def request(method: str, url: str, *, timeout: TimeoutSpec = DEFAULT_TIMEOUT, headers: dict[str, str] | None = None,
             data: dict[str, str] | None = None, json_body: Any = None, content: bytes | None = None,
-            content_type: str = "application/octet-stream") -> Reply:
-    """One HTTP exchange with the guarantees in the module docstring. Raises ``AuthUnavailable`` for a transport
-    failure and ``AuthError`` for an oversized answer; every HTTP status (including 4xx/5xx) is returned.
-    ``content`` sends raw bytes as the body (a file upload), typed ``content_type``; it excludes ``data`` and
-    ``json_body``."""
+            content_type: str = "application/octet-stream", sends: tuple[str, ...] | None = None) -> Reply:
+    """One HTTP exchange with the guarantees in the module docstring. Raises ``NotAllowed`` without the user's consent,
+    ``AuthUnavailable`` for a transport failure and ``AuthError`` for an oversized answer; every HTTP status (including
+    4xx/5xx) is returned. ``content`` sends raw bytes as the body (a file upload), typed ``content_type``; it excludes
+    ``data`` and ``json_body``."""
     if content is not None and (data is not None or json_body is not None):
         raise ValueError("content excludes data and json_body")
+    _require_consent(url, sends)
     hdrs = {"User-Agent": user_agent(), "Accept": "application/json"}
     if content is not None:
         hdrs["Content-Type"] = content_type
@@ -303,8 +319,9 @@ def download(url: str, dest: str, *, max_bytes: int, sha256: str = "", timeout: 
     """GET ``url`` into the file ``dest`` (its folder must exist). For a 200 the body streams to a temporary file
     beside ``dest``, which replaces ``dest`` only once complete, at most ``max_bytes`` long and, when ``sha256`` is
     given, matching it: returns ``(reply without body, Saved)``. Any other status returns ``(reply, None)`` with the
-    (capped) body, as ``request`` does, and leaves no file behind. Raises ``AuthUnavailable`` for a transport failure
-    and ``AuthError`` (``code`` ``too_large`` or ``corrupt``) for a file that is not what was announced."""
+    (capped) body, as ``request`` does, and leaves no file behind. Raises ``NotAllowed`` without the user's consent,
+    ``AuthUnavailable`` for a transport failure and ``AuthError`` (``code`` ``too_large`` or ``corrupt``) for a file that is not what was announced."""
+    _require_consent(url, None)
     hdrs = {"User-Agent": user_agent(), "Accept": "*/*"}
     hdrs.update(headers or {})
     failure, problem = "", None
@@ -476,11 +493,12 @@ def token_set(reply: Reply, *secrets: str) -> TokenSet:
 
 
 def revoke_quietly(endpoint: str, token: str, *, timeout: TimeoutSpec = REVOKE_TIMEOUT) -> bool:
-    """Best-effort RFC 7009 revocation of a refresh token; True when the server answered 200. Never raises."""
+    """Best-effort RFC 7009 revocation of a refresh token; True when the server answered 200. Never raises. It needs no
+    consent to send data: it ends the sign-in."""
     if not endpoint or not token:
         return False
     try:
-        reply = request("POST", endpoint, timeout=timeout,
+        reply = request("POST", endpoint, timeout=timeout, sends=(),
                         data={"token": token, "token_type_hint": "refresh_token", "client_id": CLIENT_ID})
     except AuthError:
         return False

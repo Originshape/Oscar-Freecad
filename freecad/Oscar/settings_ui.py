@@ -99,6 +99,8 @@ from PySide import QtCore, QtGui, QtWidgets
 from . import __version__
 from . import codeguard as _codeguard
 from . import connect as _connect
+from . import data_consent as _data_consent
+from . import data_consent_gui as _data_consent_gui
 from . import params as _params
 from . import provider_keys as _provider_keys
 from . import settings_model as _model
@@ -715,6 +717,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self.tabs.addTab(page, "AI model")
 
         page, column = self._page("oscarSettingsToolsTab")
+        column.addWidget(self._build_data_consents())
         column.addWidget(self._build_net_permissions())
         column.addWidget(self._build_web())
         column.addWidget(self._build_scripts())
@@ -764,7 +767,8 @@ class SettingsDialog(QtWidgets.QDialog):
         layout.setSpacing(6)
         self.update_check = QtWidgets.QCheckBox("Check for a newer Oscar once a day")
         self.update_check.setObjectName("oscarUpdateCheck")
-        self.update_check.setChecked(_params.get_bool(_updates.PREF, True))
+        self._show_update_check()
+        self.update_check.clicked.connect(self._update_check_clicked)
         layout.addWidget(self.update_check)
         info = (f"This is Oscar {__version__}. The check asks the OriginShape server for the latest version number; it "
                 "sends nothing about you or your work. Oscar → Check for Updates… asks at any time.")
@@ -772,6 +776,88 @@ class SettingsDialog(QtWidgets.QDialog):
             info += f" ({_updates.ENV}=0 is set, so Oscar doesn't check in this session.)"
         layout.addWidget(self._hint(info))
         return box
+
+    def _show_update_check(self) -> None:
+        """Ticked when the daily check really runs: switched on, and allowed by the user (``_update_shown``: what Save
+        compares with, so that a missing yes never changes the switch)."""
+        self._updates_allowed = _updates.allowed()
+        self._update_shown = self._updates_allowed and _params.get_bool(_updates.PREF, True)
+        self.update_check.setChecked(self._update_shown)
+
+    def _update_check_clicked(self, on: bool) -> None:
+        on = on and _data_consent_gui.ask_account(self, _data_consent.UPDATE_KINDS)
+        self._consents_changed()
+        self.update_check.setChecked(on)
+
+    def _build_data_consents(self) -> QtWidgets.QGroupBox:
+        """The AI services the user allowed Oscar to send data to (``data_consent``), with Remove."""
+        box = QtWidgets.QGroupBox("AI services")
+        box.setObjectName("oscarDataConsents")
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setSpacing(6)
+        layout.addWidget(self._hint("Services you allowed Oscar to send data to. After you remove one, Oscar asks again before "
+                                    "it sends that service anything more (a task that is running finishes first)."))
+        self.consent_empty = self._hint("None yet: Oscar asks you before it sends anything to a service.",
+                                        "oscarDataConsentEmpty")
+        layout.addWidget(self.consent_empty)
+        self.consent_list = QtWidgets.QListWidget()
+        self.consent_list.setObjectName("oscarDataConsentList")
+        self.consent_list.setMaximumHeight(120)
+        self.consent_list.currentRowChanged.connect(lambda row: self.consent_remove_btn.setEnabled(row >= 0))
+        layout.addWidget(self.consent_list)
+        row = QtWidgets.QHBoxLayout()
+        self.consent_remove_btn = QtWidgets.QPushButton("Remove")
+        self.consent_remove_btn.setObjectName("oscarDataConsentRemove")
+        self.consent_remove_btn.setAutoDefault(False)
+        self.consent_remove_btn.clicked.connect(self._remove_data_consent)
+        row.addWidget(self.consent_remove_btn)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self._show_data_consents()
+        return box
+
+    def _show_data_consents(self) -> None:
+        self._consent_rows = _data_consent.granted()
+        self.consent_list.clear()
+        self.consent_list.addItems([row["label"] for row in self._consent_rows])
+        self.consent_list.setVisible(bool(self._consent_rows))
+        self.consent_empty.setVisible(not self._consent_rows)
+        self.consent_remove_btn.setVisible(bool(self._consent_rows))
+        self.consent_remove_btn.setEnabled(self.consent_list.currentRow() >= 0)
+
+    def _consents_changed(self) -> None:
+        """The user may just have allowed a service, or taken a yes back: show it, here and in the update check."""
+        self._show_data_consents()
+        if _updates.allowed() != self._updates_allowed:
+            self._show_update_check()
+
+    def _remove_data_consent(self) -> None:
+        row = self.consent_list.currentRow()
+        if not 0 <= row < len(self._consent_rows):
+            return
+        try:
+            _data_consent_gui.withdraw(self._consent_rows[row]["key"])
+        except OSError as e:
+            self._save_failed(f"✗ Could not change the AI services: {e}")
+            return
+        self.save_label.setVisible(False)
+        self._consents_changed()
+        self._show_connect_state()
+
+    def _may_send(self, profile: Profile) -> bool:
+        """Whether Oscar may send data to ``profile``'s service: asks the user when they haven't allowed it yet."""
+        allowed = _data_consent_gui.ask_profile(self, profile)
+        self._consents_changed()
+        return allowed
+
+    def _may_sign_in(self) -> bool:
+        """Whether Oscar may contact OriginShape for a sign-in: asks the user when they haven't allowed it yet."""
+        if _data_consent_gui.ask_account(self):
+            self._consents_changed()
+            return True
+        self._account_say("Not signed in: Oscar sends nothing to OriginShape until you allow it.", error=True)
+        self._render_account()
+        return False
 
     def _build_net_permissions(self):
         """The Network permissions group: the grants with Remove / Revoke all."""
@@ -1606,6 +1692,10 @@ class SettingsDialog(QtWidgets.QDialog):
     }
 
     def _apply_connect(self, on: bool) -> None:
+        if on and not _data_consent_gui.ask_account(self, _data_consent.WORKSPACE_KINDS):
+            self.connect_check.setChecked(False)
+            return
+        self._consents_changed()
         _params.set_bool(_connect.PREF, bool(on))
         from . import connect_gui
 
@@ -1893,7 +1983,7 @@ class SettingsDialog(QtWidgets.QDialog):
             self._render_account()
             return
         url = self._account_api_url()
-        if not url:
+        if not url or not self._may_sign_in():
             return
         self._cancel_account_jobs()
         try:
@@ -1927,7 +2017,7 @@ class SettingsDialog(QtWidgets.QDialog):
             self._render_account()
             return
         url = self._account_api_url()
-        if not url:
+        if not url or not self._may_sign_in():
             return
         self._cancel_account_jobs()
         flow = DeviceSignIn(url)
@@ -1979,7 +2069,7 @@ class SettingsDialog(QtWidgets.QDialog):
             self._account_say("Paste your OriginShape API key first.", error=True)
             return
         url = self._account_api_url()
-        if not url:
+        if not url or not self._may_sign_in():
             return
         self._cancel_account_jobs()
 
@@ -2605,6 +2695,9 @@ class SettingsDialog(QtWidgets.QDialog):
         if not profile.base_url:
             self.test_label.setText("✗ Set the Base URL first, then load models.")
             return
+        if not self._may_send(profile):
+            self.test_label.setText("✗ Nothing was sent: you didn't allow it.")
+            return
         self.test_label.setText("Loading models…")
         snapshot = copy.deepcopy(profile)
 
@@ -2663,6 +2756,9 @@ class SettingsDialog(QtWidgets.QDialog):
         if profile is None or self._no_provider_yet(profile):
             return
         self._test_account = account
+        if not self._may_send(profile):
+            self._test_says(account, "✗ Nothing was sent: you didn't allow it.")
+            return
         self._test_says(account, "Testing…")
         snapshot = copy.deepcopy(profile)
 
@@ -2742,7 +2838,8 @@ class SettingsDialog(QtWidgets.QDialog):
             _params.set_string("search_backend_url", self.search_url_edit.text().strip())
             _params.set_string("web_allowlist_extra", self.allow_extra_edit.text().strip())
             _params.set_bool(_codeguard.PREF, self.allow_code_check.isChecked())
-            _params.set_bool(_updates.PREF, self.update_check.isChecked())
+            if self.update_check.isChecked() != self._update_shown:
+                _params.set_bool(_updates.PREF, self.update_check.isChecked())
         except OSError as e:
             # The settings file is locked or unreadable right now (a scanner or sync client, permissions): say so
             # and keep what was typed; the dialog stays open.

@@ -52,6 +52,12 @@
   settings started from Anthropic. Now nothing is selected: the panel asks which service to use (your own provider, a
   local model or an OriginShape account), a new profile has no provider until you pick one, and a profile without a base
   URL is refused instead of going to OpenAI. The last profile can be removed too. Your existing profiles stay as they are.
+- **Oscar asks before it sends anything to an AI service**: the first time it needs a remote service, Oscar names it, lists
+  every kind of data it sends there (also what it sends by itself, such as pictures of the 3D view), and sends nothing until
+  you click *Allow*. This covers chat, *Test connection*, *Load models*, signing in to OriginShape, the workspace and the
+  update check, which used to run once a day without asking. The answer is per service, is asked for again when the service
+  or the kinds of data change, and can be taken back in ⚙ → Tools & permissions → *AI services*. Local models need none.
+  After this update Oscar asks once for each service you already use.
 
 ### Fixed
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn

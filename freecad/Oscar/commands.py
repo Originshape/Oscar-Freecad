@@ -192,9 +192,11 @@ class CheckUpdatesCommand:
 def check_for_updates() -> None:
     """Oscar → Check for Updates…: ``updates.fetch`` on a daemon thread (FreeCAD stays responsive), then a message
     with the answer; a newer Oscar also shows in the panel (the account hub takes the answer in)."""
-    from . import __version__, updates
+    from . import __version__, data_consent, data_consent_gui, updates
     from .auth.transport import AuthError
 
+    if not data_consent_gui.ask_account(Gui.getMainWindow(), data_consent.UPDATE_KINDS):
+        return
     result: dict = {}
 
     def work() -> None:

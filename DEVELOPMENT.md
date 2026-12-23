@@ -99,6 +99,8 @@ freecad/Oscar/
 ├── params.py         settings file, profiles (each with a stable id) and provider presets; provider_keys.py: their API
 │                     keys, in the keychain; profile_gate.py: whether a profile may be used now; settings_model.py /
 │                     settings_ui.py: the dialog and the AccountHub (the account state the panel and the dialog share)
+├── data_consent.py   the user's yes to each remote AI service and the kinds of data it gets (pure);
+│                     data_consent_gui.py: the question
 ├── settings_sync.py  the AI model settings synced with the account (pure): the Syncer, its thread and triggers, the
 │                     website's Test in FreeCAD; settings_wire.py (ids, the active profile, the gate, the wire format),
 │                     settings_merge.py (the three-way merge and the dialog's Save), keyguard.py (keys and pieces of
@@ -166,6 +168,12 @@ Most providers speak the OpenAI chat-completions protocol. For those, adding a *
    window, vision, reasoning controls. Oscar also learns these at run time from the provider's answers.
 3. Test it from the settings dialog (**Test connection** checks a reply, a tool call and an image), and run
    `scripts/test.sh full test_providers test_provider_catalogue test_models`.
+
+**Consent.** `make_provider`, the model list and the probes refuse a profile until the user allowed its service
+(`profile_gate.refusal`, code `data_consent`), so a new provider needs nothing for that as long as every request it makes
+comes after one of them. When Oscar starts to send a kind of data that `data_consent.KINDS` doesn't describe, add the kind
+there and to `PROVIDER_KINDS` or `ACCOUNT_KINDS`: everyone is then asked again. Requests to OriginShape go through
+`auth.transport.request` / `download`, which refuse them the same way (`NotAllowed`).
 
 A provider with its own wire protocol needs a class next to `AnthropicProvider` and `OpenAICompatProvider` in
 `freecad/Oscar/providers.py` (or its own module, like `provider_ollama.py`) and a branch in `make_provider`.
@@ -421,7 +429,8 @@ parameters. API keys are not in it: a profile's `key_ref` names the entry of its
 on top of `auth/keystore.py`), `params` fills `Profile.api_key` in when it reads the profiles and stores a changed key
 before it writes the file. A key that can't be read (a locked keychain) leaves `api_key` empty and `key_ref` set, and
 is never dropped for it: code that removes a key calls `Profile.set_key("")`. Chats are stored in `<FreeCAD user folder>/Oscar/chats`. Its top-level keys: `profiles` (each with an `id`),
-`active_profile` (a name) and `active_profile_id`, `prefs`, `model_caps`, `net_grants` and `ai_sync` (the snapshot of
+`active_profile` (a name) and `active_profile_id`, `prefs`, `model_caps`, `net_grants`,
+`data_consents` (address -> the kinds of data allowed) and `ai_sync` (the snapshot of
 the last settings sync). Keep new keys additive: an older Oscar keeps top-level keys it doesn't know as they are and
 drops profile fields it doesn't know when it saves (ids are then found again by name, see
 [AI model settings sync](#ai-model-settings-sync)).
@@ -455,7 +464,8 @@ drops profile fields it doesn't know when it saves (ids are then found again by 
 `tests/support/isolation.py` gives every test process `OSCAR_ALLOW_CODE=1`, `OSCAR_CREDENTIAL_STORE=memory`,
 `OSCAR_UPDATE_CHECK=0`, `OSCAR_SETTINGS_SYNC=0` and `OSCAR_API_URL=http://127.0.0.1:9` (nothing listens there), so no
 test can reach your keychain or a real server (the tests of the update check and of the settings sync turn them on
-against the fake server).
+against the fake server). It also counts every AI service as allowed by the user; `isolation.asking_for_consent()` turns
+the question back on for the tests about it.
 
 ## Logs
 

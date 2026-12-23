@@ -190,6 +190,27 @@ def main():
     check("bridge running", bridge.is_running(), bridge.status_line())
 
 
+    # ---------------------------- a remote service is asked about first (declined here, so nothing is sent)
+    remote = params.Profile(name="remote", provider="openai_compat", base_url="https://llm.example.invalid/v1", model="m")
+    asked = {}
+
+    def _decline():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        asked.update(name=dialog.objectName(), default_is_no=dialog.deny_btn.isDefault(),
+                     fits=dialog.height() <= dialog.screen().availableGeometry().height())
+        dialog.deny_btn.click()
+
+    content._chat_profile = lambda session=None: remote
+    content.input.setPlainText("Build the smoke test box.")
+    QtCore.QTimer.singleShot(500, _decline)
+    content._send()
+    del content._chat_profile
+    check("a remote AI service is asked about before anything is sent",
+          asked == {"name": "oscarDataConsent", "default_is_no": True, "fits": True} and content.worker is None
+          and content.input.toPlainText() == "Build the smoke test box." and "Not sent" in content.blocks[-1].text,
+          str(asked))
+    content.blocks.pop()
+
     # ------------------------------------------------------- drive one turn
     content.input.setPlainText("Build the smoke test box.")
     content._send()

@@ -65,7 +65,7 @@ from PySide import QtCore, QtGui, QtWidgets
 
 from . import __version__
 from . import attachments as _attach
-from . import consent_gui, panel_chats, paths
+from . import consent_gui, data_consent, data_consent_gui, panel_chats, paths
 from . import panel_theme as _theme
 from . import params as _params
 from . import profile_gate as _profile_gate
@@ -711,6 +711,10 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         key = (self._catalog_generation, profile.name)
         if key in self._catalog_jobs:
             return
+        if not data_consent.allowed(data_consent.service_for(profile)):   # opening a menu never asks for it
+            self._model_catalogs[profile.name] = {"models": [], "error": "Oscar asks you before it contacts this service",
+                                                  "loading": False, "asks": True}
+            return
         self._model_catalogs[profile.name] = {"models": [], "error": "Loading model catalog…", "loading": True}
         signals = _ModelCatalogSignals(self)
         signals.loaded.connect(self._model_catalog_loaded)
@@ -793,7 +797,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             empty = menu.addAction("Choose a profile first")
             empty.setEnabled(False)
             return
-        if selected.name not in self._model_catalogs:
+        if self._model_catalogs.get(selected.name, {"asks": True}).get("asks"):   # not read yet, or not allowed then
             self._fetch_profile_catalog(selected)
         catalog = self._model_catalogs.get(selected.name, {})
         models = list(catalog.get("models") or [])
@@ -824,12 +828,14 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         menu.clear()
         selected = self._chat_profile()
         for profile in self._profiles:
-            if profile.name not in self._model_catalogs:
+            if self._model_catalogs.get(profile.name, {"asks": True}).get("asks"):   # not read yet, or not allowed then
                 self._fetch_profile_catalog(profile)
             catalog = self._model_catalogs.get(profile.name, {})
             models = catalog.get("models") or []
             if catalog.get("loading"):
                 count = "loading…"
+            elif catalog.get("asks"):
+                count = "asks before sending"
             elif catalog.get("error") and not models:
                 count = "unavailable"
             else:
@@ -846,9 +852,15 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         refresh = menu.addAction("Refresh model catalogs")
         refresh.triggered.connect(self._refresh_model_catalogs)
 
-    def _refresh_model_catalogs(self) -> None:
+    def _forget_model_catalogs(self) -> None:
         self._catalog_generation += 1
-        self._model_catalogs.clear()
+        self._model_catalogs = {}
+
+    def _refresh_model_catalogs(self) -> None:
+        selected = self._chat_profile()
+        if selected is not None:
+            data_consent_gui.ask_profile(self, selected)
+        self._forget_model_catalogs()
         self._rebuild_profile_menu()
         self._rebuild_model_menu()
 
@@ -988,12 +1000,16 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             page = {"manage": "manage", "waitlist": "waitlist", "download": "download"}.get(action, "billing")
             url = links.get(page) or links.get("app") or ""
             if not url:
+                if not data_consent_gui.ask_account(self):
+                    return
                 self._refresh_account(force=True)
                 self._flash_status("Oscar does not know the OriginShape website yet: it is checking your account; try "
                                    "again in a moment.", 6000)
                 return
             self._open_external(url)
         elif action == "refresh":
+            if not data_consent_gui.ask_account(self):
+                return
             self._refresh_account(force=True)
             self._flash_status("Checking your OriginShape account…")
         elif action == "signout":
@@ -1065,7 +1081,8 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
     def _send_blocker(self, profile) -> str:
         """Why a send must not start a turn, from LOCAL facts only (no network): ``no_profile``, ``endpoint`` (a sync
         made the profile or changed its provider or base URL, and the user hasn't confirmed it yet), ``key`` (its key
-        could not be read from the keychain), ``no_key``, ``server``
+        could not be read from the keychain), ``no_key``, ``data_consent`` (the user hasn't allowed Oscar to send data to
+        this service), ``server``
         (the configured OriginShape server is refused), ``signed_out``, ``waitlisted``, ``outdated`` (this Oscar is
         older than the server's minimum version), ``consent`` (the account has not accepted OriginShape's current
         Terms: never for another provider); ``""`` lets the turn go. The
@@ -1074,19 +1091,21 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         if profile is None:
             return "no_profile"
         code = _profile_gate.refusal(profile)[0]
-        if code:
+        if code and code != "data_consent":
             return {"endpoint_changed": "endpoint", "key_unreadable": "key"}.get(code, code)
         if not _params.is_account_profile(profile):
             if not profile.api_key and profile.provider == "anthropic":
                 return "no_key"
-            return ""
+            return code
         state = self._account_state()
         if state.get("error_code") in ("invalid_url", "insecure_url"):
             return "server"
         if not state.get("known"):
-            return ""
+            return code
         if not state.get("signed_in"):
             return "signed_out"
+        if code:
+            return code
         snapshot = state.get("snapshot") or {}
         fresh = time.time() - float(snapshot.get("fetched_at") or 0.0) < _WAITLIST_FRESH_S
         if snapshot.get("status") == "waitlisted" and fresh:
@@ -1101,8 +1120,9 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
             return "consent"
         return ""
 
-    def _block_send(self, blocker: str) -> None:
-        """Show why the send did not start a turn; the typed text and the attachments stay where they are."""
+    def _block_send(self, blocker: str, profile=None) -> None:
+        """Show why the send with ``profile`` did not start a turn; the typed text and the attachments stay where they
+        are."""
         if blocker == "no_profile":
             if self._profiles_read:
                 self._show_account_card("onboarding", reason="no_service")
@@ -1111,7 +1131,10 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
                                           "open). Try again in a moment.")
                 self._render()
         elif blocker in ("endpoint", "key"):
-            self._append(Block.ERROR, _profile_gate.refusal(_params.active_profile())[1])
+            self._append(Block.ERROR, _profile_gate.refusal(profile or _params.active_profile())[1])
+            self._render()
+        elif blocker == "data_consent":
+            self._append(Block.ERROR, f"Not sent. {_profile_gate.refusal(profile)[1]}")
             self._render()
         elif blocker == "server":
             problem = self._account_state().get("error") or "The OriginShape server URL cannot be used."
@@ -1521,8 +1544,12 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         if not text and not pending:
             return
         blocker = self._send_blocker(profile)
+        if blocker == "data_consent" and workspace is None and data_consent_gui.ask_profile(self, profile):
+            self._forget_model_catalogs()
+            self._send()   # from the start: anything can have happened while the question was open
+            return
         if blocker:
-            self._block_send(blocker)
+            self._block_send(blocker, profile)
             if workspace is not None:
                 workspace.turn.refuse(blocker)
             elif blocker == "consent":   # the user is here and wants to chat: the prompt, at once

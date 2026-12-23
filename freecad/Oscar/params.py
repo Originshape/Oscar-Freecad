@@ -1135,6 +1135,49 @@ def remove_net_grant(tool: str, host: str) -> bool:
         return True
 
 
+def get_data_consents() -> dict[str, dict]:
+    """The AI services the user allowed Oscar to send data to (``data_consent``), oldest first: ``{address: {"name",
+    "kinds", "granted_at"}}``. Malformed entries are dropped."""
+    with _LOCK:
+        raw = _read_state().get("data_consents")
+    out: dict[str, dict] = {}
+    for key, entry in raw.items() if isinstance(raw, dict) else ():
+        if not isinstance(entry, dict) or not isinstance(entry.get("kinds"), list):
+            continue
+        name, stamp = entry.get("name"), entry.get("granted_at")
+        out[key] = {"name": name if isinstance(name, str) else "",
+                    "kinds": [k for k in entry["kinds"] if isinstance(k, str)],
+                    "granted_at": stamp if isinstance(stamp, str) else ""}
+    return out
+
+
+def add_data_consent(key: str, name: str, kinds) -> None:
+    """Remember that the user allowed the service ``key`` to get these ``kinds`` of data, besides those allowed before."""
+    with _LOCK:
+        state = _read_state(for_write=True)
+        consents = state.get("data_consents")
+        consents = dict(consents) if isinstance(consents, dict) else {}
+        before = consents.get(key)
+        before = before.get("kinds") if isinstance(before, dict) else None
+        kept = [k for k in before if isinstance(k, str)] if isinstance(before, list) else []
+        consents[key] = {"name": name, "kinds": kept + [k for k in kinds if k not in kept],
+                         "granted_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        state["data_consents"] = consents
+        _write_state(state)
+
+
+def remove_data_consent(key: str) -> bool:
+    """Forget the user's yes to the service ``key``; True when there was one."""
+    with _LOCK:
+        state = _read_state(for_write=True)
+        consents = state.get("data_consents")
+        if not isinstance(consents, dict) or key not in consents:
+            return False
+        state["data_consents"] = {k: v for k, v in consents.items() if k != key}
+        _write_state(state)
+        return True
+
+
 def clear_net_grants() -> int:
     """Remove every per-(tool, host) grant (the legacy ``AllowNetwork`` pref is NOT touched here); returns how many."""
     with _LOCK:
