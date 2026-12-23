@@ -1,4 +1,4 @@
-"""G10: ``oscar.recon.datums`` — the 3-2-1 datum PROPOSAL and symmetry scores.
+"""G10: ``freecad.Oscar.recon.datums`` — the 3-2-1 datum PROPOSAL and symmetry scores.
 
 A plate reads XY within 0.05 deg (the acceptance residual); a shaft's dominant axis
 proposes Z within 0.05 deg; an equiangular cube flags its primary-plane ambiguity;
@@ -22,7 +22,7 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import numpy as np  # noqa: E402
 
-from oscar.recon import datums, recognize  # noqa: E402
+from freecad.Oscar.recon import datums, recognize  # noqa: E402
 
 
 def _angle_to(n, axis):

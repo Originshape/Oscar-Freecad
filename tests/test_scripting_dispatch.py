@@ -1,5 +1,5 @@
-"""The GUI-thread dispatcher (``oscar.cad.dispatch``: abandoned requests, the ``should_stop`` poll, the STILL RUNNING
-timeout text) and the crash-isolated headless helper (``oscar.cad.headless``).
+"""The GUI-thread dispatcher (``freecad.Oscar.cad.dispatch``: abandoned requests, the ``should_stop`` poll, the STILL RUNNING
+timeout text) and the crash-isolated headless helper (``freecad.Oscar.cad.headless``).
 
 The dispatcher is exercised through its QUEUED path with a stand-in for the GUI thread (a thread that drains the
 queue), because under ``freecadcmd`` the real dispatcher runs everything inline. The headless tests start a real
@@ -19,7 +19,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.cad import dispatch, headless  # noqa: E402
+from freecad.Oscar.cad import dispatch, headless  # noqa: E402
 
 
 # ---------------------------------------------------------------------------------------------- dispatcher
@@ -399,7 +399,7 @@ class HeadlessHelpersTest(unittest.TestCase):
 
     def test_bootstrap_is_standalone_and_names_the_script(self):
         compile(headless._BOOTSTRAP, "boot", "exec")
-        self.assertNotIn("oscar", headless._BOOTSTRAP)
+        self.assertNotIn("oscar", headless._BOOTSTRAP.lower())
         self.assertIn("line_buffering=True", headless._BOOTSTRAP)
         self.assertIn(headless.SCRIPT_NAME, headless._BOOTSTRAP)
         self.assertLess(len("exec(open('/x/_oscar_headless_boot.py', encoding='utf-8').read())"), 400)   # freecadcmd -c limit
@@ -566,10 +566,10 @@ class HeadlessNetworkTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX program path")
     def test_starting_a_program_follows_the_turns_grant(self):
         code = "import subprocess\nsubprocess.run(['/bin/echo', 'hi'], check=True)"
-        with mock.patch("oscar.netguard.network_granted", return_value=False):
+        with mock.patch("freecad.Oscar.netguard.network_granted", return_value=False):
             denied = headless.run(code)
         self.assertIn("network access blocked", denied.get("error", ""))
-        with mock.patch("oscar.netguard.network_granted", return_value=True):
+        with mock.patch("freecad.Oscar.netguard.network_granted", return_value=True):
             granted = headless.run(code)
         self.assertTrue(granted["success"], granted)
 
@@ -699,13 +699,13 @@ class ToolExecStateTest(unittest.TestCase):
     ``tool`` log event, derived by ``toolrun._stopping`` from the Stop flag and the error text."""
 
     def _ctx(self, stop=None):
-        from oscar.toolctx import ToolContext
+        from freecad.Oscar.toolctx import ToolContext
 
         return ToolContext(conversation_id="c", turn_id="t",
                            should_stop=(stop or (lambda: False)))
 
     def test_stopping_detects_the_honest_signals(self):
-        from oscar import toolrun
+        from freecad.Oscar import toolrun
 
         ctx = self._ctx()
         self.assertFalse(toolrun._stopping(ctx, "ValueError: bad geometry"))
@@ -715,8 +715,8 @@ class ToolExecStateTest(unittest.TestCase):
         self.assertTrue(toolrun._stopping(self._ctx(stop=lambda: True), "ValueError: anything"))
 
     def test_the_unknown_tool_outcome_is_failed(self):
-        from oscar import tools
-        from oscar.toolctx import current_context, use_context
+        from freecad.Oscar import tools
+        from freecad.Oscar.toolctx import current_context, use_context
 
         with use_context(self._ctx()):
             text, image, is_error = tools.run_tool("no_such_tool", {})

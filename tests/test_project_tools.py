@@ -1,4 +1,4 @@
-"""The four Project tools (oscar/tools_project.py): registration against the matrix, the schemas of
+"""The four Project tools (freecad/Oscar/tools_project.py): registration against the matrix, the schemas of
 6.6, and each handler through ``tools.run_tool`` with a bound Project (real FreeCAD documents under freecadcmd)."""
 
 import json
@@ -18,10 +18,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 
 import project_support as S  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar import tools, tools_project  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar import tools, tools_project  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 ALL_PHASES = ("INTAKE", "SOURCE", "PLAN", "PARAMS", "BUILD", "VERIFY", "DELIVER")
 
@@ -375,7 +375,7 @@ class ExportModelToolTest(ToolCase):
                 raise RuntimeError("mesher exploded")
             return real(shape, fmt, path, tolerance)
 
-        with mock.patch("oscar.project_export._write_one", flaky):
+        with mock.patch("freecad.Oscar.project_export._write_one", flaky):
             text, _, is_error = self.call("export_model", doc_name=doc.Name, formats=["step", "stl"])
         self.assertFalse(is_error, text)
         self.assertRegex(text.split("\n")[0], self.LINE)
@@ -384,7 +384,7 @@ class ExportModelToolTest(ToolCase):
 
     def test_when_nothing_could_be_written_it_is_an_error(self):
         doc = self.solid_doc()
-        with mock.patch("oscar.project_export._write_one", side_effect=RuntimeError("no writer")):
+        with mock.patch("freecad.Oscar.project_export._write_one", side_effect=RuntimeError("no writer")):
             text, _, is_error = self.call("export_model", doc_name=doc.Name, formats=["step"])
         self.assertTrue(is_error)
         self.assertIn("no file was written", text)
@@ -400,7 +400,7 @@ class ExportModelToolTest(ToolCase):
 
 
 def X_write_one():
-    from oscar import project_export
+    from freecad.Oscar import project_export
 
     return project_export._write_one
 
@@ -552,7 +552,7 @@ class ExportRebuildScriptToolTest(ToolCase):
 
     def test_a_real_headless_run_reproduces_the_model(self):
         """The generated rebuild.py in a fresh freecadcmd through cad.headless.run (a few seconds)."""
-        from oscar.cad import headless
+        from freecad.Oscar.cad import headless
 
         if headless.find_console() is None:
             self.skipTest("no headless engine binary on this machine")
@@ -563,7 +563,7 @@ class ExportRebuildScriptToolTest(ToolCase):
         self.assertTrue(self.proj.manifest["rebuild_check"]["ok"])
 
     def test_a_real_headless_run_of_a_corrupted_script_is_reported_as_fail(self):
-        from oscar.cad import headless
+        from freecad.Oscar.cad import headless
 
         if headless.find_console() is None:
             self.skipTest("no headless engine binary on this machine")

@@ -4,7 +4,7 @@ Covered: a turn that fails for an account reason (no credits, waitlisted, signed
 just BEFORE ``turn_outcome`` / ``turn_finished``, with ``first_request`` telling whether anything reached the model;
 the ``"Provider error: ..."`` text stays as it was; a 501 (the server has no AI model) is a plain error, not an account
 problem; ``session_id`` and the turn id reach the provider as a NEW ``request_context`` per turn and per round, so the
-``x-oscar-*`` headers of every request name the chat and the turn. Needs FreeCAD (``oscar.agent`` imports it).
+``x-oscar-*`` headers of every request name the chat and the turn. Needs FreeCAD (``freecad.Oscar.agent`` imports it).
 """
 
 import hashlib
@@ -22,12 +22,12 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 try:
-    from oscar import agent, params, provider_chat, providers  # noqa: E402
-    from oscar.auth import account, discovery, keystore, session  # noqa: E402
-    from oscar.auth.transport import LLM_NOT_CONFIGURED_MESSAGE, TokenSet  # noqa: E402
-    from oscar.flow import AgentConfig  # noqa: E402
-    from oscar.provider_transport import ProviderError  # noqa: E402
-    from oscar.providers import Message  # noqa: E402
+    from freecad.Oscar import agent, params, provider_chat, providers  # noqa: E402
+    from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+    from freecad.Oscar.auth.transport import LLM_NOT_CONFIGURED_MESSAGE, TokenSet  # noqa: E402
+    from freecad.Oscar.flow import AgentConfig  # noqa: E402
+    from freecad.Oscar.provider_transport import ProviderError  # noqa: E402
+    from freecad.Oscar.providers import Message  # noqa: E402
     from support.fake_originshape import FakeOriginShape, gateway_error, sse_text  # noqa: E402
     from support.scripted_llm import call, calls  # noqa: E402
     from support.signal_recorder import SignalRecorder  # noqa: E402

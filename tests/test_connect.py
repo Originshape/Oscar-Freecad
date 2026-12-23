@@ -1,4 +1,4 @@
-"""oscar.connect: connect mode's protocol client, event batch and loop, against the fake OriginShape workspace.
+"""freecad.Oscar.connect: connect mode's protocol client, event batch and loop, against the fake OriginShape workspace.
 
 Covered: jobs are parsed (and bad ones refused); the batch keeps order, posts the newest reply last, caps a post at
 50 and requeues a failed one; every connect call (hello, next, events with the Stop flag, raw uploads, finish, a
@@ -34,13 +34,13 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import connect  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import AuthUnavailable, TokenSet  # noqa: E402
+from freecad.Oscar import connect  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import AuthUnavailable, TokenSet  # noqa: E402
 from support.fake_workspace import FakeWorkspace  # noqa: E402
 
 try:   # the FreeCAD side of connect mode needs PySide: it exists only inside the FreeCAD runtime,
-    from oscar import connect_gui   # so the pure CI job skips these tests instead of failing to import
+    from freecad.Oscar import connect_gui   # so the pure CI job skips these tests instead of failing to import
     HAVE_CONNECT_GUI = True
 except Exception:  # noqa: BLE001
     connect_gui = None

@@ -30,10 +30,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 try:
     from PySide import QtCore, QtWidgets  # noqa: E402
 
-    from oscar import params, settings_ui  # noqa: E402
-    from oscar.auth import account, discovery, keystore, session  # noqa: E402
-    from oscar.auth.transport import TokenSet  # noqa: E402
-    from oscar.params import Profile  # noqa: E402
+    from freecad.Oscar import params, settings_ui  # noqa: E402
+    from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+    from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+    from freecad.Oscar.params import Profile  # noqa: E402
     from support.fake_originshape import FakeOriginShape, follow_authorize  # noqa: E402
     _IMPORT_ERROR = None
 except ImportError as e:  # FreeCAD / PySide missing: the whole module skips

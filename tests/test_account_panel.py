@@ -30,11 +30,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 try:
     from PySide import QtWidgets  # noqa: E402
 
-    from oscar import chats, commands, netguard, panel, params, settings_ui, updates  # noqa: E402
-    from oscar.auth import account, discovery, keystore, session  # noqa: E402
-    from oscar.auth.transport import TokenSet  # noqa: E402
-    from oscar.panel import Block  # noqa: E402
-    from oscar.params import Profile  # noqa: E402
+    from freecad.Oscar import chats, commands, netguard, panel, params, settings_ui, updates  # noqa: E402
+    from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+    from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+    from freecad.Oscar.panel import Block  # noqa: E402
+    from freecad.Oscar.params import Profile  # noqa: E402
     from support.fake_originshape import FakeOriginShape  # noqa: E402
     _IMPORT_ERROR = None
 except ImportError as e:  # FreeCAD / PySide missing: the whole module skips
@@ -112,7 +112,7 @@ class _PanelCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="oscar_account_panel_")
         for patcher in (mock.patch.object(chats, "chats_dir", lambda: self.tmp),
                         mock.patch.object(panel, "AgentWorker", RecordingWorker),
-                        mock.patch("oscar.cad.get_engine", return_value=mock.Mock(**{
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=mock.Mock(**{
                             "begin_turn_snapshot.return_value": {"success": True, "docs": {}}}))):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -650,7 +650,7 @@ class SettingsAndCommandsTest(_PanelCase):
         for cls in (commands.SignInCommand, commands.AccountCommand, commands.CheckUpdatesCommand):
             resources = cls().GetResources()
             self.assertTrue(resources["MenuText"].endswith("…"))
-        with open(os.path.join(os.path.dirname(__file__), "..", "InitGui.py"), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(__file__), "..", "freecad", "Oscar", "init_gui.py"), encoding="utf-8") as f:
             source = f.read()
         self.assertIn('"Oscar_SignIn", "Oscar_Account", "Oscar_CheckUpdates"', source)
 

@@ -30,12 +30,12 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, context, flow, flow_intent, loopcore, params, provider_check, provider_text, providers, tools  # noqa: E402
-from oscar import models as _models  # noqa: E402
-from oscar.flow import AgentConfig, Ledger, OUTCOMES  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.provider_transport import ProviderError, StopRequested  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import agent, context, flow, flow_intent, loopcore, params, provider_check, provider_text, providers, tools  # noqa: E402
+from freecad.Oscar import models as _models  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, Ledger, OUTCOMES  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.provider_transport import ProviderError, StopRequested  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 from support.realflow import RealFlowCase  # noqa: E402
 from support.scripted_llm import (Round, ScriptedProvider, bad_json, call, calls, empty, malformed_json, nameless,  # noqa: E402
                                   provider_error, say, think)
@@ -366,7 +366,7 @@ class EarlierTurnsAreNotExcusedTest(LoopCase):
 
     def begin(self, project, snapshots):
         worker = self.build("make a gear with 20 teeth", [], project=project)
-        with mock.patch("oscar.cad.health.snapshot_all_via_dispatch", lambda *a, **k: snapshots):
+        with mock.patch("freecad.Oscar.cad.health.snapshot_all_via_dispatch", lambda *a, **k: snapshots):
             worker._begin_turn()
         self.addCleanup(worker._teardown, "answered", None)
         return worker
@@ -381,8 +381,8 @@ class EarlierTurnsAreNotExcusedTest(LoopCase):
         self.assertEqual(baseline, {("FRAGMENTS", "Lid"), ("INVALID", "UserBox")})            # the baseline itself is unchanged
 
     def test_the_gate_counts_the_models_own_earlier_error_and_still_excuses_the_users(self):
-        from oscar.cad.health import Finding
-        from oscar.tools_verify import split_findings
+        from freecad.Oscar.cad.health import Finding
+        from freecad.Oscar.tools_verify import split_findings
 
         project = self.stub_project([self.step("D", added=["Lid"])])
         snaps = {"D": types.SimpleNamespace(finding_keys=[("FRAGMENTS", "Lid"), ("INVALID", "UserBox")])}

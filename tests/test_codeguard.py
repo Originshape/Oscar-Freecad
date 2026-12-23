@@ -1,4 +1,4 @@
-"""Approval for model-written Python (``oscar.codeguard``, P0 #1).
+"""Approval for model-written Python (``freecad.Oscar.codeguard``, P0 #1).
 
 Scripts are off by default (``AllowCodeExecution``) and the three script tools are then not offered to the model; when
 on, every script is shown in a dialog first (Run / Run all scripts this turn / Don't run), a declined script is not
@@ -21,13 +21,13 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import codeguard, netguard, turnlog  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import codeguard, netguard, turnlog  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 _FREECAD_ERROR = ""
 try:
-    from oscar import params, tools  # noqa: E402
-    from oscar.cad import dispatch, scripting  # noqa: E402
+    from freecad.Oscar import params, tools  # noqa: E402
+    from freecad.Oscar.cad import dispatch, scripting  # noqa: E402
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD
     _FREECAD_ERROR = str(exc)
 

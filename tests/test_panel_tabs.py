@@ -25,10 +25,10 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtWidgets
-    from oscar import netguard
-    from oscar.panel import Block, Step
-    from oscar.panel_tabs import ParamsView, LogsView
-    from oscar.tools_kit_params import apply_parameter_edits
+    from freecad.Oscar import netguard
+    from freecad.Oscar.panel import Block, Step
+    from freecad.Oscar.panel_tabs import ParamsView, LogsView
+    from freecad.Oscar.tools_kit_params import apply_parameter_edits
     from test_panel_logic import PanelTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
@@ -58,7 +58,7 @@ PARAM_TABLE = {
 
 class TabShellTest(PanelTestCase):
     def test_profile_and_model_are_separate_dropdowns(self):
-        from oscar.params import Profile
+        from freecad.Oscar.params import Profile
 
         alpha = Profile(name="Alpha Workspace", provider="custom A", model="alpha-main")
         beta = Profile(name="Beta Cloud", provider="custom B", model="beta-fast")
@@ -86,7 +86,7 @@ class TabShellTest(PanelTestCase):
         self.assertTrue(self.p.model_menu.actions()[1].isChecked())
 
     def test_profile_and_model_dropdowns_keep_selections_per_chat(self):
-        from oscar.params import Profile
+        from freecad.Oscar.params import Profile
 
         alpha = Profile(name="Alpha Workspace", provider="custom A", model="alpha-main")
         beta = Profile(name="Beta Cloud", provider="custom B", model="beta-fast")
@@ -102,7 +102,7 @@ class TabShellTest(PanelTestCase):
 
         first = self.p._current_session()
         self.p._select_chat_model(alpha.name, "alpha-reasoner")
-        from oscar.providers import Message
+        from freecad.Oscar.providers import Message
 
         first["history"].append(Message(role="user", content="original chat"))
         self.p._new_chat()
@@ -120,7 +120,7 @@ class TabShellTest(PanelTestCase):
         ])
 
     def test_reference_theme_uses_the_card_chat_palette(self):
-        from oscar.panel_theme import TOKENS, panel_qss
+        from freecad.Oscar.panel_theme import TOKENS, panel_qss
 
         expected = {"bg": "#0f1115", "panel": "#151820", "bg_card": "#1b1f29",
                     "bg_recessed": "#0f1115", "border": "#272c38", "text": "#e6e8ee",
@@ -136,7 +136,7 @@ class TabShellTest(PanelTestCase):
 
     def test_header_has_one_rename_action_and_uses_the_supplied_logo(self):
         import os
-        from oscar import paths
+        from freecad.Oscar import paths
 
         self.assertFalse(hasattr(self.p, "rename_chat_btn"))
         rename_actions = [action for action in self.p.header_menu.actions() if action.text() == "Rename chat…"]
@@ -384,7 +384,7 @@ class ApplyEditsTest(PanelTestCase):
                 return [SimpleNamespace(ok=False, stage="shell", message="forced failure")], ""
             return [], ""
 
-        with mock.patch("oscar.tools_kit_params._rebuild_dependents", side_effect=rebuild):
+        with mock.patch("freecad.Oscar.tools_kit_params._rebuild_dependents", side_effect=rebuild):
             out = apply_parameter_edits(self.doc.Name, [{"name": "wall", "value": "4 mm"}])
         self.assertFalse(out["ok"], out)
         self.assertIn("all edits were restored", out["text"])
@@ -467,7 +467,7 @@ class BuildSummaryAndLogsTest(PanelTestCase):
     def test_log_snapshot_resolves_from_the_shared_thumbnail_cache(self):
         import os
         import tempfile
-        from oscar.panel_blocks import ThumbCache
+        from freecad.Oscar.panel_blocks import ThumbCache
         from PySide import QtGui
 
         with tempfile.TemporaryDirectory() as directory:
@@ -750,11 +750,11 @@ class QuestionCardTest(PanelTestCase):
     def test_typed_custom_answer_is_preserved_and_new_request_closes_question(self):
         block = self.p._question_append("Which unit should I use?\nThe drawing is ambiguous.")
         block.detail = "clarification_pending"
-        with mock.patch("oscar.flow_intent.answers_open_question", return_value=True):
+        with mock.patch("freecad.Oscar.flow_intent.answers_open_question", return_value=True):
             self.p._settle_typed_clarification("use inches, please", [])
         self.assertEqual((block.detail, block.reason), ("answered", "use inches, please"))
         block.detail = "clarification_pending"
-        with mock.patch("oscar.flow_intent.answers_open_question", return_value=False):
+        with mock.patch("freecad.Oscar.flow_intent.answers_open_question", return_value=False):
             self.p._settle_typed_clarification("Build a gear instead", [])
         self.assertEqual((block.detail, block.reason), ("superseded", "Build a gear instead"))
 

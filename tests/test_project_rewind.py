@@ -130,7 +130,7 @@ class NoteRevertedParamsTest(RealDocTestCase):
 _PANEL_ERROR = ""
 try:
     from test_panel_rewind import _Harness
-    from oscar.panel import Block  # noqa: F401
+    from freecad.Oscar.panel import Block  # noqa: F401
     from test_panel_flow import j  # noqa: F401
 except Exception as exc:   # pragma: no cover
     _PANEL_ERROR = str(exc)
@@ -199,12 +199,12 @@ class PanelCheckpointFallbackRealTest(_Harness, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        from oscar.cad import engine as engine_module
+        from freecad.Oscar.cad import engine as engine_module
         from test_project_gui import build_model, unique
 
         self._before = set(App.listDocuments())
         self.addCleanup(lambda: S.close_docs([n for n in App.listDocuments() if n not in self._before]))
-        real = engine_module.get_engine()          # the harness patched oscar.cad.get_engine with a fake
+        real = engine_module.get_engine()          # the harness patched freecad.Oscar.cad.get_engine with a fake
         self.engine.close_turn_documents = real.close_turn_documents
         self.engine.changed_since_turn = real.changed_since_turn
         self.proj = S.make_project(chat_id="20261001-000000-" + unique("")[:6])
@@ -253,8 +253,8 @@ class PlanBuildTurnRevertTest(RealDocTestCase):
     def test_a_plan_rebuild_is_reverted_from_the_turn_checkpoint(self):
         import copy
 
-        from oscar.cad import engine as engine_module
-        from oscar.plan import builder
+        from freecad.Oscar.cad import engine as engine_module
+        from freecad.Oscar.plan import builder
         from test_project_gui import unique
 
         engine = engine_module.get_engine()

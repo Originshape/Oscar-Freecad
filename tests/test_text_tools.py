@@ -16,7 +16,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import models, params, provider_text as T, providers  # noqa: E402
+from freecad.Oscar import models, params, provider_text as T, providers  # noqa: E402
 from support import personas  # noqa: E402
 from support.server import ScriptedServer  # noqa: E402
 from test_providers import forget_learned, kinds, openai_reply, parse, payload, sse  # noqa: E402
@@ -729,7 +729,7 @@ class TwoRoundPersonaTest(_Case):
 
 class ToolsUnsupportedRuleTest(_Case):
     def test_detection_phrases(self):
-        from oscar.provider_stream import looks_like_tools_unsupported as detect
+        from freecad.Oscar.provider_stream import looks_like_tools_unsupported as detect
 
         for text in ('{"error":"registry.ollama.ai/library/gemma:2b does not support tools"}',
                      "400 tools is not supported for this model", "Tool use is not supported by this model",

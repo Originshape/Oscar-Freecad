@@ -1,4 +1,4 @@
-"""``oscar.fsretry.replace``: atomic replace that rides out Windows sharing violations (testable on every OS)."""
+"""``freecad.Oscar.fsretry.replace``: atomic replace that rides out Windows sharing violations (testable on every OS)."""
 
 import os
 import sys
@@ -12,7 +12,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import fsretry  # noqa: E402
+from freecad.Oscar import fsretry  # noqa: E402
 
 
 class ReplaceTest(unittest.TestCase):

@@ -20,7 +20,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar import models, params, provider_ollama, provider_stream, providers  # noqa: E402
+from freecad.Oscar import models, params, provider_ollama, provider_stream, providers  # noqa: E402
 from support.server import ScriptedServer, raw  # noqa: E402
 from test_provider_faults import FaultCase, Resp, Script, collect  # noqa: E402
 from test_providers import FakeResponse, forget_learned, kinds, payload  # noqa: E402
@@ -92,7 +92,7 @@ class RoutingTest(_Case):
         anth = params.Profile(name="a", provider="anthropic", base_url="http://localhost:11434", model="claude-sonnet-4-5")
         self.assertIs(type(providers.make_provider(anth)), providers.AnthropicProvider)
         # the account never becomes an Ollama (or OpenAI-compatible) provider, whatever its base URL says
-        from oscar.provider_originshape import OriginShapeProvider
+        from freecad.Oscar.provider_originshape import OriginShapeProvider
 
         for base in ("", URL):
             with self.subTest(account_base=base):

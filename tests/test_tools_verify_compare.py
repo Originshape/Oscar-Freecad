@@ -1,6 +1,6 @@
 """Issue 003: ``compare_to_reference`` — the reconstruction-vs-reference deviation check.
 
-``oscar.refparts.compare`` (the row math), the verify tool in ``oscar.tools_verify`` (resolution, text, persistence
+``freecad.Oscar.refparts.compare`` (the row math), the verify tool in ``freecad.Oscar.tools_verify`` (resolution, text, persistence
 through the ``check_fit`` pattern) and the catalog wiring (``project_validation`` / ``project_docs``) that files the
 rows under ``reference.deviation``, on REAL FreeCAD documents under ``freecadcmd`` (the dispatcher runs inline there).
 """
@@ -20,11 +20,11 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 import verify_support as S  # noqa: E402
 
-from oscar import prompt, project_docs, project_validation, tools  # noqa: E402
-from oscar.flow import tool_category  # noqa: E402
-from oscar.refparts import compare  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
-from oscar.toolrun import LITE_TOOLS, tool_meta  # noqa: E402
+from freecad.Oscar import prompt, project_docs, project_validation, tools  # noqa: E402
+from freecad.Oscar.flow import tool_category  # noqa: E402
+from freecad.Oscar.refparts import compare  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.toolrun import LITE_TOOLS, tool_meta  # noqa: E402
 
 
 def solid(doc, name, shape, visible=True):
@@ -45,7 +45,7 @@ class CompareCase(unittest.TestCase):
         self.addCleanup(self._close)
 
     def _close(self):
-        from oscar.cad.health_eval import clear_cache
+        from freecad.Oscar.cad.health_eval import clear_cache
 
         for name in self._made:
             if name in App.listDocuments():
@@ -123,7 +123,7 @@ class CompareShapesTest(unittest.TestCase):
 
     def test_a_boolean_failure_degrades_to_skip(self):
         built, ref = self.pair()
-        with mock.patch("oscar.refparts.compare._symmetric_difference", side_effect=RuntimeError("boom")):
+        with mock.patch("freecad.Oscar.refparts.compare._symmetric_difference", side_effect=RuntimeError("boom")):
             rows = {r["id"]: r for r in compare.compare_shapes(built, ref, built_name="B", ref_name="R")}
         self.assertEqual(rows["overlap.difference"]["status"], "SKIP")
         self.assertIn("boom", rows["overlap.difference"]["detail"])

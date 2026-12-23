@@ -1,4 +1,4 @@
-"""The four reference-part tools (oscar/tools_ref.py): registration against the matrix, their schemas, and each
+"""The four reference-part tools (freecad/Oscar/tools_ref.py): registration against the matrix, their schemas, and each
 handler through ``tools.run_tool`` with a real Project, a real Ledger and real FreeCAD documents under freecadcmd.
 
 The network is a fake ``requests.get`` (through the real ``netguard.download_verified``); the permission dialog is a patched
@@ -26,11 +26,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import requests  # noqa: E402
 
-from oscar import netguard, tools, tools_ref  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.project import ProjectError  # noqa: E402
-from oscar.refparts import catalog, fetch  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import netguard, tools, tools_ref  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.project import ProjectError  # noqa: E402
+from freecad.Oscar.refparts import catalog, fetch  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from support.fakes import temp_project  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "refparts")
@@ -160,7 +160,7 @@ class ScopedConfirmTest(unittest.TestCase):
     unscoped 'Always allow')."""
 
     def ask(self, summary, detail="d", url=""):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         asked = {}
 
@@ -182,7 +182,7 @@ class ScopedConfirmTest(unittest.TestCase):
         self.assertEqual(asked["host"], "example.com")
 
     def test_no_host_means_no_question_and_no_grant(self):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         with mock.patch.object(netguard, "request_permission") as ask:
             self.assertFalse(tools_ref._confirm_scoped("no link here", "d", ""))
@@ -1068,7 +1068,7 @@ class ShippedSourcesToolTest(Base):
         self.assertNotIn(COMMUNITY, self.reference_entry()["source"])
 
     def test_a_big_step_gets_more_gui_time_but_never_more_than_twenty_minutes(self):
-        from oscar import tools_ref
+        from freecad.Oscar import tools_ref
 
         self.assertEqual(tools_ref._import_timeout(0), 240.0)
         self.assertEqual(tools_ref._import_timeout(17_535_443), 240.0)            # the community Pi 4 file: 165 s of budget < the 240 s floor

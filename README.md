@@ -63,7 +63,7 @@ Nothing else is required: Oscar is pure Python and uses only what FreeCAD alread
    (or the repository as a ZIP) and unzip it. To check the download, compare its SHA-256 with the one in
    `Oscar-v<version>.zip.sha256` on the same release: `shasum -a 256 Oscar-v<version>.zip` on macOS or Linux,
    `certutil -hashfile Oscar-v<version>.zip SHA256` on Windows.
-2. Rename the folder to `Oscar`. It must directly contain `package.xml` and `InitGui.py`.
+2. Rename the folder to `Oscar`. It must directly contain `package.xml` and the `freecad` folder.
 3. Move the `Oscar` folder into FreeCAD's `Mod` folder:
 
    | System | `Mod` folder |
@@ -307,5 +307,5 @@ folder, the settings, the logs and the tests. [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
-Apache-2.0. The CAD engine in `oscar/cad/` is derived from [freecad-mcp](https://github.com/neka-nat/freecad-mcp)
+Apache-2.0. The CAD engine in `freecad/Oscar/cad/` is derived from [freecad-mcp](https://github.com/neka-nat/freecad-mcp)
 (MIT); see [NOTICE](NOTICE). Oscar runs inside FreeCAD (LGPL-2.1-or-later) and does not include or modify it.

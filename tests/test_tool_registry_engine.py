@@ -29,10 +29,10 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import netguard, paths, tools  # noqa: E402
-from oscar.cad import engine as engine_module, get_engine, serialize, views  # noqa: E402
-from oscar.cad.properties import apply_properties, apply_properties_report  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import netguard, paths, tools  # noqa: E402
+from freecad.Oscar.cad import engine as engine_module, get_engine, serialize, views  # noqa: E402
+from freecad.Oscar.cad.properties import apply_properties, apply_properties_report  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 def _name(prefix: str) -> str:
@@ -568,13 +568,13 @@ class ReloadDocumentTest(DocCase):
         # reload so the failure message names which side is broken on that runner
         probe = {}
         try:
-            from oscar.cad import engine as _eng
+            from freecad.Oscar.cad import engine as _eng
             _engine = _eng.get_engine()
             probe["detector"] = _engine._has_unsaved_changes(doc)
             probe["states"] = [list(o.State) for o in doc.Objects]
             probe["direct_rescue"] = _engine._rescue_copy(doc, path)
             try:                       # the raw call: the exception itself, verbatim
-                from oscar import paths as _paths
+                from freecad.Oscar import paths as _paths
                 _raw = os.path.join(_paths.cache_dir("reload"), "probe.FCStd")
                 doc.saveCopy(_raw)
                 probe["raw_saveCopy"] = _raw
@@ -1029,7 +1029,7 @@ class DownloadDirTest(unittest.TestCase):
 
 class PlanFailureTextTest(DocCase):
     def test_apply_feature_plan_failure_uses_the_errors_list(self):
-        from oscar.plan import builder
+        from freecad.Oscar.plan import builder
 
         doc = self.new_doc()
         result = {"success": False, "stage": "validation", "errors": ["width is missing", "height < 0"]}
@@ -1040,7 +1040,7 @@ class PlanFailureTextTest(DocCase):
         self.assertNotIn("None", text)
 
     def test_reapply_plan_feature_failure_names_the_feature(self):
-        from oscar.plan import builder
+        from freecad.Oscar.plan import builder
 
         doc = self.new_doc()
         with mock.patch.object(builder, "apply_feature", return_value={"success": False, "errors": ["sketch is open"]}):

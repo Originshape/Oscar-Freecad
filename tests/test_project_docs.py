@@ -17,9 +17,9 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import project_support as S  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_docs as D  # noqa: E402
-from oscar import project_replay as R  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_docs as D  # noqa: E402
+from freecad.Oscar import project_replay as R  # noqa: E402
 
 NOTES_HEADINGS = ["## 1. Request", "## 2. Requirements and status", "## 3. Plan", "## 4. Parameters",
                   "## 5. Provenance", "## 6. Assumptions", "## 7. Validation", "## 8. Unresolved",
@@ -576,8 +576,8 @@ class RebuildTextTest(unittest.TestCase):
         self.assertIn("(the app refuses to replay into a document that is open in it)", text)
         self.assertEqual(self.literal(text, "DOC_NAME"), "PiCase")
         self.assertEqual(self.literal(text, "PROJECT_DIR"), self.proj.root)
-        self.assertEqual(os.path.basename(self.literal(text, "OSCAR_MOD_DIR")),
-                         os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__import__("oscar").__file__)))))
+        self.assertIn("from freecad.Oscar import project", text)
+        self.assertNotIn("sys.path", text)   # the addon is found the way FreeCAD finds it, never by a folder of ours
 
     def test_sys_exit_is_guarded_so_the_gui_console_never_exits(self):
         text = self.proj.rebuild_script_text()

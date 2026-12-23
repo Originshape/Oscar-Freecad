@@ -16,12 +16,12 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import project_support as S  # noqa: E402
-from oscar import chats, paths  # noqa: E402
-from oscar import panel_render as pr  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar.kit import spec as kit_spec  # noqa: E402
-from oscar.providers import Message, ToolCall  # noqa: E402
-from oscar.refparts import catalog  # noqa: E402
+from freecad.Oscar import chats, paths  # noqa: E402
+from freecad.Oscar import panel_render as pr  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar.kit import spec as kit_spec  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall  # noqa: E402
+from freecad.Oscar.refparts import catalog  # noqa: E402
 
 
 def _read(path, mode="r"):
@@ -113,7 +113,7 @@ class LoneSurrogateTest(unittest.TestCase):
         self.assertEqual(len(self.proj.read_provenance()["entries"]), 1)
 
     def test_json_files_round_trip_the_surrogate_and_text_files_replace_it(self):
-        from oscar import project_util as U
+        from freecad.Oscar import project_util as U
 
         path = os.path.join(S.sandbox_dir(), "x.json")
         U._atomic_write_json(path, {"a": self.BAD, "b": "ü ☃"})
@@ -123,7 +123,7 @@ class LoneSurrogateTest(unittest.TestCase):
         self.assertEqual(_read(text_path), "x? y")
 
     def test_ordinary_unicode_is_still_written_as_is(self):
-        from oscar import project_util as U
+        from freecad.Oscar import project_util as U
 
         path = os.path.join(S.sandbox_dir(), "u.json")
         U._atomic_write_json(path, {"t": "Gehäuse ☃"})
@@ -172,7 +172,7 @@ class ProvenanceInputTest(unittest.TestCase):
         self.assertEqual(len(os.listdir(self.proj.path("refs"))), 1)
 
     def test_a_failed_copy_leaves_no_temp_file(self):
-        from oscar import project_util as U
+        from freecad.Oscar import project_util as U
 
         dest = os.path.join(S.sandbox_dir(), "out.bin")
         with self.assertRaises(OSError):
@@ -332,7 +332,7 @@ class DerivedExpressionTest(unittest.TestCase):
 
     @staticmethod
     def _validate(expr):
-        from oscar.plan import schema
+        from freecad.Oscar.plan import schema
 
         mod = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(mod, "tests", "fixtures", "plans", "plate_4holes.json"), encoding="utf-8") as f:

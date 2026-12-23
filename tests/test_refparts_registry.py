@@ -26,7 +26,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar.refparts import catalog, fetch, identity  # noqa: E402
+from freecad.Oscar.refparts import catalog, fetch, identity  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "refparts")
 STEP = open(os.path.join(FIXTURES, "pi4_like.step"), "rb").read()

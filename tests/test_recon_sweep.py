@@ -33,8 +33,8 @@ import FreeCAD as App  # noqa: E402
 import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
-from oscar.recon import sweeping  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import sweeping  # noqa: E402
 from support import benchparts  # noqa: E402
 
 V = App.Vector
@@ -184,7 +184,7 @@ class SweepRouteTest(unittest.TestCase):
         keeps the two routes apart at the measurement level."""
         mesh = _scan(benchparts._swept_bend())
         found = loft_result = None
-        from oscar.recon import lofting  # noqa: E402
+        from freecad.Oscar.recon import lofting  # noqa: E402
 
         loft_result = lofting.find_loft(mesh, {"classification": {"class": "hybrid_mechanical"}})
         self.assertIsNone(loft_result, "a constant section on a curved path is not a loft")

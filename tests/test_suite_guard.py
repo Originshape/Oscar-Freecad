@@ -13,7 +13,7 @@ in ``tests/`` would silently run nothing:
 and, with FreeCAD importable, that real discovery collects at least as many tests as the source declares.
 A ``test_*.py`` file that is a helper module on purpose (shared fixtures) says so in its docstring ("no test case
 on purpose") and is exempt from ``NO_TESTS``. A second guard is a pyflakes-lite check for names that are used but
-defined nowhere (``oscar/``, ``tests/``), built on ``symtable``: it catches the NameError that only a rarely taken
+defined nowhere (``freecad/Oscar/``, ``tests/``), built on ``symtable``: it catches the NameError that only a rarely taken
 branch would raise, without a linter dependency. The detectors are tested against synthetic trees too, so the guard
 cannot rot into a test that never fails.
 """
@@ -64,6 +64,11 @@ def _read_source(path):
         return raw.decode("utf-8", errors="replace"), True
 
 
+def _is_oscar(module):
+    """Whether the dotted ``module`` is the addon's package or something in it."""
+    return module.split(".")[:2] == ["freecad", "Oscar"]
+
+
 def analyse(path):
     """``{"classes": {name: {"tc": bool, "tests": [names], "bases": [names]}}, "module_tests": [...], "dups": [...]}``
     for one source file (a syntax error raises ``SyntaxError`` with the file name)."""
@@ -95,10 +100,10 @@ def analyse(path):
     helper = "no test case on purpose" in (ast.get_docstring(tree) or "").lower()
     first_import, isolate_call = None, None
     for node in tree.body:
-        if first_import is None and isinstance(node, ast.Import) and any(a.name.split(".")[0] == "oscar" for a in node.names):
+        if first_import is None and isinstance(node, ast.Import) and any(_is_oscar(a.name) for a in node.names):
             first_import = node.lineno
-        if first_import is None and isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "oscar" \
-                and node.level == 0:
+        if first_import is None and isinstance(node, ast.ImportFrom) and node.level == 0 and any(
+                _is_oscar(f"{node.module}.{a.name}") for a in node.names):
             first_import = node.lineno
         if isolate_call is None and isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) \
                 and _base_name(node.value.func) == "isolate_process":
@@ -167,11 +172,9 @@ def scan_tests_dir(tests_dir, *, legacy=LEGACY_UNISOLATED):
 _MODULE_DUNDERS = {"__name__", "__file__", "__doc__", "__package__", "__spec__", "__loader__", "__builtins__", "__path__",
                    "__cached__", "__annotations__", "__dict__", "__class__", "__module__", "__qualname__"}
 _KNOWN_GLOBALS = set(dir(builtins)) | _MODULE_DUNDERS | {"WindowsError"}
-# names the host injects into a module that is exec'd by FreeCAD
-_INJECTED = {"InitGui.py": {"Workbench"}}
 
 
-def undefined_names(path, injected=()):
+def undefined_names(path):
     """``[(name, line)]`` of names ``path`` uses that no scope defines (module-level assignments, imports, defs and
     classes, ``global`` assignments inside functions, builtins). Skips files with ``from x import *``."""
     src, bad_utf8 = _read_source(path)
@@ -182,7 +185,6 @@ def undefined_names(path, injected=()):
         return []
     top = symtable.symtable(src, path, "exec")
     defined = {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
-    defined |= set(injected)
 
     def collect(table):
         for sym in table.get_symbols():
@@ -220,7 +222,7 @@ def scan_undefined(root):
             if name.endswith(".py"):
                 path = os.path.join(dirpath, name)
                 try:
-                    hits = undefined_names(path, _INJECTED.get(name, ()))
+                    hits = undefined_names(path)
                 except SyntaxError as e:
                     out.append((os.path.relpath(path, root), getattr(e, "lineno", 0) or 0, "SyntaxError"))
                     continue
@@ -292,7 +294,7 @@ class DetectorTest(unittest.TestCase):
         import unittest
         from support import isolation
         isolation.isolate_process()
-        from oscar import flow
+        from freecad.Oscar import flow
 
         class A(unittest.TestCase):
             def test_one(self):
@@ -347,12 +349,12 @@ class DetectorTest(unittest.TestCase):
         self.assertEqual(self.codes({"fixtures/test_data.py": src}), [])
 
     def test_oscar_import_before_isolation(self):
-        src = ("import unittest\nfrom oscar import flow\nfrom support import isolation\nisolation.isolate_process()\n"
+        src = ("import unittest\nfrom freecad.Oscar import flow\nfrom support import isolation\nisolation.isolate_process()\n"
                "class T(unittest.TestCase):\n    def test_a(self):\n        pass\n")
         self.assertEqual(self.codes({"test_late.py": src}), [("NO_ISOLATION", "test_late.py")])
 
     def test_oscar_import_without_isolation_and_the_legacy_exemption(self):
-        src = "import unittest\nimport oscar.params\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n"
+        src = "import unittest\nimport freecad.Oscar.params\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n"
         self.assertEqual(self.codes({"test_bare.py": src}), [("NO_ISOLATION", "test_bare.py")])
         root = self.tree({"test_legacy.py": src})
         self.assertEqual(scan_tests_dir(root, legacy=frozenset({"test_legacy.py"})), [])
@@ -367,7 +369,7 @@ class DetectorTest(unittest.TestCase):
         self.assertEqual(self.codes({"test_pure.py": src}), [])
 
     def test_a_bare_isolate_process_call_also_counts(self):
-        src = ("import unittest\nfrom support.isolation import isolate_process\nisolate_process()\nimport oscar\n"
+        src = ("import unittest\nfrom support.isolation import isolate_process\nisolate_process()\nfrom freecad import Oscar\n"
                "class T(unittest.TestCase):\n    def test_a(self):\n        pass\n")
         self.assertEqual(self.codes({"test_bare_call.py": src}), [])
 
@@ -392,13 +394,13 @@ class UndefinedNamesTest(unittest.TestCase):
         self.assertEqual(hits, [], "names used but never defined (a NameError waiting for its branch):\n" +
                          "\n".join(f"  {rel}:{line}: {name}" for rel, line, name in hits))
 
-    def lint(self, source, injected=()):
+    def lint(self, source):
         root = tempfile.mkdtemp(prefix="lint_")
         self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
         path = os.path.join(root, "m.py")
         with open(path, "w", encoding="utf-8") as f:
             f.write(textwrap.dedent(source))
-        return [name for name, _ in undefined_names(path, injected)]
+        return [name for name, _ in undefined_names(path)]
 
     def test_a_typo_in_a_function_is_found(self):
         self.assertEqual(self.lint("def f(x):\n    return x + undefined_thing\n"), ["undefined_thing"])
@@ -434,10 +436,6 @@ class UndefinedNamesTest(unittest.TestCase):
             def reads_late(): return LATE
             """
         self.assertEqual(self.lint(src), [])
-
-    def test_names_injected_by_the_host_are_allowed_when_declared(self):
-        self.assertEqual(self.lint("class W(Workbench):\n    pass\n"), ["Workbench"])
-        self.assertEqual(self.lint("class W(Workbench):\n    pass\n", injected={"Workbench"}), [])
 
     def test_star_imports_are_skipped_not_guessed(self):
         self.assertEqual(self.lint("from os.path import *\nprint(anything)\n"), [])
@@ -587,7 +585,7 @@ class SkipDirsTest(unittest.TestCase):
             self._write(os.path.join(base, "tests", "test_real.py"),
                         "import unittest" + chr(10) + "class T(unittest.TestCase):" + chr(10) +
                         "    def test_one(self):" + chr(10) + "        self.assertTrue(True)" + chr(10))
-            self._write(os.path.join(base, "oscar", "real_source.py"), "defined = 1" + chr(10))
+            self._write(os.path.join(base, "freecad", "Oscar", "real_source.py"), "defined = 1" + chr(10))
             for rel in ("squashfs-root" + os.sep + "usr" + os.sep + "Mod" + os.sep + "AddonManager" + os.sep + "InitGui.py",
                         "squashfs-root" + os.sep + "nested" + os.sep + "deeper" + os.sep + "foreign.py",
                         "squashfs-root" + os.sep + "root_level.py"):
@@ -603,7 +601,7 @@ class SkipDirsTest(unittest.TestCase):
             self._write(os.path.join(base, "tests", "test_real.py"),
                         "import unittest" + chr(10) + "class T(unittest.TestCase):" + chr(10) +
                         "    def test_one(self):" + chr(10) + "        self.assertTrue(True)" + chr(10))
-            self._write(os.path.join(base, "oscar", "real_source.py"), "undefined_in_real_source" + chr(10))
+            self._write(os.path.join(base, "freecad", "Oscar", "real_source.py"), "undefined_in_real_source" + chr(10))
             hits = scan_undefined(base)
         self.assertTrue(any("real_source" in path and "undefined_in_real_source" in name
                             for path, _line, name in hits), hits)
@@ -612,9 +610,9 @@ class SkipDirsTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.join(tmp, "repo")
-            os.makedirs(os.path.join(base, "oscar"), exist_ok=True)
+            os.makedirs(os.path.join(base, "freecad", "Oscar"), exist_ok=True)
             os.makedirs(os.path.join(base, "tests"), exist_ok=True)
-            with open(os.path.join(base, "oscar", "bad.py"), "wb") as fh:
+            with open(os.path.join(base, "freecad", "Oscar", "bad.py"), "wb") as fh:
                 fh.write(b"x = 1  # " + bytes([0xFF]) + b" bad" + bytes([10]))
             hits = scan_undefined(base)
         self.assertTrue(any("bad.py" in path for path, _line, name in hits), hits)

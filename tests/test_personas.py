@@ -18,7 +18,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import params, provider_chat, providers  # noqa: E402
+from freecad.Oscar import params, provider_chat, providers  # noqa: E402
 from support import personas  # noqa: E402
 from support.personas import PERSONAS, PROMPTS, Sequence, build, prompt_for  # noqa: E402
 from support.scripted_llm import Round, ScriptedProvider  # noqa: E402
@@ -444,9 +444,9 @@ class PromptIntentTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from oscar import flow
+            from freecad.Oscar import flow
         except ModuleNotFoundError as e:
-            raise unittest.SkipTest(f"oscar.flow is not available: {e.name}") from e
+            raise unittest.SkipTest(f"freecad.Oscar.flow is not available: {e.name}") from e
         cls.flow = flow
 
     def test_enclosure_prompts(self):

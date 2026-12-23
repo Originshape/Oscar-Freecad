@@ -27,7 +27,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import netguard  # noqa: E402
+from freecad.Oscar import netguard  # noqa: E402
 
 REMOTE = ("203.0.113.9", 9)     # TEST-NET-3: never routed, and the guard is called directly anyway
 

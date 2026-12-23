@@ -24,7 +24,7 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402
 
-from oscar import tools  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
 
 
 class ToolSchemaTest(unittest.TestCase):
@@ -135,7 +135,7 @@ class ImportFileTest(unittest.TestCase):
 
 class ParamsTest(unittest.TestCase):
     def test_profile_roundtrip(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         profiles = [
             params.Profile(name="work-claude", provider="anthropic",
@@ -154,7 +154,7 @@ class ParamsTest(unittest.TestCase):
         self.assertEqual(params.active_profile().model, "qwen2.5:7b")
 
     def test_corrupt_settings_file_falls_back(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         with open(params.settings_path(), "w", encoding="utf-8") as f:
             f.write("{not json")
@@ -167,7 +167,7 @@ class ParamsTest(unittest.TestCase):
     def test_profiles_persist_to_disk_immediately(self):
         # The old parameter backend lost settings unless the app exited
         # cleanly; the file backend must have bytes on disk right away.
-        from oscar import params
+        from freecad.Oscar import params
 
         params.save_profiles([
             params.Profile(name="keyed", provider="anthropic",
@@ -178,7 +178,7 @@ class ParamsTest(unittest.TestCase):
         self.assertIn("sk-ant-test-123", on_disk)
 
     def test_backup_and_restore_state(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         params.save_profiles([
             params.Profile(name="mine", provider="anthropic", api_key="sk-keep")
@@ -192,7 +192,7 @@ class ParamsTest(unittest.TestCase):
         self.assertEqual(params.load_profiles()[0].api_key, "sk-keep")
 
     def test_predefined_limits(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         # preset default for Anthropic: room for thinking + long tool calls
         temp, max_tokens = params.predefined_limits("anthropic", "", "")
@@ -231,7 +231,7 @@ class ParamsTest(unittest.TestCase):
                          "Anthropic (Claude)")
 
     def test_presets_carry_predefined_values(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         for preset in params.PROVIDER_PRESETS:
             self.assertIn("temperature", preset, preset["label"])
@@ -241,7 +241,7 @@ class ParamsTest(unittest.TestCase):
 class MarkdownTest(unittest.TestCase):
     def _md(self):
         try:
-            from oscar.panel import md_to_html
+            from freecad.Oscar.panel import md_to_html
         except Exception:
             self.skipTest("Qt unavailable in this interpreter")
         return md_to_html
@@ -279,13 +279,13 @@ class MarkdownTest(unittest.TestCase):
 
 class EngineWiringTest(unittest.TestCase):
     """Every _engine().… call in a tool handler must name a real engine
-    method — the oscar/cad refactor renamed four and they broke silently."""
+    method — the freecad/Oscar/cad refactor renamed four and they broke silently."""
 
     def test_handlers_only_call_existing_engine_methods(self):
         import inspect
         import re
 
-        from oscar import cad
+        from freecad.Oscar import cad
 
         engine = cad.get_engine()
         checked = 0
@@ -369,7 +369,7 @@ class FuzzyDocNameTest(_CloseNewDocuments):
     def test_resolve_doc_tolerates_model_near_misses(self):
         import FreeCAD as App
 
-        from oscar.cad.engine import _resolve_doc
+        from freecad.Oscar.cad.engine import _resolve_doc
 
         # close what we open: a lingering unsaved 'Gear_System' makes later
         # tests that create a document of that name get a uniquified one
@@ -382,7 +382,7 @@ class FuzzyDocNameTest(_CloseNewDocuments):
         self.assertIsNone(_resolve_doc("Nope_Doc"))
 
     def test_async_code_warnings(self):
-        from oscar.cad.scripting import async_code_warnings
+        from freecad.Oscar.cad.scripting import async_code_warnings
 
         self.assertIn("ActiveDocument", async_code_warnings("App.ActiveDocument.Box"))
         self.assertIn("FreeCADGui", async_code_warnings("import FreeCADGui"))
@@ -393,7 +393,7 @@ class TurnRevertTest(_CloseNewDocuments):
     def test_snapshot_revert_roundtrip(self):
         import FreeCAD as App
 
-        from oscar import cad
+        from freecad.Oscar import cad
 
         engine = cad.get_engine()
         doc = App.newDocument("RevertDoc")
@@ -412,7 +412,7 @@ class TurnRevertTest(_CloseNewDocuments):
     def test_revert_closes_documents_created_in_turn(self):
         import FreeCAD as App
 
-        from oscar import cad
+        from freecad.Oscar import cad
 
         engine = cad.get_engine()
         snapshot = engine.begin_turn_snapshot()
@@ -424,7 +424,7 @@ class TurnRevertTest(_CloseNewDocuments):
 class ToolBlockRenderTest(unittest.TestCase):
     def _blocks(self):
         try:
-            from oscar.panel import Block, Step
+            from freecad.Oscar.panel import Block, Step
         except Exception:
             self.skipTest("Qt unavailable in this interpreter")
         return Block, Step
@@ -496,7 +496,7 @@ class ToolBlockRenderTest(unittest.TestCase):
         card = Block(Block.TOOL, "✻ Ran 1 step · 1.0s")
         card.steps = [Step("t", summary="t", ok=True, dur=1.0, detail="d")]
         rendered = card.html()
-        from oscar.panel_theme import TOKENS
+        from freecad.Oscar.panel_theme import TOKENS
         self.assertIn(TOKENS["text_2"], rendered)   # muted text is the explicit theme token
 
     def test_plain_step_renders_folded_note(self):

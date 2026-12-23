@@ -1,4 +1,4 @@
-"""``fetch_url`` and ``web_search`` (oscar.tools_web): permission per (tool, host), SSRF guard, caps, extraction, provenance.
+"""``fetch_url`` and ``web_search`` (freecad.Oscar.tools_web): permission per (tool, host), SSRF guard, caps, extraction, provenance.
 
 Never touches the real network: a local HTTP server stands in for the web and ``netguard.check_public_url`` is wrapped so the
 loopback names of that server pass while every other address still goes through the REAL guard."""
@@ -17,9 +17,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import context_guard, netguard, params, tools, tools_web  # noqa: E402
-from oscar.tools import ToolError  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import context_guard, netguard, params, tools, tools_web  # noqa: E402
+from freecad.Oscar.tools import ToolError  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 os.environ.pop("OSCAR_ALLOW_NET", None)
 os.environ.pop(tools_web.SEARCH_URL_ENV, None)
@@ -296,7 +296,7 @@ class FetchUrlPermissionTest(_Base):
 
     def test_audit_event_names_the_host_never_the_query(self):
         events = []
-        with mock.patch("oscar.turnlog.log_event", lambda name, **f: events.append((name, f))):
+        with mock.patch("freecad.Oscar.turnlog.log_event", lambda name, **f: events.append((name, f))):
             self.fetch("/page.html?secret=token123&k=v", purpose="x")
         uses = [f for name, f in events if name == "net_use"]
         self.assertEqual(len(uses), 1)
@@ -424,7 +424,7 @@ class ProvenanceTest(_Base):
         project = self.FakeProject()
         text = self.run_with(project)
         (fields,) = project.calls
-        from oscar import project as _project
+        from freecad.Oscar import project as _project
 
         self.assertEqual(fields["kind"], "web_page" if "web_page" in _project.PROVENANCE_KINDS else "datasheet")
         self.assertEqual(fields["claim"], "board outline")
@@ -452,7 +452,7 @@ class ProvenanceTest(_Base):
     def test_a_real_project_records_the_entry_in_provenance_json(self):
         import tempfile
 
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         root = tempfile.mkdtemp(prefix="web_prov_")
         project = Project.for_chat("20261001-000000-abcdef", "Web test", projects_root=root, create=True)

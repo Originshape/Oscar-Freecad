@@ -35,8 +35,8 @@ import Mesh  # noqa: E402
 import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import decimate, recognize, resources  # noqa: E402
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import decimate, recognize, resources  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 def _plate_with_hole(max_length, width=120, depth=80, height=10):

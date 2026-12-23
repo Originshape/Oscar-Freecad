@@ -3,7 +3,7 @@ states, PR #65's recovery contract and PR #67's reporting surface as ONE
 system.
 
 The construction-failure and save/reopen-recovery classes need PR #65's
-``oscar/plan/recovery.py`` — on this branch alone (before #65 merges) they
+``freecad/Oscar/plan/recovery.py`` — on this branch alone (before #65 merges) they
 SKIP with that reason; in the integration tree or after both PRs merge they
 run the full chain from a REAL ``reconstruct()``: the failure is injected at
 the op's registered native builder (the seam a real geometric failure flows
@@ -29,13 +29,13 @@ import Part  # noqa: E402
 import Mesh  # noqa: E402
 from FreeCAD import Vector as V  # noqa: E402
 
-from oscar import tools_recon  # noqa: E402
-from oscar.panel_render import _reconstruction_chip  # noqa: E402
-from oscar.plan import _featurebuild, builder, schema  # noqa: E402
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar import tools_recon  # noqa: E402
+from freecad.Oscar.panel_render import _reconstruction_chip  # noqa: E402
+from freecad.Oscar.plan import _featurebuild, builder, schema  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 try:
-    from oscar.plan import recovery as _recovery       # PR #65's contract
+    from freecad.Oscar.plan import recovery as _recovery       # PR #65's contract
     HAVE_RECOVERY = True
 except ImportError:                                    # pragma: no cover
     HAVE_RECOVERY = False
@@ -231,7 +231,7 @@ class ParameterEditFailureTest(unittest.TestCase):
     error), and the previous valid parameter and geometry restored."""
 
     def _build(self):
-        from oscar import tools_kit_params
+        from freecad.Oscar import tools_kit_params
         plan = _plate_plan(
             {"id": "hole", "op": "hole",
              "plane": {"normal": [0, 0, -1], "origin": [0, 0, 0],
@@ -263,7 +263,7 @@ class ParameterEditFailureTest(unittest.TestCase):
         # the previous valid parameter and geometry are restored exactly
         self.assertAlmostEqual(doc.getObject("Body").Shape.Volume, volume,
                                places=4)
-        from oscar.kit.params import Params
+        from freecad.Oscar.kit.params import Params
         row = next(r for r in Params(doc, "Parameters").table()
                    if r["name"] == "cham_s")
         self.assertEqual(row["value"], 1.5)
@@ -316,7 +316,7 @@ class ParameterEditFailureTest(unittest.TestCase):
         reopened = App.openDocument(path)
         self.assertAlmostEqual(reopened.getObject("Body").Shape.Volume,
                                volume, places=4)
-        from oscar.kit.params import Params
+        from freecad.Oscar.kit.params import Params
         row = next(r for r in Params(reopened, "Parameters").table()
                    if r["name"] == "cham_s")
         self.assertEqual(row["value"], 1.5)

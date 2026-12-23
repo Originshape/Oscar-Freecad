@@ -1,4 +1,4 @@
-"""The enclosure tools (oscar/tools_kit.py, tools_kit_params.py, tools_kit_base.py): registration, then every
+"""The enclosure tools (freecad/Oscar/tools_kit.py, tools_kit_params.py, tools_kit_base.py): registration, then every
 handler through ``tools.run_tool`` with a real Project, a real Ledger and real FreeCAD documents under freecadcmd.
 
 Covered: matrix flags and schemas, ``enclosure_spec`` (get / set / validate / defaults, merge, invalid values, the third-call rescue with
@@ -27,13 +27,13 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 from FreeCAD import Vector as V  # noqa: E402
 
-from oscar import tools, tools_kit, tools_kit_base  # noqa: E402
-from oscar.cad import scripting  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.kit import build, params  # noqa: E402
-from oscar.kit import geometry as G  # noqa: E402
-from oscar.kit import spec as kspec  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import tools, tools_kit, tools_kit_base  # noqa: E402
+from freecad.Oscar.cad import scripting  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.kit import build, params  # noqa: E402
+from freecad.Oscar.kit import geometry as G  # noqa: E402
+from freecad.Oscar.kit import spec as kspec  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from support.fakes import temp_project  # noqa: E402
 
 REQUEST = "Design a snap-fit enclosure for the Raspberry Pi 4 Model B with port cutouts, vent slots and a snap-fit lid in ABS."
@@ -442,7 +442,7 @@ class BuildEnclosureTest(Base):
         original = G.stage_objects
         before = sorted(o.Name for o in self.doc.Objects)
         try:
-            from oscar.kit import _stages
+            from freecad.Oscar.kit import _stages
 
             real = _stages.STAGE_FUNCS["shell"]
 
@@ -495,7 +495,7 @@ class FullPi4RunTest(Base):
         self.assertIn("Lid_Vents", names)
 
     def test_every_port_window_contains_its_connector(self):
-        from oscar.kit import checks
+        from freecad.Oscar.kit import checks
 
         rows = {r["id"]: r for r in checks.fit_rows(self.doc, kspec.default_spec(), "catalog-nominal")}
         self.assertEqual(rows["containment.ports"]["status"], "PASS", rows["containment.ports"])
@@ -624,7 +624,7 @@ class CutoutTest(Base):
         self.build_all()
         before = self.project.read_spec()
         names = sorted(o.Name for o in self.doc.Objects)
-        from oscar.kit import _stages
+        from freecad.Oscar.kit import _stages
 
         real = _stages.STAGE_FUNCS["ports"]
         calls = {"n": 0}
@@ -714,7 +714,7 @@ class OtherDocumentTest(Base):
         self.fails("set_parameters", "enclosure spec rules", params=[{"name": "wall_t", "value": "0.5", "source": "user_requirement"}])
 
     def test_the_owner_is_the_document_the_spec_was_stored_for(self):
-        from oscar import tools_kit_base as base
+        from freecad.Oscar import tools_kit_base as base
 
         self.ok("enclosure_spec", action="set", spec={"name": "PiCase"}, doc_name=self.doc.Name)
         self.assertEqual(base.spec_owner(self.ctx()), self.doc.Name)
@@ -928,7 +928,7 @@ class PlanSheetTest(Base):
 
     def setUp(self):
         super().setUp()
-        from oscar.plan import builder
+        from freecad.Oscar.plan import builder
 
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "plans", "l_bracket.json"), encoding="utf-8") as f:
             report = builder.apply_plan(self.doc, json.load(f))

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar.panel_questions import QuestionsBar
+    from freecad.Oscar.panel_questions import QuestionsBar
 except Exception as exc:  # pragma: no cover - plain interpreter without Qt
     _IMPORT_ERROR = str(exc)
 

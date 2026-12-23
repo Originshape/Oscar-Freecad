@@ -1,4 +1,4 @@
-"""What the model may see from this computer (oscar/context_guard.py).
+"""What the model may see from this computer (freecad/Oscar/context_guard.py).
 
 Credentials are redacted from every request (by value for each one this process handled, by shape for common
 formats) while the chat history keeps what happened; the model's own turns go out unchanged; web pages and attached
@@ -19,9 +19,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import context_guard, provider_chat, providers  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar import context_guard, provider_chat, providers  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
 Message, ToolCall, ToolResult = providers.Message, providers.ToolCall, providers.ToolResult

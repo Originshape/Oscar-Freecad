@@ -14,8 +14,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import agent  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 
 
 class ExecutionNudgeTest(unittest.TestCase):
@@ -127,7 +127,7 @@ class MergeGuardTest(unittest.TestCase):
     def test_losing_parts_is_flagged(self):
         import FreeCAD as App
 
-        from oscar.cad import get_engine
+        from freecad.Oscar.cad import get_engine
 
         doc = self._doc_with_parts(2)
         engine = get_engine()
@@ -145,7 +145,7 @@ class MergeGuardTest(unittest.TestCase):
     def test_adding_a_part_is_not_flagged(self):
         import FreeCAD as App
 
-        from oscar.cad import get_engine
+        from freecad.Oscar.cad import get_engine
 
         doc = self._doc_with_parts(1)
         engine = get_engine()

@@ -1,4 +1,4 @@
-"""oscar.turnlog: where the log lives, what every line carries, context, rotation,
+"""freecad.Oscar.turnlog: where the log lives, what every line carries, context, rotation,
 tail, and the guarantees that logging never raises and never leaks keys.
 
 Pure python: runs under the bundled interpreter and under freecadcmd alike.
@@ -20,7 +20,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
-from oscar import turnlog  # noqa: E402
+from freecad.Oscar import turnlog  # noqa: E402
 
 
 def _lines(path):

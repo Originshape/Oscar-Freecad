@@ -22,7 +22,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import recognize, reconstruct  # noqa: E402
+from freecad.Oscar.recon import recognize, reconstruct  # noqa: E402
 
 
 def blind_plate(depth=4.0, radius=3.0):

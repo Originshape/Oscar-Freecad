@@ -16,7 +16,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import models, params, provider_probe, providers  # noqa: E402
+from freecad.Oscar import models, params, provider_probe, providers  # noqa: E402
 
 
 def forget_learned(*profiles):
@@ -782,10 +782,10 @@ class ToolProgressTest(_ProviderCase):
         self.assertEqual(len([e for e in events if e["chars"] == len(args)]), 1)   # one final event, not one per sweep
 
     def test_progress_is_throttled_per_index(self):
-        from oscar.provider_stream import ToolProgress
+        from freecad.Oscar.provider_stream import ToolProgress
 
         tp = ToolProgress(interval=0.5)
-        with mock.patch("oscar.provider_stream.time.monotonic", side_effect=[0.0, 0.1, 0.3, 0.6, 0.7]):
+        with mock.patch("freecad.Oscar.provider_stream.time.monotonic", side_effect=[0.0, 0.1, 0.3, 0.6, 0.7]):
             self.assertIsNotNone(tp.update(0, "t", 1))      # t=0.0
             self.assertIsNone(tp.update(0, "t", 2))         # 0.1
             self.assertIsNotNone(tp.update(1, "u", 1))      # 0.3: another index is not throttled by index 0
@@ -827,7 +827,7 @@ class SseLinesTest(unittest.TestCase):
         self.assertEqual(list(providers._sse_lines(r)), ['{"a":1}', "[DONE]"])
 
     def test_comment_lines_are_liveness_not_data(self):
-        from oscar.provider_stream import LIVE
+        from freecad.Oscar.provider_stream import LIVE
 
         beats = []
         LIVE.callback = lambda: beats.append(1)
@@ -941,7 +941,7 @@ class ReasoningMapperTest(unittest.TestCase):
 
 
 def _providers_reasoning_module():
-    from oscar import provider_reasoning
+    from freecad.Oscar import provider_reasoning
 
     return provider_reasoning
 
@@ -1490,7 +1490,7 @@ class ComingSoonProviderTest(unittest.TestCase):
                                                 "Choose another provider in Oscar's settings (⚙).")
 
     def test_the_originshape_account_is_built_not_refused(self):
-        from oscar.provider_originshape import OriginShapeProvider
+        from freecad.Oscar.provider_originshape import OriginShapeProvider
 
         profile = params.account_profile()
         provider = providers.make_provider(profile)

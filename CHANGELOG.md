@@ -20,6 +20,11 @@
   way to go for a task from the workspace and as an option for a chat in FreeCAD. A workspace attachment's
   `repaired_from` (the original's name) is read.
 ### Changed
+- **Oscar uses FreeCAD's recommended addon layout**: the code is in `freecad/Oscar/` and is imported as
+  `freecad.Oscar` (it was a top-level `oscar` package), and Oscar no longer changes Python's `sys.path`. An install
+  from the Addon Manager needs nothing. A macro of your own that imports `oscar` needs `freecad.Oscar` instead, and so
+  does a `rebuild.py` or a reconstruction macro saved by an older Oscar (the next turn in that chat writes a new
+  `rebuild.py`).
 - **The OriginShape account's models are shown by their own names**: Claude Sonnet 5.5 and Claude Opus 5.5
   (they were Origin1 and Origin1 Super), and Sarvam-105B when your account offers it. Nothing else changes: the
   same models, at the same credits. A Sarvam-105B choice made on the website now stays when Oscar syncs.

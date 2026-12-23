@@ -44,8 +44,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402,F401
 
-from oscar import attachments, chats, params  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import attachments, chats, params  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 try:
     from PySide import QtCore, QtGui, QtWidgets
@@ -98,7 +98,7 @@ class _DialogCase(_IsolatedSettings):
     def _dialog(self, profiles, active=None):
         params.save_profiles(profiles)
         params.set_active_profile(active or profiles[0].name)
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         dialog = SettingsDialog()
         self.addCleanup(self._close, dialog)
@@ -288,7 +288,7 @@ class TestConnectionErrorTest(_DialogCase):
         dialog = self._dialog([Profile(name="P", provider="openai_compat",
                                        base_url="http://localhost:1/v1",
                                        model="m")])
-        with mock.patch("oscar.providers.make_provider",
+        with mock.patch("freecad.Oscar.providers.make_provider",
                         lambda profile: _FakeProvider(events)):
             dialog._test()
             self._wait(dialog)
@@ -368,7 +368,7 @@ class AsyncDialogTest(_DialogCase):
                                        base_url="http://localhost:1/v1",
                                        model="m")])
         ticks = self._ticks()
-        with mock.patch("oscar.providers.make_provider", lambda p: Gated()):
+        with mock.patch("freecad.Oscar.providers.make_provider", lambda p: Gated()):
             began = time.time()
             dialog._test()
             self.assertLess(time.time() - began, 0.3)
@@ -392,7 +392,7 @@ class AsyncDialogTest(_DialogCase):
                                        base_url="http://localhost:1/v1",
                                        model="m1")])
         ticks = self._ticks()
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             began = time.time()
             dialog._load_models()
             self.assertLess(time.time() - began, 0.3)
@@ -416,7 +416,7 @@ class AsyncDialogTest(_DialogCase):
                     base_url="http://localhost:1/v1", model="m1"),
             Profile(name="Q", provider="openai_compat",
                     base_url="http://localhost:1/v1", model="q-model")])
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             dialog._load_models()
             self.assertTrue(self.started.wait(1.0))
             dialog.list.setCurrentRow(1)
@@ -435,7 +435,7 @@ class AsyncDialogTest(_DialogCase):
             self.release.wait(1.5)
             return ["m1"], ""
 
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             dialog._load_models()
             self.assertTrue(self.started.wait(1.0))
             self.assertFalse(dialog.test_btn.isEnabled())

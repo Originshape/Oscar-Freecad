@@ -27,8 +27,8 @@ import FreeCAD as App  # noqa: E402
 
 from unittest import mock  # noqa: E402
 
-from oscar import agent, context  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar import agent, context  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
 from support import traces  # noqa: E402
 from support.realflow import RealFlowCase, scripted_profile  # noqa: E402
 from support.scripted_llm import Round  # noqa: E402

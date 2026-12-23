@@ -14,9 +14,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import netguard, params  # noqa: E402
-from oscar import settings_model as model  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import netguard, params  # noqa: E402
+from freecad.Oscar import settings_model as model  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 try:
     from PySide import QtWidgets
@@ -93,7 +93,7 @@ class DialogTest(unittest.TestCase):
         params.set_active_profile("Alpha")
 
     def dialog(self):
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         dialog = SettingsDialog()
         self.addCleanup(dialog.deleteLater)

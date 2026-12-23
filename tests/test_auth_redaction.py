@@ -1,4 +1,4 @@
-"""No secret in any exception text, repr or log line, anywhere in oscar.auth.
+"""No secret in any exception text, repr or log line, anywhere in freecad.Oscar.auth.
 
 The fake server is made hostile: its error answers ECHO what it was sent (the code, the PKCE verifier, the refresh
 token, the device code, the API key), it returns malformed tokens, or it vanishes mid-request. Every exception is
@@ -21,9 +21,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import turnlog  # noqa: E402
-from oscar.auth import account, device, discovery, keystore, loopback, session, transport  # noqa: E402
-from oscar.auth.transport import AuthError, TokenSet  # noqa: E402
+from freecad.Oscar import turnlog  # noqa: E402
+from freecad.Oscar.auth import account, device, discovery, keystore, loopback, session, transport  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError, TokenSet  # noqa: E402
 from support.fake_originshape import FakeOriginShape, follow_authorize  # noqa: E402
 
 

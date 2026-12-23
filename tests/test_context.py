@@ -1,4 +1,4 @@
-"""oscar.context: token estimates, pinned task memory, the derived request view and the workspace snapshot."""
+"""freecad.Oscar.context: token estimates, pinned task memory, the derived request view and the workspace snapshot."""
 
 import dataclasses
 import json
@@ -14,9 +14,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import context, flow, models, prompt  # noqa: E402
-from oscar.context import MemoryInputs  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult, ToolSpec  # noqa: E402
+from freecad.Oscar import context, flow, models, prompt  # noqa: E402
+from freecad.Oscar.context import MemoryInputs  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult, ToolSpec  # noqa: E402
 
 BRIEF = ("Build a housing for a Raspberry Pi 4. Bottom shell with cutouts for every I/O port, air vent slots, "
          "snap-fit lid, ABS. And source the Pi 4 STEP file yourself.")
@@ -722,8 +722,8 @@ class ReasoningBlocksTest(ViewCase):
 
     def test_anthropic_body_of_a_40_round_thinking_history_starts_with_its_thinking_block(self):
         try:
-            from oscar import providers
-            from oscar.params import Profile
+            from freecad.Oscar import providers
+            from freecad.Oscar.params import Profile
         except ImportError:
             self.skipTest("providers need FreeCAD")
         history = self.thinking_history(40)

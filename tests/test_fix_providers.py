@@ -37,8 +37,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar import models as _models, params, provider_chat, provider_transport, providers  # noqa: E402
-from oscar.providers import Message, StopRequested, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import models as _models, params, provider_chat, provider_transport, providers  # noqa: E402
+from freecad.Oscar.providers import Message, StopRequested, ToolCall, ToolResult  # noqa: E402
 
 
 def _profile(provider="openai_compat", model="fix-model", base_url="https://example.test/v1"):
@@ -114,7 +114,7 @@ class _Base(unittest.TestCase):
         # _LEARNED is process-global and keyed by (class, base_url, model);
         # tests share base URLs, so never inherit another test's adaptations.
         # What a provider learns about a model (no vision, ...) goes through
-        # oscar.models (an in-process mirror plus the settings file): both are
+        # freecad.Oscar.models (an in-process mirror plus the settings file): both are
         # private to each test too.
         providers._LEARNED.clear()
         self.addCleanup(providers._LEARNED.clear)

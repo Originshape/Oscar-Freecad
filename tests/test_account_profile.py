@@ -1,7 +1,7 @@
 """The OriginShape account in Oscar's settings (the data side): the first preset, the account profile,
 the new-install seed, ``ensure_account_profile`` for users who sign in, and the predefined limits of the aliases.
 
-``oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
+``freecad.Oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
 """
 
 import json
@@ -18,8 +18,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import params  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import params  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 WORK = {"name": "Work", "provider": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-sonnet-4-5",
         "api_key": "sk-REAL"}

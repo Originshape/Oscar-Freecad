@@ -22,10 +22,10 @@ from unittest import mock
 
 import FreeCAD as App
 
-from oscar import agent, netguard, params
-from oscar.models import ModelCaps
-from oscar.project import REFERENCE_STATUSES
-from oscar.providers import Message
+from freecad.Oscar import agent, netguard, params
+from freecad.Oscar.models import ModelCaps
+from freecad.Oscar.project import REFERENCE_STATUSES
+from freecad.Oscar.providers import Message
 from support import isolation
 from support.fakes import temp_project
 from support.gaps import known_gap  # noqa: F401 - re-exported for the tests
@@ -84,7 +84,7 @@ class RealFlowCase(_UnitBase):
             patcher.start()
             self.addCleanup(patcher.stop)
         try:
-            from oscar.refparts import catalog, fetch
+            from freecad.Oscar.refparts import catalog, fetch
 
             fetch.forget_all()
             # Migration (integrator, wave 1): the shipped catalog now lists STEP sources for the Pi 4 (community) and

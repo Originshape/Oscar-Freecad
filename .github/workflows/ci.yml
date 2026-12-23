@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }   # FreeCAD 1.1.x bundles Python 3.11
-      # FreeCAD bundles requests/urllib3; a plain setup-python interpreter does not, and oscar.providers imports it
+      # FreeCAD bundles requests/urllib3; a plain setup-python interpreter does not, and freecad.Oscar.providers imports it
       - run: python -m pip install requests urllib3
       - run: python tests/run.py --pure
         env: { OSCAR_TEST_ALLOW_REAL_HOME: "1" }

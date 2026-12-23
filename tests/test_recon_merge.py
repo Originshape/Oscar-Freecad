@@ -1,4 +1,4 @@
-"""G12: ``oscar.recon.segmerge`` and the survey merge passes — absorb, union-fit merge
+"""G12: ``freecad.Oscar.recon.segmerge`` and the survey merge passes — absorb, union-fit merge
 and kind upgrade. Fixtures are REAL tessellated FreeCAD shapes:
 
 - a cylinder split by an artificial noisy band must MERGE back into one cylinder region
@@ -25,7 +25,7 @@ import Mesh  # noqa: E402
 import numpy as np  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import fit, recognize, segmerge  # noqa: E402
+from freecad.Oscar.recon import fit, recognize, segmerge  # noqa: E402
 
 
 def mesh_of(shape, tess=0.4):
@@ -185,7 +185,7 @@ class MergeBehaviourTest(unittest.TestCase):
         # a true cylinder wall split in two: the union fits a CYLINDER perfectly, so the
         # cone candidate (however tried) must lose the G2 gate and the merge stays a
         # cylinder — the frustum upgrade test above covers the accepted side
-        from oscar.recon import fit as _fitm
+        from freecad.Oscar.recon import fit as _fitm
 
         p, f = Part.makeCylinder(5, 20).tessellate(0.4)
         mesh = Mesh.Mesh((list(p), [tuple(t) for t in f]))
@@ -224,7 +224,7 @@ class PlateRegressionTest(unittest.TestCase):
 
 class ProvenanceMergeTest(unittest.TestCase):
     def test_evidence_keys_ride_the_merge(self):
-        from oscar.recon import provenance
+        from freecad.Oscar.recon import provenance
 
         mesh = split_cylinder_mesh()
         keys = provenance.facet_keys(mesh)

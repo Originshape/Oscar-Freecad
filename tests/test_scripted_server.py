@@ -23,7 +23,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar import params, provider_chat, providers  # noqa: E402
+from freecad.Oscar import params, provider_chat, providers  # noqa: E402
 from support.scripted_llm import (Round, ScriptedProvider, advance, bad_json, call, calls, empty, malformed_json,  # noqa: E402
                                   nameless, provider_error, say, think, tick)
 from support.server import (HttpFault, ScriptedServer, drop_after, http_error, last_event, raw, render_anthropic,  # noqa: E402

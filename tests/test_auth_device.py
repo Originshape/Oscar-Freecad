@@ -1,4 +1,4 @@
-"""oscar.auth.device: sign-in with a code (RFC 8628) against the fake OriginShape API.
+"""freecad.Oscar.auth.device: sign-in with a code (RFC 8628) against the fake OriginShape API.
 
 Every token-endpoint state is exercised: authorization_pending, slow_down (+5 s, triggered for real by polling too
 fast), access_denied, expired_token, the local deadline, transient failures with back-off, and cancellation (well
@@ -20,8 +20,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import device, discovery  # noqa: E402
-from oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
+from freecad.Oscar.auth import device, discovery  # noqa: E402
+from freecad.Oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
                                   SignInExpired, TokenSet)
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 

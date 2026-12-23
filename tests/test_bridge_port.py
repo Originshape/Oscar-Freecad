@@ -13,8 +13,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import bridge  # noqa: E402
-from oscar.cad import server  # noqa: E402
+from freecad.Oscar import bridge  # noqa: E402
+from freecad.Oscar.cad import server  # noqa: E402
 
 
 def with_port(value):

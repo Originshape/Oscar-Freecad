@@ -1,6 +1,6 @@
 """§16 user-approval contract (spec §21.2 U1–U8b, headless subset) + the §15.1 F–K block.
 
-``oscar.recon.approve`` is pure (no FreeCAD) — those tests run anywhere. The F–K sheet
+``freecad.Oscar.recon.approve`` is pure (no FreeCAD) — those tests run anywhere. The F–K sheet
 tests open a real Spreadsheet document (the ONLY FreeCAD usage in this module).
 netguard.ask_user returns NO_HUMAN in console sessions and callers must refuse, so the
 U-tests stub the payload/recorder level exactly as the spec prescribes; real dialogs
@@ -20,7 +20,7 @@ isolation.isolate_process()
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.recon import approve, param_table  # noqa: E402
+from freecad.Oscar.recon import approve, param_table  # noqa: E402
 
 
 def sufficient_state():

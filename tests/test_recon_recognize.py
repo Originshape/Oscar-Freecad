@@ -1,4 +1,4 @@
-"""M3: ``oscar.recon.recognize`` — region growing, plane/cylinder fits, holes, classification.
+"""M3: ``freecad.Oscar.recon.recognize`` — region growing, plane/cylinder fits, holes, classification.
 Fixtures are tessellated REAL shapes (a plate with four through holes = the bracket family, a
 plain cylinder = rotational, a sphere = organic), so the fits are checked against analytic truth.
 """
@@ -18,7 +18,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import recognize  # noqa: E402
+from freecad.Oscar.recon import recognize  # noqa: E402
 
 
 def plate_with_holes(length=60.0, width=40.0, thick=10.0, radius=3.3,

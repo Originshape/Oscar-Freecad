@@ -1,4 +1,4 @@
-"""Tests of ``oscar.refparts.identity``: magic-byte sniffing of downloads and the bounding-box / outline identity check.
+"""Tests of ``freecad.Oscar.refparts.identity``: magic-byte sniffing of downloads and the bounding-box / outline identity check.
 
 Pure logic: files are built in memory or in a temp directory; nothing touches the network or FreeCAD.
 """
@@ -18,7 +18,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.refparts import catalog, identity  # noqa: E402
+from freecad.Oscar.refparts import catalog, identity  # noqa: E402
 
 STEP_BODY = (b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'),'2;1');\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\n"
              b"END-ISO-10303-21;\n")

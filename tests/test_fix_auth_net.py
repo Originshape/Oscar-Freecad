@@ -1,6 +1,6 @@
 """Regression tests for the auth-net review fixes (auth-net-01/03/08/09/10/11/13).
 
-The MCP bridge (oscar/cad/server.py) is exercised end to end: the real server
+The MCP bridge (freecad/Oscar/cad/server.py) is exercised end to end: the real server
 is started on an ephemeral loopback port with a stub engine and hit with
 crafted HTTP requests. netguard's download()/analyze()/permission dialog are
 tested with a mocked requests.get and a stub dialog; no real network and no
@@ -36,8 +36,8 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import netguard  # noqa: E402
-from oscar.cad import server  # noqa: E402
+from freecad.Oscar import netguard  # noqa: E402
+from freecad.Oscar.cad import server  # noqa: E402
 
 
 def _start_unauthenticated(engine, port, **kw):
@@ -609,7 +609,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
     def setUp(self):
         from PySide import QtCore, QtWidgets
 
-        from oscar import params
+        from freecad.Oscar import params
 
         self.QtCore, self.QtWidgets, self.params = QtCore, QtWidgets, params
         self._timers = []
@@ -675,7 +675,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
         self.assertEqual(self._boxes(), [])
 
     def test_a_request_that_ran_out_of_time_never_opens_a_dialog(self):
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         shown = []
         valve = self._safety_valve()
@@ -696,7 +696,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
         self.assertEqual(shown, [])
 
     def test_a_click_that_lands_after_the_agent_gave_up_is_not_lost(self):
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         self._safety_valve()
 

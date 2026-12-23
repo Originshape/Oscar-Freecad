@@ -1,4 +1,4 @@
-"""oscar.auth.keystore: where the sign-in is kept.
+"""freecad.Oscar.auth.keystore: where the sign-in is kept.
 
 * memory and file backends for real (the file: 0600, atomic replace, a damaged file, the path next to the settings);
 * the macOS (``security -i``), Linux (``secret-tool``) and Windows (``ctypes`` Credential Manager) backends against
@@ -28,9 +28,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import config, keystore  # noqa: E402
-from oscar.auth.keystore import KeystoreError, KeystoreUnavailable, StoredCredential  # noqa: E402
-from oscar.auth.transport import AuthError  # noqa: E402
+from freecad.Oscar.auth import config, keystore  # noqa: E402
+from freecad.Oscar.auth.keystore import KeystoreError, KeystoreUnavailable, StoredCredential  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError  # noqa: E402
 
 API = "https://app.originshape.design"
 OTHER = "http://127.0.0.1:8210"

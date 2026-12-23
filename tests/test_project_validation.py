@@ -21,10 +21,10 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import project_support as S  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_export as X  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar import project_validation as V  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_export as X  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar import project_validation as V  # noqa: E402
 
 NOW = "2026-10-01T21:52:10"
 
@@ -591,7 +591,7 @@ class ArtifactListTest(unittest.TestCase):
         self.assertEqual(S.make_project().artifact_list(), [])
 
     def test_the_panel_strip_renders_every_chip_from_the_list(self):
-        from oscar import panel_render
+        from freecad.Oscar import panel_render
 
         html = panel_render.artifacts_strip_html({"project_dir": self.proj.root, "files": self.proj.artifact_list()})
         for action in ("open-doc", "open-notes", "open-rebuild", "open-exports", "open-provenance", "open-dir"):
@@ -635,7 +635,7 @@ class PlanOrientationTest(unittest.TestCase):
         self.assertIn("print_orientation.shell 'top_down' is not one of floor_down, as_modeled", note)
 
     def test_the_accepted_values_are_the_kits(self):
-        from oscar.kit import spec as kit_spec
+        from freecad.Oscar.kit import spec as kit_spec
 
         accepted = X.known_orientations()
         self.assertEqual(accepted["shell"], tuple(kit_spec.SHELL_ORIENTATIONS))
@@ -648,8 +648,8 @@ class PlanOrientationTest(unittest.TestCase):
         real_import = builtins.__import__
 
         def refuse(name, globals=None, locals=None, fromlist=(), level=0):
-            if level == 1 and name == "kit" and globals and globals.get("__name__") == "oscar.project_export":
-                raise ModuleNotFoundError("No module named 'oscar.kit'", name="oscar.kit")
+            if level == 1 and name == "kit" and globals and globals.get("__name__") == "freecad.Oscar.project_export":
+                raise ModuleNotFoundError("No module named 'freecad.Oscar.kit'", name="freecad.Oscar.kit")
             return real_import(name, globals, locals, fromlist, level)
 
         with mock.patch.object(builtins, "__import__", refuse):
@@ -663,7 +663,7 @@ class PlanOrientationTest(unittest.TestCase):
         real_import = builtins.__import__
 
         def explode(name, globals=None, locals=None, fromlist=(), level=0):
-            if level == 1 and name == "kit" and globals and globals.get("__name__") == "oscar.project_export":
+            if level == 1 and name == "kit" and globals and globals.get("__name__") == "freecad.Oscar.project_export":
                 raise ModuleNotFoundError("No module named 'numpy_nope'", name="numpy_nope")
             return real_import(name, globals, locals, fromlist, level)
 

@@ -1,4 +1,4 @@
-"""oscar.auth basics: PKCE, the API URL and its rules (config), discovery validation and caching, and the parsing of
+"""freecad.Oscar.auth basics: PKCE, the API URL and its rules (config), discovery validation and caching, and the parsing of
 ``/v1/me`` (AccountSnapshot) and ``/v1/models`` (ModelCatalog, cached_model).
 
 Pure python (stdlib + requests), against a real HTTP fake (support.fake_originshape): runs on the CI pure job and
@@ -19,10 +19,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-import oscar  # noqa: E402
-from oscar import models  # noqa: E402
-from oscar.auth import account, config, discovery, pkce, transport  # noqa: E402
-from oscar.auth.transport import (AuthError, AuthUnavailable, InvalidServerURL, ServerMetadataError,  # noqa: E402
+from freecad import Oscar as oscar  # noqa: E402
+from freecad.Oscar import models  # noqa: E402
+from freecad.Oscar.auth import account, config, discovery, pkce, transport  # noqa: E402
+from freecad.Oscar.auth.transport import (AuthError, AuthUnavailable, InvalidServerURL, ServerMetadataError,  # noqa: E402
                                   TokenSet)
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
@@ -39,7 +39,7 @@ ME_EXAMPLE = {
 
 
 def _stub_params(server: str = "", settings: str = "", custom: bool = True) -> types.SimpleNamespace:
-    """A stand-in for ``oscar.params`` (the real one imports FreeCAD); ``custom``: the *Use a custom server* switch."""
+    """A stand-in for ``freecad.Oscar.params`` (the real one imports FreeCAD); ``custom``: the *Use a custom server* switch."""
     return types.SimpleNamespace(get_string=lambda name, default="": server if name == "OriginShapeServer" else default,
                                  get_bool=lambda name, default=False: custom if name == "OriginShapeCustomServer"
                                  else default,

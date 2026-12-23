@@ -8,7 +8,7 @@ sync through ``params`` against the fake API (keys, ``model_caps``, preferences 
 snapshot in the file, a website edit pulled); the Test in FreeCAD reading the profile with its key from the file; and
 the dialog: the sync line, a pull reloading the tab (or offering Reload over unsaved changes, Save keeping both), a
 key set aside offered back, Duplicate making a new id.
-``oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
+``freecad.Oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
 """
 
 import json
@@ -27,10 +27,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import params, settings_sync  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import params, settings_sync  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 from support.fake_workspace import FakeWorkspace  # noqa: E402
 
 KEY = "sk-ant-api03-" + "Zq7xT2wPk9" * 5
@@ -187,8 +187,8 @@ class ConfirmationTest(_Settings):
                           "model": "m", "approved": {}, **extra})
 
     def test_no_provider_is_made_for_it(self):
-        from oscar import providers
-        from oscar.provider_transport import ProviderError
+        from freecad.Oscar import providers
+        from freecad.Oscar.provider_transport import ProviderError
 
         for profile in (self.moved(), self.made(), self.moved(api_key="")):
             with self.subTest(profile.name, keyed=bool(profile.api_key)), self.assertRaises(ProviderError) as caught:
@@ -199,7 +199,7 @@ class ConfirmationTest(_Settings):
         providers.make_provider(params.account_profile())
 
     def test_no_test_connection_no_model_list_no_probe(self):
-        from oscar import provider_check, provider_probe
+        from freecad.Oscar import provider_check, provider_probe
 
         def nothing(*args, **kwargs):
             raise AssertionError("no request for a profile waiting for confirmation")
@@ -218,7 +218,7 @@ class ConfirmationTest(_Settings):
 
     def test_the_panel_refuses_to_send(self):
         try:
-            from oscar import panel
+            from freecad.Oscar import panel
         except ImportError as e:
             self.skipTest(f"the panel needs FreeCAD's GUI modules: {e}")
         for profile in (self.moved(), self.made()):
@@ -305,8 +305,8 @@ class ParamsSyncTest(_FakeSession):
         self.assertEqual(len(self.fake.ai_settings_puts), 1)
 
     def test_a_0_2_1_file_never_approves_an_address_the_website_sets(self):
-        from oscar import providers
-        from oscar.provider_transport import ProviderError
+        from freecad.Oscar import providers
+        from freecad.Oscar.provider_transport import ProviderError
 
         self.put({"profiles": [WORK, dict(LOCAL)], "active_profile": "Work", "prefs": {}})   # no ids, no approvals
         syncer = settings_sync.Syncer(session_for=lambda: self.session, notify=lambda *a: None)
@@ -365,7 +365,7 @@ class ParamsSyncTest(_FakeSession):
 try:
     from PySide import QtWidgets  # noqa: E402
 
-    from oscar import settings_ui  # noqa: E402
+    from freecad.Oscar import settings_ui  # noqa: E402
     _QT_ERROR = None
 except ImportError as e:   # FreeCAD / PySide missing: the dialog tests skip
     _QT_ERROR = e

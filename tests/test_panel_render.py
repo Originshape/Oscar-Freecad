@@ -1,4 +1,4 @@
-"""Tests of the panel's pure presentation layer (oscar/panel_render.py), driven by hand-written
+"""Tests of the panel's pure presentation layer (freecad/Oscar/panel_render.py), driven by hand-written
 payloads that follow the worker's signal schemas exactly, plus the Qt-side pieces that can be
 checked without a window (Block / Step html).
 
@@ -17,8 +17,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import panel_render as pr  # noqa: E402
-from oscar.panel_render import StepView, TurnView  # noqa: E402
+from freecad.Oscar import panel_render as pr  # noqa: E402
+from freecad.Oscar.panel_render import StepView, TurnView  # noqa: E402
 
 # --------------------------------------------------------------------------------------------------
 # payload fixtures (ledger, signals)
@@ -359,9 +359,9 @@ class BadgeTest(unittest.TestCase):
 
     def test_every_flow_outcome_has_a_badge_entry(self):
         try:
-            from oscar import flow
+            from freecad.Oscar import flow
         except Exception:
-            self.skipTest("oscar.flow unavailable")
+            self.skipTest("freecad.Oscar.flow unavailable")
         for outcome in flow.OUTCOMES:
             self.assertIn(outcome, pr._BADGES, outcome)
 
@@ -971,7 +971,7 @@ class ModuleContractTest(unittest.TestCase):
 
     def test_module_is_pure(self):
         src = open(pr.__file__, encoding="utf-8").read()
-        for forbidden in ("import FreeCAD", "PySide", "from oscar", "from ."):
+        for forbidden in ("import FreeCAD", "PySide", "from freecad", "from ."):
             self.assertNotIn(forbidden, src)
 
 
@@ -1126,8 +1126,8 @@ class WorkerPayloadReplayTest(unittest.TestCase):
         try:
             from unittest import mock
 
-            from oscar import agent, params
-            from oscar.providers import Message
+            from freecad.Oscar import agent, params
+            from freecad.Oscar.providers import Message
             from support.scripted_llm import ScriptedProvider
             from support.signal_recorder import SignalRecorder
         except Exception as exc:   # plain interpreter without FreeCAD
@@ -1208,7 +1208,7 @@ class WorkerPayloadReplayTest(unittest.TestCase):
 
 def _qt_modules():
     try:
-        from oscar import panel_blocks
+        from freecad.Oscar import panel_blocks
         return panel_blocks, None
     except Exception:
         return None
@@ -1305,9 +1305,9 @@ class BlockRenderTest(unittest.TestCase):
 
     def test_panel_reexports(self):
         try:
-            from oscar import panel
+            from freecad.Oscar import panel
         except Exception:
-            self.skipTest("oscar.panel unavailable")
+            self.skipTest("freecad.Oscar.panel unavailable")
         self.assertIs(panel.md_to_html, pr.md_to_html)
         self.assertIs(panel.Block, self.blocks.Block)
         self.assertIs(panel.Step, self.blocks.Step)

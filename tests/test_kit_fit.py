@@ -1,4 +1,4 @@
-"""Kit fit rows and requirement coverage (oscar/kit/checks.py -> oscar/kit/_fit.py) on REAL built documents.
+"""Kit fit rows and requirement coverage (freecad/Oscar/kit/checks.py -> freecad/Oscar/kit/_fit.py) on REAL built documents.
 
 The four kit rows (``containment.ports``, ``alignment.standoffs``, ``hooks.engagement``, ``hooks.clear_of_cutouts``) must PASS on every
 correct model and FAIL, naming the culprit and the fix, when exactly the thing they test is broken; they SKIP with the reason when the
@@ -18,14 +18,14 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import spec  # noqa: E402
+from freecad.Oscar.kit import spec  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
-    from oscar.flow import Ledger  # noqa: E402
-    from oscar.kit import build, checks, params  # noqa: E402
-    from oscar.kit import geometry as G  # noqa: E402
-    from oscar.toolctx import ToolContext, use_context  # noqa: E402
+    from freecad.Oscar.flow import Ledger  # noqa: E402
+    from freecad.Oscar.kit import build, checks, params  # noqa: E402
+    from freecad.Oscar.kit import geometry as G  # noqa: E402
+    from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 except ImportError:
     App = None
 
@@ -235,7 +235,7 @@ class FailTest(Case):
     def test_a_row_that_crashes_becomes_a_skip_not_an_exception(self):
         from unittest import mock
 
-        from oscar.kit import _fit
+        from freecad.Oscar.kit import _fit
 
         doc = self.built()
         with mock.patch.object(_fit, "_ROWS", (lambda k: 1 / 0,) * 4):

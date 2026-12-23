@@ -1,4 +1,4 @@
-"""oscar.auth.loopback: the browser sign-in (authorization code + PKCE + a 127.0.0.1 redirect) against the fake
+"""freecad.Oscar.auth.loopback: the browser sign-in (authorization code + PKCE + a 127.0.0.1 redirect) against the fake
 OriginShape API. The test plays the browser: it GETs the authorize URL and follows the redirect to the listener.
 
 Covered: success (the fake verifies PKCE for real), the authorize URL, state mismatch, access_denied, a failed code
@@ -24,8 +24,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import discovery, loopback, pkce  # noqa: E402
-from oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
+from freecad.Oscar.auth import discovery, loopback, pkce  # noqa: E402
+from freecad.Oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
                                   SignInTimedOut, TokenSet)
 from support.fake_originshape import FakeOriginShape, follow_authorize  # noqa: E402
 

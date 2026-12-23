@@ -1,4 +1,4 @@
-"""Write-location guard of ``save_document(path)`` / ``export_model(directory)`` (oscar/tools_project.py)."""
+"""Write-location guard of ``save_document(path)`` / ``export_model(directory)`` (freecad/Oscar/tools_project.py)."""
 
 import os
 import subprocess
@@ -15,7 +15,7 @@ isolation.isolate_process()
 
 import project_support as S  # noqa: E402
 from test_project_tools import ToolCase  # noqa: E402
-from oscar import tools_project  # noqa: E402
+from freecad.Oscar import tools_project  # noqa: E402
 
 
 class WriteLocationTest(unittest.TestCase):

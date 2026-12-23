@@ -127,7 +127,7 @@ def _cases():
 def run_case(root, name, spec, warn_mm, want_outcome, vol_tol, noise=None):
     import FreeCAD as App
     sys.path.insert(0, root)
-    from oscar.recon import reconstruct
+    from freecad.Oscar.recon import reconstruct
 
     shape, dev = spec
     mesh = noise(shape, 0.05, SEED + 1) if noise else to_mesh(shape, dev)

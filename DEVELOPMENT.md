@@ -1,7 +1,7 @@
 # Developing Oscar
 
-Oscar is a pure-Python FreeCAD addon: `package.xml`, `InitGui.py` and the `oscar/` package, running inside the
-official FreeCAD 1.1.x builds. Nothing is compiled. Its job: turn a chat request into an editable parametric
+Oscar is a pure-Python FreeCAD addon: `package.xml` and the `freecad.Oscar` package (`freecad/Oscar/`), running inside
+the official FreeCAD 1.1.x builds. Nothing is compiled. Its job: turn a chat request into an editable parametric
 FreeCAD model, with every step recorded and checked, through any LLM provider.
 
 **Contents:** [Get set up](#get-set-up) · [How a request becomes a part](#how-a-request-becomes-a-part) ·
@@ -52,17 +52,20 @@ panel (chat)  ──>  agent loop (QThread)  ──>  provider (any LLM)
      switches them off; recording stays on.
 5. **Project** (`project.py`) records every step on disk (see [Projects](#projects)).
 
-**At FreeCAD start-up**, `InitGui.py` does only two things: it arms the GUI-thread dispatcher and registers the
+**At FreeCAD start-up**, `freecad/Oscar/init_gui.py` does only two things: it arms the GUI-thread dispatcher and registers the
 **Oscar** workbench and its commands (`Oscar_ShowPanel` on `Ctrl+Shift+O`, `Oscar_Settings`, `Oscar_ToggleBridge`,
 and in the menu `Oscar_SignIn` and `Oscar_Account` for the OriginShape account). Everything heavier (the tool registry, the engine, FreeCAD's Part / Sketcher / Spreadsheet
-modules) loads when the panel opens or the bridge starts. FreeCAD runs `InitGui.py` at every start, so keep it light.
+modules) loads when the panel opens or the bridge starts. FreeCAD imports `init_gui.py` at every start, so keep it
+light; a console session imports only `freecad/Oscar/__init__.py`. FreeCAD puts the addon on Python's path itself:
+nothing in Oscar changes `sys.path`, and `freecad/` must never get an `__init__.py` (it is a namespace that FreeCAD
+and other addons share).
 
 ## Code map
 
 ```text
-InitGui.py            start-up: duplicate-install guard, dispatcher, workbench and commands
-Init.py               empty on purpose (console sessions load nothing)
-oscar/
+freecad/Oscar/
+├── init_gui.py       start-up: older-copy guard, dispatcher, workbench and commands
+├── resources/icons/  the workbench and command icons
 ├── panel.py          the dock panel (chat, plan strip, step rows, snapshots, pause / steer / stop)
 ├── panel_*.py        anchors (links), blocks, follow-the-build, render (pure, unit-tested), revert, rewind,
 │                     session (chats), turn (what the worker's signals do to the screen)
@@ -138,10 +141,10 @@ one feature) and `feature_tree_status`.
    revertible) and `geometry=True` when it changes geometry (a snapshot and a model health check follow). Do the
    document work on the GUI thread inside an undo transaction, as the engine does: `cad.dispatch.dispatch(...)`
    with `cad.engine.txn_task(task, "Oscar: <tool>", doc_name)`. Then a failed call rolls back and revert works.
-2. **Register a new module** in `_TOOL_MODULES` in `oscar/tools.py`. Existing modules need nothing.
-3. **Give it a category** in `_TOOL_CATEGORY` in `oscar/flow.py`. The plan ledger reads it to decide which step
+2. **Register a new module** in `_TOOL_MODULES` in `freecad/Oscar/tools.py`. Existing modules need nothing.
+3. **Give it a category** in `_TOOL_CATEGORY` in `freecad/Oscar/flow.py`. The plan ledger reads it to decide which step
    the call counts for; a tool missing there never ticks a plan step.
-4. **Name it in the prompt's tool set**, `KNOWN_TOOLS` in `oscar/prompt.py`. A prompt sentence that names a tool in
+4. **Name it in the prompt's tool set**, `KNOWN_TOOLS` in `freecad/Oscar/prompt.py`. A prompt sentence that names a tool in
    backticks is shown only when that tool is offered.
 5. **Update the tool lists the tests pin**: `MATRIX` in `tests/test_tool_registry.py`, `CONTRACT_TOOLS` in
    `tests/test_prompt.py`, and the expected set and count in `tests/test_tools_and_params.py`. Then add tests for
@@ -151,23 +154,23 @@ one feature) and `feature_tree_status`.
 
 Most providers speak the OpenAI chat-completions protocol. For those, adding a **preset** is enough:
 
-1. Add an entry to `PROVIDER_PRESETS` in `oscar/params.py`:
+1. Add an entry to `PROVIDER_PRESETS` in `freecad/Oscar/params.py`:
 
    ```python
    {"label": "Example AI", "provider": "openai_compat", "base_url": "https://api.example.ai/v1",
     "default_model": "example-large", "needs_key": True, "temperature": 0.2, "max_tokens": 8192},
    ```
 
-2. Optional: teach `oscar/models.py` the host (`host_class`) and what its models can do (the seed table): context
+2. Optional: teach `freecad/Oscar/models.py` the host (`host_class`) and what its models can do (the seed table): context
    window, vision, reasoning controls. Oscar also learns these at run time from the provider's answers.
 3. Test it from the settings dialog (**Test connection** checks a reply, a tool call and an image), and run
    `scripts/test.sh full test_providers test_provider_catalogue test_models`.
 
 A provider with its own wire protocol needs a class next to `AnthropicProvider` and `OpenAICompatProvider` in
-`oscar/providers.py` (or its own module, like `provider_ollama.py`) and a branch in `make_provider`.
+`freecad/Oscar/providers.py` (or its own module, like `provider_ollama.py`) and a branch in `make_provider`.
 
-**Announcing a provider before it works.** List it in `COMING_SOON_PROVIDERS` in `oscar/params.py` (label, kind,
-tooltip note) and add its kind to `COMING_SOON_KINDS` in `oscar/providers.py`. The settings dialog shows it after the
+**Announcing a provider before it works.** List it in `COMING_SOON_PROVIDERS` in `freecad/Oscar/params.py` (label, kind,
+tooltip note) and add its kind to `COMING_SOON_KINDS` in `freecad/Oscar/providers.py`. The settings dialog shows it after the
 presets, greyed out and not selectable, and `make_provider` refuses a profile of that kind with a clear message. Both
 lists are empty today (the OriginShape account, announced this way before it worked, now has its provider class, its
 `make_provider` branch and the first preset); to open an announced provider, give it a provider class and a branch
@@ -184,7 +187,7 @@ Oscar can use an OriginShape account instead of an API key of your own.
   sign-in pages, the tokens, the account and the workspace are all on the origin the user signs in on. The server's
   sign-in metadata must name that origin as its issuer and token endpoints, or Oscar refuses to sign in
   (`auth/discovery.py`).
-- **Signing in** (`oscar/auth/`, pure): `LoopbackSignIn` (the browser, OAuth with PKCE, a one-shot listener on
+- **Signing in** (`freecad/Oscar/auth/`, pure): `LoopbackSignIn` (the browser, OAuth with PKCE, a one-shot listener on
   `127.0.0.1:<free port>`), `DeviceSignIn` (a code typed on the website, RFC 8628) and personal API keys
   (`os_live_…`). `session.get_session()` keeps one `AuthSession` per server: the refresh token or the key in the
   keystore, the access token in memory, renewed single-flight before it expires.
@@ -197,7 +200,7 @@ Oscar can use an OriginShape account instead of an API key of your own.
   for it: Oscar knows the account's models by their names only. Account errors are `ProviderError`s of kind `auth` /
   `account`.
 - **The Qt side**: `settings_ui.AccountHub` (`account_hub()`) is the one place that holds the account state for the
-  panel and the dialog. `oscar.auth.session.on_change` points at it; it refreshes `GET /v1/me` on one daemon thread at
+  panel and the dialog. `freecad.Oscar.auth.session.on_change` points at it; it refreshes `GET /v1/me` on one daemon thread at
   a time. The settings dialog's **OriginShape account** group runs every sign-in, the API key check and sign-out as
   background jobs. The panel shows the badge (`oscarAccountBadge`), gates a send on local facts only (no sign-in, a
   fresh waitlisted snapshot), and turns the worker's `account_problem` signal into an `ACCOUNT` card
@@ -244,7 +247,7 @@ Oscar runs tasks started in the OriginShape workspace on the website (`/studio` 
   `AuthSession.authorized_download` -> `transport.download`: no redirects, streamed to a temp file beside the target,
   stopped past the announced size, kept only when the sha256 matches. They land in
   `workspace-files/<task>/<message>/` next to the chats folder (`connect.safe_filename` names, clashes numbered), and
-  `WorkspaceSend.attachments` hands the paths to `_send` as its pending attachments, so `oscar/attachments.py` treats
+  `WorkspaceSend.attachments` hands the paths to `_send` as its pending attachments, so `freecad/Oscar/attachments.py` treats
   them exactly like files attached in the panel. `import_file` tells the model each imported object's kind, size
   and position, and makes a mesh a solid on `as_solid` (`cad/imported.py`). A file that fails is an `error` event and the turn goes on; a
   files-only message whose files all fail is finished without a turn. Folders untouched for 30 days are pruned when
@@ -495,7 +498,7 @@ cannot see; a module that passes without FreeCAD belongs in `PURE_MODULES` in `t
 
 ## Release
 
-1. Set the version in `package.xml` (with its `<date>`) and `oscar/__init__.py` (`__version__`), following
+1. Set the version in `package.xml` (with its `<date>`) and `freecad/Oscar/__init__.py` (`__version__`), following
    [Semantic Versioning](https://semver.org/); the pure suite fails when they differ (`test_auth_basics`). Oscar
    reports `__version__` to the server (`hello`, the user agent).
 2. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version, with the date.
