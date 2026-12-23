@@ -56,7 +56,9 @@ What Oscar can do on your machine, and how it is limited:
   readable by your user account only. It is only ever sent to the OriginShape server set in Oscar's settings (https,
   or plain http to this computer only). *Sign out* revokes this computer's sign-in; revoke a personal API key on the
   website.
-- **The MCP bridge is off by default.** When on, it listens on 127.0.0.1 only and refuses browser requests, but any
-  local program can then drive FreeCAD through it, including running Python. Scripts sent through the bridge do not
-  go through Oscar's script switch or approval dialog (your MCP client's own approval applies). Turn it on only when
-  you need it.
+- **The MCP bridge is off by default.** Oscar warns you in FreeCAD each time it starts. When on, it listens on
+  127.0.0.1 only, refuses browser requests, and refuses every request without its token: a new random one at each start,
+  in a file that only your user account can read (`oscar_bridge_token_<port>.json` in your FreeCAD user folder). There is
+  no way to turn the token off. A client that has it can drive FreeCAD, including running Python with your full
+  permissions, and those scripts do not go through Oscar's script switch or approval dialog (your MCP client's own
+  approval applies). Turn it on only when you need it.

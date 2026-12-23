@@ -7,12 +7,15 @@ the background-job registry. Default port 9876, loopback only;
 ``OSCAR_BRIDGE_PORT`` overrides it (a test instance can then run beside
 the user's live app, e.g. the GUI smoke test in CI).
 
-W4: requests must carry the bridge token (``X-Oscar-Token``; see
-``freecad.Oscar.cad.server``). The token lives for one server run and is delivered
-through ``token_file_path()`` below — a port-specific file in Oscar's
-settings folder (or ``OSCAR_BRIDGE_TOKEN_FILE``), user-only. Clients that
-cannot present it yet: run the app with ``OSCAR_BRIDGE_REQUIRE_TOKEN=0``
-(the documented legacy mode).
+Every request must carry the bridge token (``X-Oscar-Token``; see
+``freecad.Oscar.cad.server``); nothing turns that off. The token lives for one
+server run and is delivered through ``token_file_path()`` below — a
+port-specific file in Oscar's settings folder (or ``OSCAR_BRIDGE_TOKEN_FILE``),
+user-only.
+
+A client with the token can run any Python in FreeCAD, so every start says so
+inside FreeCAD (``WARNING``): the menu command asks first, and ``start`` itself
+warns in the Report view and the notification area, for a start with FreeCAD too.
 """
 
 import os
@@ -26,6 +29,9 @@ from .cad.engine import get_engine
 DEFAULT_PORT = 9876
 ENV_PORT = "OSCAR_BRIDGE_PORT"
 ENV_TOKEN_FILE = "OSCAR_BRIDGE_TOKEN_FILE"
+WARNING = ("While the Oscar MCP bridge is on, an AI app that connects to it can run Python code in FreeCAD with your full "
+           "permissions: it can read, change and delete your files and use the network, and Oscar does not show you the "
+           "code or ask first. Start it only for an app you trust, and stop it when you are done.")
 
 
 def configured_port() -> int:
@@ -44,7 +50,7 @@ def configured_port() -> int:
 def token_file_path(port: int | None = None) -> str:
     """Where this bridge's token is (to be) written: ``OSCAR_BRIDGE_TOKEN_FILE`` when set, else a
     port-specific file in Oscar's settings folder; ``""`` when neither exists (the server then refuses
-    to run with a token required — it never serves unauthenticated by accident).
+    to run).
 
     The name carries the port so a second instance (``OSCAR_BRIDGE_PORT``, e.g. a test beside the
     live app) writes its own file instead of overwriting the live one."""
@@ -64,7 +70,18 @@ def start(port: int | None = None) -> str:
     chosen = port or configured_port()
     message = _server.start(get_engine(), chosen, token_file=token_file_path(chosen))
     FreeCAD.Console.PrintMessage(message + "\n")
+    if _server.is_running():
+        _warn()
     return message
+
+
+def _warn() -> None:
+    """Say inside FreeCAD what a running bridge allows: in the Report view, and as a notification (the bell in the
+    status bar), which is what the user sees when the bridge starts together with FreeCAD."""
+    FreeCAD.Console.PrintWarning(f"Oscar: {WARNING}\n")
+    notify = getattr(FreeCAD.Console, "PrintTranslatedUserWarning", None)
+    if callable(notify):
+        notify("Oscar", WARNING + "\n")
 
 
 def stop() -> str:
@@ -77,10 +94,5 @@ def is_running() -> bool:
 
 def status_line() -> str:
     if _server.is_running():
-        line = f"running on port {_server.port()}"
-        if _server.token_file():
-            return f"{line} (token file: {_server.token_file()})"
-        if not _server.requires_token():
-            return f"{line} (unauthenticated legacy mode)"
-        return line
+        return f"running on port {_server.port()} (token file: {_server.token_file()})"
     return f"stopped (port {configured_port()})"

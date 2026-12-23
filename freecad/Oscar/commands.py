@@ -1,6 +1,6 @@
 """Application GUI commands for the Oscar AI workbench.
 
-Registered once at GUI startup (InitGui imports this module), so the Oscar
+Registered once at GUI startup (``init_gui`` imports this module), so the Oscar
 panel and bridge are reachable from the workbench menu, the Python console
 (``Gui.runCommand("Oscar_ShowPanel")``) and the keyboard-shortcut editor —
 without switching to the workbench first.
@@ -127,12 +127,32 @@ class AccountCommand:
         return True
 
 
+def confirm_bridge() -> bool:
+    """The warning before the bridge starts from the menu: what a connected app may do. Starting it is never the
+    default answer."""
+    from . import bridge
+
+    box = QtWidgets.QMessageBox(Gui.getMainWindow())
+    box.setObjectName("oscarBridgeWarning")
+    box.setIcon(QtWidgets.QMessageBox.Warning)
+    box.setWindowTitle("Oscar MCP bridge")
+    box.setText("Let other AI apps control FreeCAD and run code with your full permissions?")
+    box.setInformativeText(bridge.WARNING)
+    start = box.addButton("Start the bridge", QtWidgets.QMessageBox.AcceptRole)
+    cancel = box.addButton("Cancel", QtWidgets.QMessageBox.RejectRole)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec_()
+    return box.clickedButton() == start
+
+
 class BridgeToggleCommand:
     def GetResources(self):
         return {
             "Pixmap": _icon("bridge.svg"),
             "MenuText": "Toggle Oscar MCP bridge",
-            "ToolTip": "Start/stop the Oscar MCP bridge for external clients (port 9876)",
+            "ToolTip": "Start or stop the Oscar MCP bridge: AI apps you connect to it can run code in FreeCAD with your "
+                       "full permissions",
         }
 
     def Activated(self):
@@ -140,8 +160,10 @@ class BridgeToggleCommand:
 
         if bridge.is_running():
             message = bridge.stop()
-        else:
+        elif confirm_bridge():
             message = bridge.start()
+        else:
+            return
         try:
             Gui.getMainWindow().statusBar().showMessage(message, 8000)
         except Exception:

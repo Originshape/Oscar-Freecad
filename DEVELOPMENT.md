@@ -467,8 +467,20 @@ documents, objects, code execution, screenshots, import, FEM and turn snapshots.
 - have a `Host` that is not the listener itself;
 - have a body that is not `text/xml`.
 
-There is no token, so any program of the same user can reach it while it runs. It is off by default, and port 9876
-is also the default of the standalone freecad-mcp server.
+Every request must also carry the bridge's token in the `X-Oscar-Token` header, or it gets a 401 before the engine sees
+it; nothing turns that off. The token is new at every start. Oscar writes it, with the port, to
+`oscar_bridge_token_<port>.json` in the FreeCAD user folder (`OSCAR_BRIDGE_TOKEN_FILE` overrides the path), readable by
+the user only, and removes the file when the bridge stops. A client reads that file and sends the header:
+
+```python
+import json, xmlrpc.client
+info = json.load(open(token_file))
+cad = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{info['port']}", allow_none=True,
+                                headers=[("X-Oscar-Token", info["token"])])
+```
+
+It is off by default, and starting it shows a warning in FreeCAD: a connected client can run code with the user's full
+permissions. Port 9876 is also the default of the standalone freecad-mcp server.
 
 ## Tests
 

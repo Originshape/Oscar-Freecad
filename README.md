@@ -269,8 +269,9 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
   always for one tool and site. Saved permissions can be removed in **⚙ → Network permissions**.
 - **The daily update check** asks the OriginShape server for the latest version number, with nothing about you
   or your work; turn it off in **⚙ → Tools & permissions → Updates**.
-- **MCP bridge** (the **Toggle Oscar MCP bridge** button) lets other AI apps on your computer drive FreeCAD. It is
-  off by default, listens only on `127.0.0.1:9876`, and any local program can use it while it is on.
+- **MCP bridge** (the **Toggle Oscar MCP bridge** button) lets other AI apps on your computer drive FreeCAD, which
+  includes running code with your full permissions; Oscar warns you before it starts. It is off by default, listens
+  only on `127.0.0.1:9876`, and accepts only requests with the token it writes to a file that only you can read.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

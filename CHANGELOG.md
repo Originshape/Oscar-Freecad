@@ -32,6 +32,13 @@
   rename never switches profiles. Older settings files get their ids when they are read (nothing is rewritten until
   the next save), and an older Oscar can still read and save the file.
 
+### Security
+- **The MCP bridge always needs its token, and warns you first**: every request must carry the token that Oscar writes to
+  a file only you can read (`oscar_bridge_token_<port>.json` in the FreeCAD user folder), and
+  `OSCAR_BRIDGE_REQUIRE_TOKEN=0`, which switched that off, is gone. Starting the bridge now shows in FreeCAD what a
+  connected AI app can do (run code with your full permissions) and starts only if you say so; a bridge set to start
+  with FreeCAD shows the warning as a notification and in the Report view.
+
 ### Fixed
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn
   rebuilds an imported STL/OBJ into a solid body, the mesh it traced over is hidden at the end of the

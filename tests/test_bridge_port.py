@@ -15,6 +15,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 from freecad.Oscar import bridge  # noqa: E402
 from freecad.Oscar.cad import server  # noqa: E402
+from support import bridge_client  # noqa: E402
 
 
 def with_port(value):
@@ -55,22 +56,17 @@ class ServesOnTheConfiguredPortTest(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             free = s.getsockname()[1]
-        # W4: a token is required by default; this test's client is the v1 no-header shape, so it runs
-        # in the documented legacy mode (token-mode serving is test_bridge_auth's contract).
-        with mock.patch.dict(os.environ, {bridge.ENV_PORT: str(free), server.ENV_REQUIRE_TOKEN: "0"},
-                             clear=False):
+        with with_port(str(free)):
             self.addCleanup(lambda: (server.stop(), time.sleep(0.3)))
 
             class Engine:
                 def ping(self):
                     return True
 
-            message = server.start(Engine(), bridge.configured_port())
+            message = bridge_client.start(Engine(), bridge.configured_port())
             self.assertIn(f"127.0.0.1:{free}", message)
             self.assertEqual(server.port(), free)
-            import xmlrpc.client
-
-            self.assertTrue(xmlrpc.client.ServerProxy(f"http://127.0.0.1:{free}").ping())
+            self.assertTrue(bridge_client.proxy(f"http://127.0.0.1:{free}").ping())
 
 
 if __name__ == "__main__":
