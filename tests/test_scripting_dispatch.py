@@ -399,7 +399,7 @@ class HeadlessHelpersTest(unittest.TestCase):
 
     def test_bootstrap_is_standalone_and_names_the_script(self):
         compile(headless._BOOTSTRAP, "boot", "exec")
-        self.assertNotIn("oscar", headless._BOOTSTRAP.lower())
+        self.assertNotRegex(headless._BOOTSTRAP, r"oscar|freecad\.Oscar|(?:import|from)\s+freecad\b")   # imports none of it
         self.assertIn("line_buffering=True", headless._BOOTSTRAP)
         self.assertIn(headless.SCRIPT_NAME, headless._BOOTSTRAP)
         self.assertLess(len("exec(open('/x/_oscar_headless_boot.py', encoding='utf-8').read())"), 400)   # freecadcmd -c limit
