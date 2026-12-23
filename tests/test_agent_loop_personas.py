@@ -1,4 +1,4 @@
-"""oscar.agent against the scripted persona harness: the loop must give a defined, honest outcome for
+"""freecad.Oscar.agent against the scripted persona harness: the loop must give a defined, honest outcome for
 every weak-model behaviour, with the full wiring (request view, per-round tools, memory) in the path.
 
 The personas of ``tests/support/personas.py`` are the model. The tools are the ``FakeTools`` of ``test_agent_loop`` (they
@@ -20,10 +20,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, context  # noqa: E402
-from oscar.flow import AgentConfig, WatchdogConfig  # noqa: E402
-from oscar.flow_run import NO_CHANGES_TEXT  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar import agent, context  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, WatchdogConfig  # noqa: E402
+from freecad.Oscar.flow_run import NO_CHANGES_TEXT  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
 from support import personas  # noqa: E402
 from support.fakes import fake_validation, temp_project  # noqa: E402
 from support.scripted_llm import Round, ScriptedProvider, call, calls, say  # noqa: E402

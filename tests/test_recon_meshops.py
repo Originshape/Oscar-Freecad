@@ -1,4 +1,4 @@
-"""M2: ``oscar.recon.meshops`` — diagnostics and copy-based repair.
+"""M2: ``freecad.Oscar.recon.meshops`` — diagnostics and copy-based repair.
 
 Defects are manufactured the way real exports produce them (duplicated vertices, flipped
 windings, a hole where facets went missing, a zero-area triangle); the repair contract is the
@@ -22,7 +22,7 @@ import Mesh  # noqa: E402
 import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import meshops  # noqa: E402
+from freecad.Oscar.recon import meshops  # noqa: E402
 
 
 def dirty_mesh():

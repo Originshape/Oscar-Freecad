@@ -1,4 +1,4 @@
-"""Generic fit rows of ``check_fit`` (``oscar.tools_verify_fit``): the pure helpers, and the seven generic rows on
+"""Generic fit rows of ``check_fit`` (``freecad.Oscar.tools_verify_fit``): the pure helpers, and the seven generic rows on
 REAL documents built by ``verify_support.build_enclosure`` (a PCB with a tall component in a ``Ref_TEST`` part, a
 shell with floor / walls / standoff / catch pocket, a cap lid with a snap hook). Every switch of the fixture breaks exactly one
 row; the known traps are covered: the assembled pose (``lid_lift`` subtracted), the global frame of a nested
@@ -18,8 +18,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import verify_support as S  # noqa: E402
 
-from oscar import tools_verify_fit as F  # noqa: E402
-from oscar.cad import health_eval  # noqa: E402
+from freecad.Oscar import tools_verify_fit as F  # noqa: E402
+from freecad.Oscar.cad import health_eval  # noqa: E402
 
 
 # ---------------------------------------------------------------------------------------------- pure helpers
@@ -405,7 +405,7 @@ class KitRowsTest(FitCase):
         self.assertEqual(F.kit_rows(doc, None, "none"), ([], []))
 
     def test_the_kit_rows_come_from_kit_checks_fit_rows(self):
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         doc = self.doc()
         fake = [{"id": "containment.ports", "kind": "containment", "a": "Shell", "b": "usb_c", "metric": "margin_mm",
@@ -419,7 +419,7 @@ class KitRowsTest(FitCase):
         self.assertEqual(cover, [])
 
     def test_kit_rows_honour_the_selected_ids(self):
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         doc = self.doc()
         fake = [{"id": "containment.ports", "status": "PASS"}, {"id": "hooks.engagement", "status": "PASS"}]
@@ -430,7 +430,7 @@ class KitRowsTest(FitCase):
         self.assertEqual(only_generic, ([], []))
 
     def test_an_exception_inside_the_kit_becomes_one_skip_row(self):
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         doc = self.doc()
         with mock.patch.object(kit_checks, "fit_rows", side_effect=ValueError("bad pocket")):
@@ -441,7 +441,7 @@ class KitRowsTest(FitCase):
 
     def test_a_missing_kit_module_gives_the_documented_skip_row(self):
         doc = self.doc()
-        with S.hidden_module("oscar.kit.checks"):
+        with S.hidden_module("freecad.Oscar.kit.checks"):
             rows, cover = F.kit_rows(doc, self.SPEC, "none")
         self.assertEqual([(r["id"], r["status"], r["detail"]) for r in rows],
                          [("kit.checks", "SKIP", "kit.checks unavailable")])
@@ -451,7 +451,7 @@ class KitRowsTest(FitCase):
         doc = self.doc()
         error = ModuleNotFoundError("No module named 'numpy_gone'")
         error.name = "numpy_gone"
-        with mock.patch.dict(sys.modules, {"oscar.kit.checks": None}):
+        with mock.patch.dict(sys.modules, {"freecad.Oscar.kit.checks": None}):
             with mock.patch("builtins.__import__", side_effect=error):
                 with self.assertRaises(ModuleNotFoundError):
                     F.kit_rows(doc, self.SPEC, "none")
@@ -464,7 +464,7 @@ class KitRowsTest(FitCase):
         self.assertIsInstance(cover, list)
 
     def test_coverage_rows_are_requested_only_on_demand(self):
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         doc = self.doc()
         with mock.patch.object(kit_checks, "fit_rows", return_value=[]), \

@@ -33,8 +33,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtWidgets
-    from oscar import chats, panel, params
-    from oscar.panel import Block
+    from freecad.Oscar import chats, panel, params
+    from freecad.Oscar.panel import Block
     from test_panel_flow import FlowTestCase, j, png
     from test_panel_logic import GOOD_SNAPSHOT
     from test_panel_render import ledger
@@ -106,7 +106,7 @@ class ChatIsolationTest(FlowTestCase):
         for patcher in (mock.patch.object(panel, "AgentWorker", IsolationWorker),
                         mock.patch.object(params, "active_profile",
                                           return_value=params.Profile(name="t", provider="openai_compat", model="m")),
-                        mock.patch("oscar.cad.get_engine", return_value=self.engine),
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=self.engine),
                         mock.patch.object(self.p, "_fit_view_after_turn"),
                         # a chat opened with a waiting message asks before it sends; the tests answer Yes
                         mock.patch.object(QtWidgets.QMessageBox, "question",
@@ -134,7 +134,7 @@ class ChatIsolationTest(FlowTestCase):
         only B (its own history, session id and project folder, no plan of A) and the provider context
         header carries B's chat id; going back to A shows A's history intact and A's next turn carrying
         A's own plan. The open FreeCAD documents stay shared by design (see the module docstring)."""
-        from oscar.provider_originshape import context_headers
+        from freecad.Oscar.provider_originshape import context_headers
 
         p = self.p
         worker_a = self.send("Create a blue 50 mm cube named ChatAObject.")
@@ -583,8 +583,8 @@ class ChatIsolationTest(FlowTestCase):
         """Phase 5 coverage: BOTH chats' provider contexts carry their OWN ``x-oscar-session``
         (never each other's), and reloading the persisted chats keeps each chat's history
         separate - the restart half of the isolation boundary."""
-        from oscar.provider_originshape import context_headers
-        from oscar import chats as _chats
+        from freecad.Oscar.provider_originshape import context_headers
+        from freecad.Oscar import chats as _chats
 
         p = self.p
         worker_a = self.send("Chat A message")

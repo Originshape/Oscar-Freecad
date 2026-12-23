@@ -27,7 +27,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache BEFORE i
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _featurebuild, builder, schema  # noqa: E402
+from freecad.Oscar.plan import _featurebuild, builder, schema  # noqa: E402
 
 
 def _param(value: float) -> dict:

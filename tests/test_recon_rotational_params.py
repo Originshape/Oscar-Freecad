@@ -26,7 +26,7 @@ isolation.isolate_process()
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 from support import benchparts  # noqa: E402
 
 

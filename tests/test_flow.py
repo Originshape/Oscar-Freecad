@@ -1,4 +1,4 @@
-"""oscar.flow: intent classification, requirements, template plans, the Ledger, the phase machine, the finish gate
+"""freecad.Oscar.flow: intent classification, requirements, template plans, the Ledger, the phase machine, the finish gate
 and the governor line (pure Python, runs without FreeCAD). The watchdog and the failure breaker are in
 test_flow_guard.py."""
 
@@ -13,10 +13,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import flow, loopcore  # noqa: E402
-from oscar.flow import (AgentConfig, GateVerdict, Ledger, LedgerError, TurnState, derive_phase, finish_gate,  # noqa: E402
+from freecad.Oscar import flow, loopcore  # noqa: E402
+from freecad.Oscar.flow import (AgentConfig, GateVerdict, Ledger, LedgerError, TurnState, derive_phase, finish_gate,  # noqa: E402
                         format_governor, phase_exit_met, visible_phases)
-from oscar.toolctx import ToolOutcome  # noqa: E402
+from freecad.Oscar.toolctx import ToolOutcome  # noqa: E402
 
 PI = ("Build a housing for a Raspberry Pi 4. Bottom shell with cutouts for every I/O port, air vent slots, "
       "snap-fit lid, ABS.")
@@ -120,7 +120,7 @@ class IntentTest(unittest.TestCase):
 
 
 def _msg(content):
-    from oscar.providers import Message
+    from freecad.Oscar.providers import Message
 
     return Message(role="user", content=content)
 
@@ -1185,14 +1185,14 @@ class PhaseGuidanceWiringTest(unittest.TestCase):
     """The guidance of the ``[phase]`` line is ``prompt.PHASE_GUIDANCE``; the built-in text is only a fallback."""
 
     def test_every_phase_uses_the_prompt_text(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         for phase in flow.PHASES:
             self.assertEqual(flow.phase_guidance(phase), prompt.PHASE_GUIDANCE[phase])
             self.assertTrue(flow.phase_guidance(phase))
 
     def test_the_governor_phase_line_carries_the_prompt_text(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         ledger = Ledger.from_request("make a plate")
         line = format_governor(ledger, round_no=1, cap=30, phase_changed=True)
@@ -1203,7 +1203,7 @@ class PhaseGuidanceWiringTest(unittest.TestCase):
         import importlib
         from unittest import mock
 
-        from oscar import flow_run
+        from freecad.Oscar import flow_run
 
         def missing(name, *args, **kwargs):
             raise ModuleNotFoundError(f"No module named '{name}'", name=name)

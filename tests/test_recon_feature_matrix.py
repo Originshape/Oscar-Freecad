@@ -22,7 +22,7 @@ import Mesh  # noqa: E402
 import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 V = App.Vector
 VERIFIED = "verified_parametric"

@@ -21,7 +21,7 @@ isolation.isolate_process()
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # a stand-in GUI thread, never a window
 
-from oscar.panel_turn import _HEARTBEAT_STALL_S, _StallLedger  # noqa: E402
+from freecad.Oscar.panel_turn import _HEARTBEAT_STALL_S, _StallLedger  # noqa: E402
 
 
 class StallLedgerTest(unittest.TestCase):

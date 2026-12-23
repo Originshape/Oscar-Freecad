@@ -1,4 +1,4 @@
-"""M6: ``oscar.recon.deviation`` — bidirectional sampled deviation rows between the source
+"""M6: ``freecad.Oscar.recon.deviation`` — bidirectional sampled deviation rows between the source
 mesh and the reconstructed shape. Checked against analytic truth: identical geometry gives
 zeros, a known offset gives exactly that offset, and the numpy fallback agrees with cKDTree.
 """
@@ -19,7 +19,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import deviation, register  # noqa: E402
+from freecad.Oscar.recon import deviation, register  # noqa: E402
 
 
 def rows_by_id(rows):
@@ -314,7 +314,7 @@ class ExactResidualsTest(unittest.TestCase):
         scan = Mesh.Mesh(Part.makeCylinder(10, 20).tessellate(0.5))
         model = Part.makeCylinder(10, 16)
         with mock.patch.object(deviation, "MAX_EXACT_MODEL_SCAN_FACETS", 0), \
-             mock.patch("oscar.cad.imported.solid_from_mesh") as make_solid:
+             mock.patch("freecad.Oscar.cad.imported.solid_from_mesh") as make_solid:
             got = deviation.exact_residuals(scan, model, warn_mm=0.3)
         make_solid.assert_not_called()
         rows = self.rows_of(got)
@@ -342,7 +342,7 @@ class ExactIouTest(unittest.TestCase):
         return Mesh.Mesh(box.tessellate(0.3)), box
 
     def test_identical_boxes_score_one(self):
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh, shape = self._mesh_and_shape(20, 10, 5)
         row = deviation.exact_iou(mesh, shape)
@@ -350,7 +350,7 @@ class ExactIouTest(unittest.TestCase):
         self.assertEqual(row["note"], "")
 
     def test_a_quarter_volume_scores_the_analytic_value(self):
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh, _shape = self._mesh_and_shape(20, 10, 5)      # scan = the bigger box
         _, small = self._mesh_and_shape(10, 10, 5)          # model inside it: half the volume
@@ -358,7 +358,7 @@ class ExactIouTest(unittest.TestCase):
         self.assertEqual(row["iou"], 0.5, row)              # 500 / (1000 + 1000 - 500)
 
     def test_the_facet_cap_is_an_honest_skip(self):
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh, shape = self._mesh_and_shape(20, 10, 5)
         row = deviation.exact_iou(mesh, shape, facet_cap=2)   # any mesh exceeds 2 facets
@@ -371,7 +371,7 @@ class ExactIouTest(unittest.TestCase):
         # that does not exist. OCC itself computes valid solids correctly (a mirrored
         # box still yields its true intersection), so the guard is exercised through a
         # lying proxy: valid shape, positive volume, overlapping bbox, empty common().
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         class _LyingShape:
             def __init__(self, real):
@@ -389,7 +389,7 @@ class ExactIouTest(unittest.TestCase):
         self.assertIn("despite overlapping", row["note"])
 
     def test_an_invalid_shape_is_reported_not_substituted(self):
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh, _shape = self._mesh_and_shape(20, 10, 5)
         row = deviation.exact_iou(mesh, None)
@@ -402,7 +402,7 @@ class ExactIouTest(unittest.TestCase):
         # that does not exist. A caller who passes one must hear it at once, not minutes later.
         import inspect
 
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh, shape = self._mesh_and_shape(20, 10, 5)
         self.assertNotIn("budget_s", inspect.signature(deviation.exact_iou).parameters)

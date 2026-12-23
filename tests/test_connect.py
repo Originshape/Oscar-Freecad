@@ -1,4 +1,4 @@
-"""oscar.connect: connect mode's protocol client, event batch and loop, against the fake OriginShape workspace.
+"""freecad.Oscar.connect: connect mode's protocol client, event batch and loop, against the fake OriginShape workspace.
 
 Covered: jobs are parsed (and bad ones refused); the batch keeps order, posts the newest reply last, caps a post at
 50 and requeues a failed one; every connect call (hello, next, events with the Stop flag, raw uploads, finish, a
@@ -34,13 +34,13 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import connect  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import AuthUnavailable, TokenSet  # noqa: E402
+from freecad.Oscar import connect  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import AuthUnavailable, TokenSet  # noqa: E402
 from support.fake_workspace import FakeWorkspace  # noqa: E402
 
 try:   # the FreeCAD side of connect mode needs PySide: it exists only inside the FreeCAD runtime,
-    from oscar import connect_gui   # so the pure CI job skips these tests instead of failing to import
+    from freecad.Oscar import connect_gui   # so the pure CI job skips these tests instead of failing to import
     HAVE_CONNECT_GUI = True
 except Exception:  # noqa: BLE001
     connect_gui = None
@@ -517,13 +517,18 @@ class StepReportTests(ConnectCase):
 
     def test_an_approval_offered_to_the_browser_carries_its_answers_and_script(self):
         choices = [{"key": "run", "label": "Run", "role": "YesRole"},
-                   {"key": "turn", "label": "Run all scripts this turn", "role": "AcceptRole"},
+                   {"key": "always", "label": "Always", "role": "AcceptRole"},
                    {"key": "deny", "label": "Don't run", "role": "RejectRole"}]
-        waiting = connect.approval_event(4, "waiting", "Run a script", choices=choices, script="x" * 30_000)
+        waiting = connect.approval_event(4, "waiting", "Run a script", choices=choices, script="x" * connect.SCRIPT_LIMIT)
         self.assertEqual(waiting["title"], "Waiting for your approval")
         self.assertEqual([(c["key"], c["tone"]) for c in waiting["choices"]],
-                         [("run", "approve"), ("turn", "approve"), ("deny", "decline")])
-        self.assertEqual(len(waiting["script"]), connect.SCRIPT_LIMIT)
+                         [("run", "approve"), ("always", "approve"), ("deny", "decline")])
+        self.assertEqual(waiting["script"], "x" * connect.SCRIPT_LIMIT)
+        too_long = connect.approval_event(4, "waiting", "Run a script", choices=choices,
+                                          script="x" * (connect.SCRIPT_LIMIT + 1))   # never approved half seen
+        self.assertEqual(too_long["title"], "Waiting for your approval in FreeCAD")
+        self.assertNotIn("choices", too_long)
+        self.assertNotIn("script", too_long)
         approved = connect.approval_event(4, "approved", "Run a script", choices=choices, script="x", by="browser")
         self.assertEqual((approved["title"], approved["by"], approved["ok"]), ("Approved in the browser", "browser", True))
         self.assertNotIn("choices", approved)

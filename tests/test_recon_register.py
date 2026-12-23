@@ -1,4 +1,4 @@
-"""Registration mandate tests: ``oscar.recon.register`` (pure numpy ICP) and the raw/aligned
+"""Registration mandate tests: ``freecad.Oscar.recon.register`` (pure numpy ICP) and the raw/aligned
 parity of ``deviation.registered_deviation``. Ground truth is a known rigid transform; seeds
 are fixed; tolerances scale with the input (documented per test). Pure FreeCAD-free module for
 the ICP core; the registered-deviation tests run on real meshes under freecadcmd.
@@ -17,7 +17,7 @@ isolation.isolate_process()
 
 import numpy as np  # noqa: E402
 
-from oscar.recon import register  # noqa: E402
+from freecad.Oscar.recon import register  # noqa: E402
 
 RNG = np.random.default_rng(20261114)
 
@@ -183,7 +183,7 @@ class RegisteredDeviationTest(unittest.TestCase):
                               [tuple(f) for f in mesh0.Topology[1]]))
 
     def test_raw_biased_aligned_improved_and_report_complete(self):
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         out = deviation.registered_deviation(self.mesh, self.shape, warn_mm=0.3)
 
@@ -213,7 +213,7 @@ class RegisteredDeviationTest(unittest.TestCase):
     def test_exact_copy_registers_to_identity(self):
         import Mesh
 
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         mesh = Mesh.Mesh(self.shape.tessellate(0.4))
         out = deviation.registered_deviation(mesh, self.shape)
@@ -226,7 +226,7 @@ class RegisteredDeviationTest(unittest.TestCase):
         import Mesh
         import Part
 
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         shape = Part.makeBox(60, 40, 10).cut(
             Part.makeCylinder(3.3, 40, np.array([15, 10, -5.0]).tolist() and __import__(

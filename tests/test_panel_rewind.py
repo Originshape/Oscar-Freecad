@@ -1,4 +1,4 @@
-"""Tests of the panel's revert and rewind (oscar/panel_revert.py, panel_rewind.py, panel_follow.py,
+"""Tests of the panel's revert and rewind (freecad/Oscar/panel_revert.py, panel_rewind.py, panel_follow.py,
 panel_render.py rewind link): the plan follows a revert (``Ledger.on_revert``), the per-step ``rewind:`` anchor with its
 guards and confirmation, the revert fallback to the Project's turn checkpoint when the undo stack cannot hold the
 turn, and the follow-the-build toggle (camera fit only while the user has not moved it, flash of created objects,
@@ -23,11 +23,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     import FreeCAD as App
-    from oscar import params as _params
-    from oscar.flow import Ledger
-    from oscar.panel import Block
-    from oscar.panel_render import StepView, step_row_html
-    from oscar.project_util import RestoreResult
+    from freecad.Oscar import params as _params
+    from freecad.Oscar.flow import Ledger
+    from freecad.Oscar.panel import Block
+    from freecad.Oscar.panel_render import StepView, step_row_html
+    from freecad.Oscar.project_util import RestoreResult
     from test_panel_flow import j
     from test_panel_logic import GOOD_SNAPSHOT
     from test_panel_render import finished, ledger, started
@@ -390,8 +390,8 @@ class FollowBuildTest(_Harness):
         _params.set_bool("FollowBuild", True)
         self.cam = ["A"]
         self.cam_patch = mock.patch.object(self.p, "_camera_signature", side_effect=lambda: self.cam[0])
-        self.gui_patch = mock.patch("oscar.panel_follow.Gui")
-        self.fit_patch = mock.patch("oscar.cad.views.fit_view")
+        self.gui_patch = mock.patch("freecad.Oscar.panel_follow.Gui")
+        self.fit_patch = mock.patch("freecad.Oscar.cad.views.fit_view")
         self.cam_patch.start()
         self.gui = self.gui_patch.start()
         self.fit = self.fit_patch.start()

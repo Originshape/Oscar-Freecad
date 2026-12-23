@@ -1,4 +1,4 @@
-"""``oscar.refparts.pdftext``: best-effort PDF text with the standard library (the datasheet path of ``attachments``).
+"""``freecad.Oscar.refparts.pdftext``: best-effort PDF text with the standard library (the datasheet path of ``attachments``).
 
 PURE: the PDFs are built in the tests (hand-written objects, plain or Flate streams); poppler is replaced by a fake runner so the
 result never depends on what is installed on the machine.
@@ -18,7 +18,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.refparts import pdftext  # noqa: E402
+from freecad.Oscar.refparts import pdftext  # noqa: E402
 
 
 def pdf(streams, *, flate=True, pages=None, trailer=b"", images=()) -> bytes:

@@ -1,7 +1,7 @@
 """The OriginShape account in Oscar's settings (the data side): the first preset, the account profile,
 the new-install seed, ``ensure_account_profile`` for users who sign in, and the predefined limits of the aliases.
 
-``oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
+``freecad.Oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
 """
 
 import json
@@ -18,11 +18,13 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import params  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import params  # noqa: E402
+from freecad.Oscar.auth import keystore  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 WORK = {"name": "Work", "provider": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-sonnet-4-5",
         "api_key": "sk-REAL"}
+NO_KEY = {k: v for k, v in WORK.items() if k != "api_key"}
 LOCAL = {"name": "Local", "provider": "openai_compat", "base_url": "http://localhost:11434/v1", "model": "qwen3:8b"}
 
 
@@ -72,6 +74,7 @@ class PresetTest(unittest.TestCase):
         self.assertIs(params.preset_for("originshape", "http://hand.edited/v1"), params.ORIGINSHAPE_PRESET)
         self.assertEqual(params.preset_for("anthropic")["label"], "Anthropic (Claude)")
         self.assertEqual(params.preset_for("no_such_kind")["label"], "Custom (OpenAI-compatible)")
+        self.assertEqual(params.preset_for("openai_compat")["label"], "Custom (OpenAI-compatible)", "no vendor is guessed")
 
     def test_the_aliases_have_predefined_limits(self):
         self.assertEqual(params.MODEL_LIMITS[:2], [("origin1", 32000), ("oscar-", 32000)])
@@ -122,22 +125,24 @@ class PresetTest(unittest.TestCase):
 
 
 class SeedTest(_Settings):
-    def test_a_new_install_starts_on_the_account(self):
-        profiles = params.load_profiles()
-        self.assertEqual([(p.name, p.provider) for p in profiles], [("OriginShape", "originshape")])
-        self.assertEqual(params.active_profile_name(), "OriginShape")
-        self.assertTrue(params.is_account_profile(params.active_profile()))
-        seeded = self.stored()["profiles"][0]
-        self.assertEqual((seeded["api_key"], seeded["base_url"], seeded["model"]), ("", "", "origin1"))
+    def test_a_new_install_has_no_ai_service(self):
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertIsNone(params.active_profile())
+        self.assertEqual((params.active_profile_name(), params.active_profile_id()), ("", ""))
+        self.assertFalse(os.path.exists(self.settings), "reading writes nothing")
 
-    def test_a_file_without_profiles_is_seeded_but_keeps_its_prefs(self):
-        self.put([])
-        params.load_profiles()
-        self.assertEqual([p["provider"] for p in self.stored()["profiles"]], ["originshape"])
-        self.assertEqual(self.stored()["prefs"], {"DockArea": 1})
+    def test_a_file_without_profiles_stays_without(self):
+        raw = self.put([])
+        self.assertEqual(params.load_profiles(), [])
+        self.assertIsNone(params.active_profile())
+        self.assertEqual(self.raw(), raw)
+
+    def test_signing_in_on_a_new_install_is_a_choice(self):
+        self.assertEqual(params.ensure_account_profile(activate=True), "OriginShape")
+        self.assertTrue(params.is_account_profile(params.active_profile()))
 
     def test_existing_users_keep_their_profiles_untouched(self):
-        raw = self.put([WORK, LOCAL], active="Local")
+        raw = self.put([NO_KEY, LOCAL], active="Local")
         self.assertEqual([p.name for p in params.load_profiles()], ["Work", "Local"])
         self.assertEqual(params.active_profile_name(), "Local")
         self.assertEqual(self.raw(), raw)                         # no upgrade write
@@ -145,7 +150,7 @@ class SeedTest(_Settings):
     def test_a_retired_alias_is_read_as_its_tier_and_saved_on_the_next_save(self):
         old_default = {"name": "OriginShape", "provider": "originshape", "model": "oscar-default", "base_url": ""}
         old_fast = {"name": "Fast", "provider": "originshape", "model": "oscar-fast", "base_url": ""}
-        own = dict(WORK, model="oscar-default")      # the user's own provider: its model id is never touched
+        own = dict(NO_KEY, model="oscar-default")    # the user's own provider: its model id is never touched
         raw = self.put([old_default, old_fast, own], active="OriginShape")
         loaded = params.load_profiles()
         self.assertEqual([p.model for p in loaded], ["origin1-super", "origin1", "oscar-default"])
@@ -153,7 +158,6 @@ class SeedTest(_Settings):
         self.assertEqual(self.raw(), raw)                         # reading never writes
         params.save_profiles(loaded)
         self.assertEqual([p["model"] for p in self.stored()["profiles"]], ["origin1-super", "origin1", "oscar-default"])
-        self.assertEqual(self.stored()["profiles"][2]["api_key"], "sk-REAL")
         self.assertTrue(os.path.exists(self.settings + ".bak"))    # the previous file is kept
 
     def test_an_account_profile_round_trips(self):
@@ -169,7 +173,7 @@ class EnsureAccountProfileTest(_Settings):
         self.assertEqual(params.ensure_account_profile(activate=True), "OriginShape")
         stored = self.stored()
         self.assertEqual([p["name"] for p in stored["profiles"]], ["OriginShape", "Work", "Local"])
-        self.assertEqual(stored["profiles"][1]["api_key"], "sk-REAL")
+        self.assertEqual(keystore.load_key(stored["profiles"][1]["key_ref"]), "sk-REAL")
         self.assertEqual(stored["active_profile"], "OriginShape")
         self.assertEqual(stored["prefs"], {"DockArea": 1})
         self.assertTrue(os.path.exists(self.settings + ".bak"))    # the profiles changed: the previous file is kept

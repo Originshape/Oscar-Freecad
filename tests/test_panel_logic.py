@@ -1,4 +1,4 @@
-"""Tests of the panel's own logic (oscar/panel.py).
+"""Tests of the panel's own logic (freecad/Oscar/panel.py).
 
 They construct a real ``OscarPanel`` on an offscreen QApplication (no window is shown to the user, no
 agent is started, no network: workers are small fakes). Skipped when PySide / FreeCAD are unavailable
@@ -20,8 +20,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtGui, QtWidgets
-    from oscar import chats, netguard, panel
-    from oscar.panel import Block, Step
+    from freecad.Oscar import chats, netguard, panel
+    from freecad.Oscar.panel import Block, Step
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
 
@@ -536,7 +536,7 @@ class RevertGuardTest(PanelTestCase):
         return block
 
     def revert(self, block, engine):
-        with mock.patch("oscar.cad.get_engine", return_value=engine):
+        with mock.patch("freecad.Oscar.cad.get_engine", return_value=engine):
             self.p._revert_turn(block)
 
     def test_success_marks_reverted_after_verification_and_adds_the_note(self):
@@ -611,7 +611,7 @@ class RevertGuardTest(PanelTestCase):
         older, newer = self.card(), self.card()
         p._update_revert_flags()
         engine = FakeEngine()
-        with mock.patch("oscar.cad.get_engine", return_value=engine):
+        with mock.patch("freecad.Oscar.cad.get_engine", return_value=engine):
             p._on_anchor(QtCore.QUrl(f"revert:{older.bid}"))
             self.assertEqual(engine.reverts, [])
             p._on_anchor(QtCore.QUrl(f"revert:{newer.bid}"))
@@ -720,7 +720,7 @@ class RevertibleCardTest(PanelTestCase):
             self.assertIn(name, panel.OscarPanel._MUTATING_TOOLS)
 
     def test_registry_names_are_added_when_the_registry_offers_them(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         with mock.patch.object(tools, "mutating_names", lambda: ["build_enclosure"], create=True):
             self.assertIn("build_enclosure", panel._mutating_tool_names())

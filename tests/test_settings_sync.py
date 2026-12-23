@@ -1,4 +1,4 @@
-"""oscar.settings_sync: the AI model settings synced with the OriginShape account (issue #86), against the fake API.
+"""freecad.Oscar.settings_sync: the AI model settings synced with the OriginShape account (issue #86), against the fake API.
 
 Covered: profile ids (derived the same on every read for a file from before ids, unique, found again by name from the
 snapshot) and the active profile (by id, a name an older Oscar wrote wins); the wire format (no key, no part of one,
@@ -33,9 +33,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import connect, keyguard, settings_sync, settings_wire  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar import connect, keyguard, settings_sync, settings_wire  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
 from support.fake_workspace import FakeWorkspace  # noqa: E402
 
 KEY = "sk-ant-api03-" + "Zq7xT2wPk9" * 5

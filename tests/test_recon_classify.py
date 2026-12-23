@@ -1,7 +1,7 @@
 # SPDX-License-License-Identifier: Apache-2.0
 """The §16 intent fields on route classification: confidence is the winner's measured
 explanatory share; alternatives are routes whose own gate also passed
-(oscar.recon.recognize._classify)."""
+(freecad.Oscar.recon.recognize._classify)."""
 
 import os
 import sys
@@ -13,7 +13,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.recon import recognize  # noqa: E402
+from freecad.Oscar.recon import recognize  # noqa: E402
 
 
 def classify(plane, cyl, unrec=0.05, pairs=2, holes=0, sphere=0.0, total=100.0, box=(50, 40, 10)):
@@ -51,7 +51,7 @@ class IntentFieldsTest(unittest.TestCase):
         self.assertEqual(result["alternatives"], ["prismatic_extrusion"])
 
     def test_approve_sees_exactly_what_it_reads(self):
-        from oscar.recon.approve import CLASSIFICATION_CONFIDENCE_MIN, approval_triggers
+        from freecad.Oscar.recon.approve import CLASSIFICATION_CONFIDENCE_MIN, approval_triggers
 
         # genuinely ambiguous: mostly unrecognized BUT with strong parallel-plane evidence
         ambiguous = classify(plane=0.51, cyl=0.03, unrec=0.45, pairs=1, holes=0)

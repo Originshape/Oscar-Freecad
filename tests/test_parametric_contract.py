@@ -30,11 +30,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import verify_support as S  # noqa: E402
 
-from oscar import prompt, tools_verify as TV  # noqa: E402
-from oscar.agent_ctx import playbooks_for  # noqa: E402
-from oscar.cad import health, health_eval  # noqa: E402
-from oscar.flow import AgentConfig, Ledger, TurnState, finish_gate, parametric_requested  # noqa: E402
-from oscar.toolctx import ToolContext  # noqa: E402
+from freecad.Oscar import prompt, tools_verify as TV  # noqa: E402
+from freecad.Oscar.agent_ctx import playbooks_for  # noqa: E402
+from freecad.Oscar.cad import health, health_eval  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, Ledger, TurnState, finish_gate, parametric_requested  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext  # noqa: E402
 
 V = App.Vector
 

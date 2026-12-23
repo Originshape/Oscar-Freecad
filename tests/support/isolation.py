@@ -4,15 +4,18 @@ Call ``isolate_process()`` at the top of each test module BEFORE importing ``osc
 It is idempotent and process-wide: one temp sandbox per test process, removed at exit.
 It sets OSCAR_* variables only (settings, projects, logs, cache, downloads, and the account and script
 switches: no real keychain, no reachable OriginShape server, scripts allowed without a dialog, no settings sync started
-by the panel or the dialog).
+by the panel or the dialog). And it counts every AI service as allowed by the user (``data_consent.allowed``), so that no
+test waits for an answer to a dialog; ``asking_for_consent`` gives the tests of the question the real behaviour.
 """
 
 import atexit
+import contextlib
 import os
 import shutil
 import tempfile
 
 _ROOT: str | None = None
+_CONSENTED = None   # the real data_consent.allowed
 PINNED: set[str] = set()   # OSCAR_* variables the caller (scripts/test.sh, CI) had already set: honoured, not overridden
 
 
@@ -49,7 +52,25 @@ def isolate_process() -> str:
             env[key] = os.path.abspath(os.path.expanduser(env[key]))
     # HOME is deliberately NOT overridden: tests that spawn the bundled python need the real user-site
     # packages found through HOME.
+    from freecad.Oscar import data_consent
+
+    global _CONSENTED
+    _CONSENTED = data_consent.allowed
+    data_consent.allowed = lambda _service: True
     return _ROOT
+
+
+@contextlib.contextmanager
+def asking_for_consent():
+    """Inside it, nothing is sent to a service the user hasn't allowed, as in FreeCAD."""
+    from freecad.Oscar import data_consent
+
+    everything = data_consent.allowed
+    data_consent.allowed = _CONSENTED
+    try:
+        yield
+    finally:
+        data_consent.allowed = everything
 
 
 def fresh_dir(prefix: str = "t_") -> str:

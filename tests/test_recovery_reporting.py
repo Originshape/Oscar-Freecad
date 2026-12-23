@@ -17,8 +17,8 @@ isolation.isolate_process()
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import tools_recon  # noqa: E402
-from oscar.panel_render import _reconstruction_chip  # noqa: E402
+from freecad.Oscar import tools_recon  # noqa: E402
+from freecad.Oscar.panel_render import _reconstruction_chip  # noqa: E402
 
 
 def _recovered_result():

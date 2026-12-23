@@ -12,8 +12,8 @@ from support import isolation  # noqa: E402  (the header every test that imports
 isolation.isolate_process()   # sandboxed settings/projects/logs BEFORE importing oscar
 
 from PySide import QtWidgets  # noqa: E402
-from oscar.panel_params import ParamsTab  # noqa: E402
-from oscar.panel_tabs import make_params_tab  # noqa: E402
+from freecad.Oscar.panel_params import ParamsTab  # noqa: E402
+from freecad.Oscar.panel_tabs import make_params_tab  # noqa: E402
 
 
 class ParamsTabFactoryTest(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Independent physical measurements of the generated enclosure (a review of oscar/kit).
+"""Independent physical measurements of the generated enclosure (a review of freecad/Oscar/kit).
 
 These tests do not use the kit's own numbers: every claim is measured on the built OCC shapes (``common`` volumes, void
 solids of wall slabs, bounding boxes), so a bug in how the stages place their cutters shows up even when the stage reports
@@ -26,15 +26,15 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import spec  # noqa: E402
-from oscar.refparts import catalog  # noqa: E402
+from freecad.Oscar.kit import spec  # noqa: E402
+from freecad.Oscar.refparts import catalog  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
     import Part  # noqa: E402
     from FreeCAD import Vector as V  # noqa: E402
-    from oscar.kit import build  # noqa: E402
-    from oscar.kit import geometry as G  # noqa: E402
+    from freecad.Oscar.kit import build  # noqa: E402
+    from freecad.Oscar.kit import geometry as G  # noqa: E402
 except ImportError:
     App = None
 
@@ -399,8 +399,8 @@ class StructuralEditParityTest(unittest.TestCase):
     FEATURES = ("Lid_Notch_", "Shell_Port_", "Shell_Pocket", "Lid_Hook")
 
     def run_tool(self, tool_name, **args):
-        from oscar import tools
-        from oscar.toolctx import ToolContext, use_context
+        from freecad.Oscar import tools
+        from freecad.Oscar.toolctx import ToolContext, use_context
 
         with use_context(ToolContext(state={})):
             text, _img, is_error = tools.run_tool(tool_name, args)
@@ -408,7 +408,7 @@ class StructuralEditParityTest(unittest.TestCase):
         return text
 
     def built_by_tools(self):
-        from oscar import tools_kit_base
+        from freecad.Oscar import tools_kit_base
 
         tools_kit_base.forget_specs()
         doc = App.newDocument("KitEditParity")
@@ -428,7 +428,7 @@ class StructuralEditParityTest(unittest.TestCase):
             sp = variant(**{spec.DESIGN_PARAMS[name][0]: value})
         else:
             self.assertTrue(build.build_stage(doc, sp, "params", board=PI4).ok)
-            from oscar.kit import params
+            from freecad.Oscar.kit import params
 
             params.Params(doc).set(name, value, source="user_requirement")
         build_all(doc, sp, PI4)

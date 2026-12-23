@@ -28,12 +28,12 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import chats, project_gui  # noqa: E402
-from oscar.cad.serialize import global_shape, is_geometry  # noqa: E402
-from oscar.kit import geometry as kit_geometry  # noqa: E402
-from oscar.project import REFERENCE_STATUSES, replay_steps, replay_summary  # noqa: E402
-from oscar.project_replay import compare_rebuild  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import chats, project_gui  # noqa: E402
+from freecad.Oscar.cad.serialize import global_shape, is_geometry  # noqa: E402
+from freecad.Oscar.kit import geometry as kit_geometry  # noqa: E402
+from freecad.Oscar.project import REFERENCE_STATUSES, replay_steps, replay_summary  # noqa: E402
+from freecad.Oscar.project_replay import compare_rebuild  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support.golden import DOC, GoldenRun  # noqa: E402
 from support.realflow import SUMMARY_HEADINGS, RealFlowCase  # noqa: E402
 
@@ -507,7 +507,7 @@ class GoldenPi4Test(CommonChecks, GoldenBase):
     # -- 7b. the lid-lift variant ------------------------------------------------------------------------------------
 
     def test_95_a_lid_lift_of_15_mm_keeps_the_assembled_checks_valid(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         text, _img, is_error = tools.run_tool("set_parameter", {"doc_name": DOC, "name": "lid_lift", "value": 15})
         self.assertFalse(is_error, text)

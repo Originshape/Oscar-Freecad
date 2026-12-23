@@ -1,4 +1,4 @@
-"""The pen's words for where the user drew (oscar.markup). Pure logic —
+"""The pen's words for where the user drew (freecad.Oscar.markup). Pure logic —
 no Qt, no FreeCAD; runs under any interpreter."""
 
 import os
@@ -11,8 +11,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
-from oscar import markup  # noqa: E402
-from oscar.markup import MarkHit  # noqa: E402
+from freecad.Oscar import markup  # noqa: E402
+from freecad.Oscar.markup import MarkHit  # noqa: E402
 
 
 class DescribeTest(unittest.TestCase):

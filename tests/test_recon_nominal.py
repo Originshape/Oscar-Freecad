@@ -1,4 +1,4 @@
-"""G8: ``oscar.recon.intent`` — nominal dimension snapping with evidence-band protection.
+"""G8: ``freecad.Oscar.recon.intent`` — nominal dimension snapping with evidence-band protection.
 
 The ladder oracles pin the two-stage rule: a candidate qualifies only within 2σ and the
 COARSEST qualifying grid wins (10.02 → 10.0 at σ0.05, never 10.1); out-of-band values
@@ -22,8 +22,8 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import intent  # noqa: E402
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import intent  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 class LadderTest(unittest.TestCase):

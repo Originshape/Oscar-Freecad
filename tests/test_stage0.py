@@ -11,9 +11,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import params, providers, stopreason, tools  # noqa: E402
-from oscar.providers import Message, ToolCall  # noqa: E402
-from oscar.toolctx import ToolContext, ToolOutcome, current_context, use_context  # noqa: E402
+from freecad.Oscar import params, providers, stopreason, tools  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, ToolOutcome, current_context, use_context  # noqa: E402
 from support.scripted_llm import (ScriptedProvider, bad_json, call, calls, from_legacy,  # noqa: E402
                                   nameless, say, think)
 from support.signal_recorder import SignalRecorder  # noqa: E402
@@ -67,7 +67,7 @@ class SharedTypesTest(unittest.TestCase):
     def test_cache_dir_honours_the_env_var_at_call_time(self):
         import tempfile
 
-        from oscar import paths
+        from freecad.Oscar import paths
 
         base = tempfile.mkdtemp()
         old = os.environ.get("OSCAR_CACHE_DIR")

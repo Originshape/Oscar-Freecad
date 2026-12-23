@@ -36,10 +36,10 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 
 from support import benchparts, scan_registry  # noqa: E402
-from oscar.project_export import (ExportResult, ExportedFile, _write_one,  # noqa: E402
+from freecad.Oscar.project_export import (ExportResult, ExportedFile, _write_one,  # noqa: E402
                                   delivery_report, verify_delivered,
                                   verify_reimport, verify_stl_reimport)
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 def _reference_solid():
@@ -173,7 +173,7 @@ class DeliveryReportTest(unittest.TestCase):
     def test_the_report_rides_the_manifest_and_reverifies_from_disk(self):
         """Project.record_delivery persists the report; verify_delivered_exports
         re-checks the delivered files' hashes from disk (the staleness connection)."""
-        from oscar import project as project_mod
+        from freecad.Oscar import project as project_mod
 
         with tempfile.TemporaryDirectory() as root:
             proj = project_mod.Project(root)
@@ -249,14 +249,14 @@ class RealScanEndToEndTest(unittest.TestCase):
                     "features": len(body.Group) if body is not None else 0}
                 # the production export frame: shapes are exported in the GLOBAL
                 # frame (project_export's contract), never the container-local one
-                from oscar.project_gui import global_shape
+                from freecad.Oscar.project_gui import global_shape
 
                 shape = global_shape(body)
                 # verifications read the ISOLATED reference, exactly as the production
                 # export loop does: the STL writer meshes `shape` itself, which
                 # perturbs its own later bbox queries (the base plate's Y collapsed
                 # 19.76 -> 12.0 mm — measured)
-                from oscar.project_export import _isolated_reference
+                from freecad.Oscar.project_export import _isolated_reference
 
                 iso = _isolated_reference(shape)
                 exports, verify = {}, {}

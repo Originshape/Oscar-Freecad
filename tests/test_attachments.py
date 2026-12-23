@@ -23,7 +23,7 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402,F401
 
-from oscar import attachments  # noqa: E402
+from freecad.Oscar import attachments  # noqa: E402
 
 
 class ClassifyTest(unittest.TestCase):
@@ -142,7 +142,7 @@ import hashlib  # noqa: E402
 import zlib  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from oscar.refparts import pdftext  # noqa: E402
+from freecad.Oscar.refparts import pdftext  # noqa: E402
 
 FIXTURE_STEP = os.path.join(os.path.dirname(__file__), "fixtures", "refparts", "pi4_like.step")
 STL_ASCII = b"solid cube\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid cube\n"

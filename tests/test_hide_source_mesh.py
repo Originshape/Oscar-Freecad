@@ -37,8 +37,8 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 
 import project_support as S  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar.project import Project  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar.project import Project  # noqa: E402
 
 
 def _cube(size=20.0, at=(0.0, 0.0, 0.0)):
@@ -458,7 +458,7 @@ class RevertRestoresVisibilityTest(_DocTestCase):
 
     def test_reverting_the_turn_restores_the_source_mesh_visibility(self):
         """The undo-stack path: the engine snapshot records mesh visibility, ``revert_turn`` restores it."""
-        from oscar.cad.engine import get_engine, txn_task
+        from freecad.Oscar.cad.engine import get_engine, txn_task
 
         doc = _new_doc("RevertDoc")
         mesh = _add_mesh(doc)

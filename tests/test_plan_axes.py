@@ -23,7 +23,7 @@ isolation.isolate_process()   # BEFORE importing oscar
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.plan import builder  # noqa: E402
+from freecad.Oscar.plan import builder  # noqa: E402
 
 
 def assumption(value, why):

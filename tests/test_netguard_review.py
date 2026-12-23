@@ -19,7 +19,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import netguard  # noqa: E402
+from freecad.Oscar import netguard  # noqa: E402
 
 
 class SpawnGuardTest(unittest.TestCase):
@@ -371,7 +371,7 @@ class ScopedPermissionTest(unittest.TestCase):
     """``download_file`` and ``source_reference_part`` ask PER HOST, so 'Always allow' is this host for this tool."""
 
     def test_download_file_asks_for_its_host(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         asked = {}
 

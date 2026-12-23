@@ -1,5 +1,5 @@
-"""The editability rebuild of ``validate_model(deep=True)`` (``oscar.tools_verify_edit``) and the pure text
-renderings of the verification tools (``oscar.tools_verify_text``).
+"""The editability rebuild of ``validate_model(deep=True)`` (``freecad.Oscar.tools_verify_edit``) and the pure text
+renderings of the verification tools (``freecad.Oscar.tools_verify_text``).
 
 The rebuild runs on REAL documents under ``freecadcmd``: the driver parameters (the up to 8 with the most bound
 properties) are pushed +-10%, the document is recomputed and judged by the STRICT health check, and every cell must be
@@ -19,10 +19,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import verify_support as S  # noqa: E402
 
-from oscar import tools_verify_edit as E  # noqa: E402
-from oscar import tools_verify_text as T  # noqa: E402
-from oscar.cad import health_eval  # noqa: E402
-from oscar.cad.health_types import StateSnapshot  # noqa: E402
+from freecad.Oscar import tools_verify_edit as E  # noqa: E402
+from freecad.Oscar import tools_verify_text as T  # noqa: E402
+from freecad.Oscar.cad import health_eval  # noqa: E402
+from freecad.Oscar.cad.health_types import StateSnapshot  # noqa: E402
 
 
 # ---------------------------------------------------------------------------------------------- text (pure)

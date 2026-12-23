@@ -28,8 +28,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import agent, loopcore, params, providers, tools  # noqa: E402
-from oscar.providers import Message, StopRequested, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import agent, loopcore, params, providers, tools  # noqa: E402
+from freecad.Oscar.providers import Message, StopRequested, ToolCall, ToolResult  # noqa: E402
 
 
 def _profile(provider="anthropic", model="claude-sonnet-4-5", base_url="https://example.test"):

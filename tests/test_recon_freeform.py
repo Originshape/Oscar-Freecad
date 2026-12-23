@@ -1,5 +1,5 @@
-"""Phase 6: ``oscar.recon.caps`` (runtime capability probe) and
-``oscar.recon.freeform`` (hybrid-route region fitting).
+"""Phase 6: ``freecad.Oscar.recon.caps`` (runtime capability probe) and
+``freecad.Oscar.recon.freeform`` (hybrid-route region fitting).
 
 The caps probe must EXERCISE the API (a tiny synthetic approxSurface fit, a real
 BSplineCurve interpolation) and record failures as data; a hidden import, a module
@@ -33,8 +33,8 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import numpy as np  # noqa: E402
 
-from oscar.recon import caps as recon_caps  # noqa: E402
-from oscar.recon import freeform  # noqa: E402
+from freecad.Oscar.recon import caps as recon_caps  # noqa: E402
+from freecad.Oscar.recon import freeform  # noqa: E402
 
 SPHERE_R = 10.0
 _fix = {}

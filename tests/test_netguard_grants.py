@@ -21,7 +21,7 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import netguard, params  # noqa: E402
+from freecad.Oscar import netguard, params  # noqa: E402
 
 os.environ.pop("OSCAR_ALLOW_NET", None)
 
@@ -88,7 +88,7 @@ class FakeApp:
 class GrantCase(unittest.TestCase):
     def setUp(self):
         from PySide import QtWidgets
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         os.environ.pop("OSCAR_ALLOW_NET", None)
         params.clear_net_grants()
@@ -101,7 +101,7 @@ class GrantCase(unittest.TestCase):
                       mock.patch.object(sys.modules["FreeCADGui"], "getMainWindow", create=True, return_value=object()),
                       mock.patch.object(dispatch, "dispatch", side_effect=lambda fn, timeout=0, op="", **kw: (fn(), False)),
                       mock.patch.object(netguard, "on_permission_wait", lambda waiting: None),
-                      mock.patch("oscar.turnlog.log_event", lambda name, **f: self.events.append((name, f)))):
+                      mock.patch("freecad.Oscar.turnlog.log_event", lambda name, **f: self.events.append((name, f)))):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(params.clear_net_grants)
@@ -173,7 +173,7 @@ class ScopedDialogTest(GrantCase):
 
     def test_always_still_allows_the_turn_when_the_settings_file_is_locked(self):
         """The grant cannot be saved right now (params.SettingsUnavailable): the click is not turned into a deny."""
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         def dispatch_like_the_gui(fn, timeout=0, op="", **kw):   # the real dispatcher reports an exception as a failure
             try:
@@ -290,7 +290,7 @@ class PersistenceTest(unittest.TestCase):
 class AuditTest(unittest.TestCase):
     def test_audit_use_logs_the_host_and_never_the_url_path_or_query(self):
         events = []
-        with mock.patch("oscar.turnlog.log_event", lambda name, **f: events.append((name, f))):
+        with mock.patch("freecad.Oscar.turnlog.log_event", lambda name, **f: events.append((name, f))):
             netguard.audit_use("fetch_url", "https://User:pw@Docs.Example.com:8443/a/b?token=SECRET#frag", outcome="ok", bytes=5)
             netguard.audit_use("fetch_url", "http://[bad")
         self.assertEqual(events[0], ("net_use", {"tool": "fetch_url", "host": "docs.example.com", "outcome": "ok", "bytes": 5}))

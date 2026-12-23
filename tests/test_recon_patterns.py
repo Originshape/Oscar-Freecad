@@ -20,7 +20,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 def plate_with_holes(holes, w=80, d=40, h=8, r=3.0):

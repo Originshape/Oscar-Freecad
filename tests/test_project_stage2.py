@@ -23,13 +23,13 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 import project_support as S  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_export as X  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar import tools  # noqa: E402
-from oscar.cad import health  # noqa: E402
-from oscar.kit import spec as kit_spec  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_export as X  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.cad import health  # noqa: E402
+from freecad.Oscar.kit import spec as kit_spec  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from test_project_gui import build_model  # noqa: E402  (helper only: no test class is imported)
 
 
@@ -355,11 +355,11 @@ class RealHealthValidationTest(RealDoc):
 
     def tools_verify(self):
         try:
-            from oscar import tools_verify
+            from freecad.Oscar import tools_verify
         except ModuleNotFoundError as e:
-            if e.name not in ("oscar.tools_verify", "tools_verify"):
+            if e.name not in ("freecad.Oscar.tools_verify", "tools_verify"):
                 raise
-            self.skipTest("oscar.tools_verify is not available")
+            self.skipTest("freecad.Oscar.tools_verify is not available")
         return tools_verify
 
     def test_t4s_real_validation_result_is_accepted(self):
@@ -612,7 +612,7 @@ class ExportToolOrientationTest(OrientationFixture):
 
 class RealArtifactListTest(RealDoc):
     def test_a_finished_work_turn_lists_everything_the_strip_needs(self):
-        from oscar import panel_render
+        from freecad.Oscar import panel_render
 
         doc = build_model(unique("T3R"))
         S.record(self.proj, doc=doc.Name)

@@ -17,8 +17,8 @@ isolation.isolate_process()
 
 import FreeCAD  # noqa: E402,F401
 
-from oscar.plan import builder, graph, schema  # noqa: E402
-from oscar.recon.strategy import select_strategy  # noqa: E402
+from freecad.Oscar.plan import builder, graph, schema  # noqa: E402
+from freecad.Oscar.recon.strategy import select_strategy  # noqa: E402
 
 
 def _param(value):

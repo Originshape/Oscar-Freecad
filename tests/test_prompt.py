@@ -1,4 +1,4 @@
-"""oscar.prompt: the static prompt texts, their lint rules and the conditional fragments."""
+"""freecad.Oscar.prompt: the static prompt texts, their lint rules and the conditional fragments."""
 
 import math
 import os
@@ -12,7 +12,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import context, flow, models, prompt  # noqa: E402
+from freecad.Oscar import context, flow, models, prompt  # noqa: E402
 
 # The tool matrix (41 required + the two optional net tools). Kept here on purpose: the prompt's own
 # KNOWN_TOOLS must equal it, so an edit on one side without the other fails.
@@ -126,9 +126,9 @@ class LintTest(unittest.TestCase):
         # the registry check is strict once every non-optional tool of the matrix is registered; until
         # then the CONTRACT_TOOLS list is the universe (the registry of an unfinished tree lacks some tools)
         try:
-            from oscar import tools
+            from freecad.Oscar import tools
         except ImportError:   # pure-Python run without FreeCAD
-            self.skipTest("oscar.tools needs FreeCAD; the contract-list check above already ran")
+            self.skipTest("freecad.Oscar.tools needs FreeCAD; the contract-list check above already ran")
         registry = {t.name for t in tools.get_tools()}
         if (CONTRACT_TOOLS - OPTIONAL_TOOLS) <= registry:
             missing = (referenced - OPTIONAL_TOOLS) - registry
@@ -140,7 +140,7 @@ class LintTest(unittest.TestCase):
         extra = referenced_tools(prompt.LITE) - LITE_TOOLS
         self.assertFalse(extra, f"LITE names tools the lite tool set does not offer: {sorted(extra)}")
         try:
-            from oscar import toolrun
+            from freecad.Oscar import toolrun
         except ImportError:
             return
         self.assertEqual(toolrun.LITE_TOOLS, LITE_TOOLS)
@@ -398,7 +398,7 @@ class StructuredPartPlaybookTest(unittest.TestCase):
             self.assertIn(rule, self.TEXT)
 
     def test_every_op_and_rule_it_names_exists_in_the_schema(self):
-        from oscar.plan import _schema_v2, schema
+        from freecad.Oscar.plan import _schema_v2, schema
         for op in schema.FEATURE_OPS_V2:
             self.assertIn(op, self.TEXT, op)
         for rule in _schema_v2.EDGE_RULES:

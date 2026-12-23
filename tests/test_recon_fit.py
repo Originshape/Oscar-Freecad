@@ -1,4 +1,4 @@
-"""G2: ``oscar.recon.fit`` — seeded geometric fitting for sphere / cone / torus plus the
+"""G2: ``freecad.Oscar.recon.fit`` — seeded geometric fitting for sphere / cone / torus plus the
 LM cylinder polish, and their gated integration into ``recognize.survey``.
 
 Fixtures are REAL tessellated FreeCAD shapes (exact recovery on clean tessellations,
@@ -23,7 +23,7 @@ import Mesh  # noqa: E402
 import numpy as np  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import fit, recognize  # noqa: E402
+from freecad.Oscar.recon import fit, recognize  # noqa: E402
 
 
 def region_points(shape, tess, *, noise=0.0, seed=7, drop_vertical=True,

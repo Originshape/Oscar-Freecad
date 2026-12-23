@@ -1,6 +1,6 @@
 """Regression tests for the auth-net review fixes (auth-net-01/03/08/09/10/11/13).
 
-The MCP bridge (oscar/cad/server.py) is exercised end to end: the real server
+The MCP bridge (freecad/Oscar/cad/server.py) is exercised end to end: the real server
 is started on an ephemeral loopback port with a stub engine and hit with
 crafted HTTP requests. netguard's download()/analyze()/permission dialog are
 tested with a mocked requests.get and a stub dialog; no real network and no
@@ -36,18 +36,9 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import netguard  # noqa: E402
-from oscar.cad import server  # noqa: E402
-
-
-def _start_unauthenticated(engine, port, **kw):
-    """W4 (2026-12-05, surfaced by the W9 full sweep): these suites exercise the CHANNEL-guard
-    contract (Origin / Host / Content-Type / Content-Length / restart) with raw clients that
-    carry no token, so they start the server in the documented legacy mode
-    (``OSCAR_BRIDGE_REQUIRE_TOKEN=0``) — the same decision test_bridge_port made. The
-    token-mode contract itself is test_bridge_auth's."""
-    with mock.patch.dict(os.environ, {server.ENV_REQUIRE_TOKEN: "0"}, clear=False):
-        return server.start(engine, port, **kw)
+from freecad.Oscar import netguard  # noqa: E402
+from freecad.Oscar.cad import server  # noqa: E402
+from support import bridge_client  # noqa: E402
 
 
 class _StubEngine:
@@ -82,7 +73,7 @@ _CALL = ('<?xml version="1.0"?><methodCall><methodName>execute_code'
 class _BridgeTestCase(unittest.TestCase):
     def setUp(self):
         self.engine = _StubEngine()
-        msg = _start_unauthenticated(self.engine, 0)
+        msg = bridge_client.start(self.engine, 0)
         self.assertIn("listening", msg)
         self.port = server.port()
         self.addCleanup(server.stop)
@@ -94,6 +85,7 @@ class _BridgeTestCase(unittest.TestCase):
         try:
             conn.putrequest("POST", path, skip_host=True,
                             skip_accept_encoding=True)
+            conn.putheader(server.TOKEN_HEADER, bridge_client.token())   # the channel checks hold with a token too
             for key, value in headers.items():
                 conn.putheader(key, value)
             if "Content-Length" not in headers:
@@ -110,7 +102,7 @@ class _BridgeTestCase(unittest.TestCase):
 
 
 class BridgeRequestGuardTest(_BridgeTestCase):
-    """auth-net-01: any web page could POST to the unauthenticated bridge
+    """auth-net-01: any web page could POST to the bridge
     (CSRF with a simple text/plain request, or DNS rebinding) and run code."""
 
     def assertRejected(self, headers, expect, body=_CALL):
@@ -182,7 +174,7 @@ class BridgeRequestGuardTest(_BridgeTestCase):
                     f"http://localhost:{self.port}",
                     f"http://127.0.0.1:{self.port}/RPC2"):
             with self.subTest(url=url):
-                proxy = xmlrpc.client.ServerProxy(url, allow_none=True)
+                proxy = bridge_client.proxy(url)
                 self.assertEqual(proxy.execute_code("x")["output"], "ran")
         self.assertEqual(self.engine.calls, ["x", "x", "x"])
 
@@ -205,7 +197,7 @@ class BridgeRequestGuardTest(_BridgeTestCase):
         server.stop()
         for host in ("0.0.0.0", "192.0.2.1", ""):
             with self.subTest(host=host):
-                msg = _start_unauthenticated(_StubEngine(), 0, host=host)
+                msg = bridge_client.start(_StubEngine(), 0, host=host)
                 self.assertFalse(server.is_running(), msg)
                 self.assertIn("loopback", msg)
 
@@ -215,8 +207,7 @@ class BridgeXmlSafetyTest(_BridgeTestCase):
     ill-formed XML, so the client lost the result of a call that had run."""
 
     def proxy(self):
-        return xmlrpc.client.ServerProxy(
-            f"http://127.0.0.1:{self.port}", allow_none=True)
+        return bridge_client.proxy()
 
     def test_control_characters_in_a_result_do_not_break_the_reply(self):
         res = self.proxy().control_chars()
@@ -253,13 +244,13 @@ class BridgeRestartTest(unittest.TestCase):
         server.stop()
 
     def test_restart_on_the_same_port_right_after_stop(self):
-        self.assertIn("listening", _start_unauthenticated(_StubEngine(), 0))
+        self.assertIn("listening", bridge_client.start(_StubEngine(), 0))
         port = server.port()
         self.assertEqual(server.stop(), "bridge stopped")
-        msg = _start_unauthenticated(_StubEngine(), port)
+        msg = bridge_client.start(_StubEngine(), port)
         self.assertIn("listening", msg)
         self.assertEqual(server.port(), port)
-        proxy = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}")
+        proxy = bridge_client.proxy()
         self.assertEqual(proxy.execute_code("again")["output"], "ran")
 
     def test_start_on_a_port_someone_else_holds_reports_it(self):
@@ -267,7 +258,7 @@ class BridgeRestartTest(unittest.TestCase):
         self.addCleanup(blocker.close)
         blocker.bind(("127.0.0.1", 0))
         blocker.listen(1)
-        msg = _start_unauthenticated(_StubEngine(), blocker.getsockname()[1])
+        msg = bridge_client.start(_StubEngine(), blocker.getsockname()[1])
         self.assertIn("could not bind", msg)
         self.assertFalse(server.is_running())
 
@@ -609,7 +600,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
     def setUp(self):
         from PySide import QtCore, QtWidgets
 
-        from oscar import params
+        from freecad.Oscar import params
 
         self.QtCore, self.QtWidgets, self.params = QtCore, QtWidgets, params
         self._timers = []
@@ -675,7 +666,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
         self.assertEqual(self._boxes(), [])
 
     def test_a_request_that_ran_out_of_time_never_opens_a_dialog(self):
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         shown = []
         valve = self._safety_valve()
@@ -696,7 +687,7 @@ class PermissionDialogTimeoutTest(unittest.TestCase):
         self.assertEqual(shown, [])
 
     def test_a_click_that_lands_after_the_agent_gave_up_is_not_lost(self):
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         self._safety_valve()
 

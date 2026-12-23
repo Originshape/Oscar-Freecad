@@ -1,4 +1,4 @@
-"""R-2: ``oscar.recon.section`` — mesh sectioning and profile extraction, and its
+"""R-2: ``freecad.Oscar.recon.section`` — mesh sectioning and profile extraction, and its
 integration into the prismatic route (the section outline supersedes the bounding box).
 
 Fixtures are REAL tessellated FreeCAD shapes through the FULL reconstruct pipeline:
@@ -25,7 +25,7 @@ import Mesh  # noqa: E402
 import numpy as np  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct, section  # noqa: E402
+from freecad.Oscar.recon import reconstruct, section  # noqa: E402
 
 
 def l_bracket():

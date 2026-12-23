@@ -1,4 +1,4 @@
-"""Tests of ``oscar.refparts.mesh_survey``: the bounded face-surface survey of a sewn mesh solid.
+"""Tests of ``freecad.Oscar.refparts.mesh_survey``: the bounded face-surface survey of a sewn mesh solid.
 
 Real FreeCAD documents under ``freecadcmd``: synthetic parts tessellated at a coarse, scan-like deviation,
 so every recovered dimension carries the chord error of the mesh, and the assertions use honest tolerances.
@@ -23,8 +23,8 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import numpy as np  # noqa: E402
 
-from oscar.plan import builder  # noqa: E402
-from oscar.refparts import mesh_survey  # noqa: E402
+from freecad.Oscar.plan import builder  # noqa: E402
+from freecad.Oscar.refparts import mesh_survey  # noqa: E402
 
 V = App.Vector
 TESS = 0.3          # mm: the coarse source-mesh deviation every tolerance below accounts for

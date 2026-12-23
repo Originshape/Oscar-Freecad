@@ -29,11 +29,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import netguard  # noqa: E402
-from oscar.cad import health as cad_health  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.project import REFERENCE_STATUSES  # noqa: E402
-from oscar.refparts import catalog  # noqa: E402
+from freecad.Oscar import netguard  # noqa: E402
+from freecad.Oscar.cad import health as cad_health  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.project import REFERENCE_STATUSES  # noqa: E402
+from freecad.Oscar.refparts import catalog  # noqa: E402
 from support import personas  # noqa: E402
 from support.fakes import fake_validation  # noqa: E402
 from support.realflow import PI_PROMPT, RealFlowCase, sha256_of  # noqa: E402

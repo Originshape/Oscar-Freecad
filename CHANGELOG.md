@@ -20,6 +20,11 @@
   way to go for a task from the workspace and as an option for a chat in FreeCAD. A workspace attachment's
   `repaired_from` (the original's name) is read.
 ### Changed
+- **Oscar uses FreeCAD's recommended addon layout**: the code is in `freecad/Oscar/` and is imported as
+  `freecad.Oscar` (it was a top-level `oscar` package), and Oscar no longer changes Python's `sys.path`. An install
+  from the Addon Manager needs nothing. A macro of your own that imports `oscar` needs `freecad.Oscar` instead, and so
+  does a `rebuild.py` or a reconstruction macro saved by an older Oscar (the next turn in that chat writes a new
+  `rebuild.py`).
 - **The OriginShape account's models are shown by their own names**: Claude Sonnet 5.5 and Claude Opus 5.5
   (they were Origin1 and Origin1 Super), and Sarvam-105B when your account offers it. Nothing else changes: the
   same models, at the same credits. A Sarvam-105B choice made on the website now stays when Oscar syncs.
@@ -27,7 +32,38 @@
   rename never switches profiles. Older settings files get their ids when they are read (nothing is rewritten until
   the next save), and an older Oscar can still read and save the file.
 
+### Security
+- **The MCP bridge always needs its token, and warns you first**: every request must carry the token that Oscar writes to
+  a file only you can read (`oscar_bridge_token_<port>.json` in the FreeCAD user folder), and
+  `OSCAR_BRIDGE_REQUIRE_TOKEN=0`, which switched that off, is gone. Starting the bridge now shows in FreeCAD what a
+  connected AI app can do (run code with your full permissions) and starts only if you say so; a bridge set to start
+  with FreeCAD shows the warning as a notification and in the Report view.
+- **You see every script before it runs**: with *Let Oscar run Python scripts it writes* on, the question now shows the
+  whole script at once (it was under *Show Details*, and the question in the chat panel left it out), in a window you
+  can enlarge, with characters that can't be seen on screen written out. *Run all scripts this turn* is gone: each script
+  is asked about. The workspace offers a script for approval only when it can show all of it, and `OSCAR_ALLOW_CODE=1`
+  no longer skips the question while FreeCAD's window is open. The operations of a mesh repair are shown the same way.
+- **Your providers' API keys are in the system keychain** (macOS Keychain, Windows Credential Manager, the Secret Service
+  on Linux), like your OriginShape sign-in, and no longer in plain text in `oscar_settings.json`. Oscar moves the keys you
+  have when it first reads them, out of the settings file's copies and FreeCAD's user parameters too. Where no keychain
+  can be used they go to `oscar_credentials.json`, readable by your user account only, and Settings says so. An older
+  Oscar doesn't find them: after going back to one, enter the keys again.
+- **No AI service is chosen for you**: a new Oscar started on the OriginShape account's profile, and *Add* in the
+  settings started from Anthropic. Now nothing is selected: the panel asks which service to use (your own provider, a
+  local model or an OriginShape account), a new profile has no provider until you pick one, and a profile without a base
+  URL is refused instead of going to OpenAI. The last profile can be removed too. Your existing profiles stay as they are.
+- **Oscar asks before it sends anything to an AI service**: the first time it needs a remote service, Oscar names it, lists
+  every kind of data it sends there (also what it sends by itself, such as pictures of the 3D view), and sends nothing until
+  you click *Allow*. This covers chat, *Test connection*, *Load models*, signing in to OriginShape, the workspace and the
+  update check, which used to run once a day without asking. The answer is per service, is asked for again when the service
+  or the kinds of data change, and can be taken back in ⚙ → Tools & permissions → *AI services*. Local models need none.
+  After this update Oscar asks once for each service you already use.
+
 ### Fixed
+- **Pictures of the model are taken with the camera at rest**: FreeCAD turns the camera to a standard view in an animation
+  of about half a second, and Oscar took its picture during it. The first try was then often blank and the second could
+  show the model from an angle on the way there, or be blank too ("no screenshot: blank frame"). The animation is now off
+  while Oscar takes a picture, and back afterwards.
 - **The source mesh no longer appears as a second model after a rebuild** (#5): when a finished turn
   rebuilds an imported STL/OBJ into a solid body, the mesh it traced over is hidden at the end of the
   turn (the body is the deliverable; the mesh stays in the tree as a reference and the saved model

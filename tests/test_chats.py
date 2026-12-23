@@ -18,8 +18,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import chats  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import chats  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 
 
 class ChatsCase(unittest.TestCase):
@@ -369,7 +369,7 @@ class ThreadSafetyTest(ChatsCase):
             seen.append((os.path.dirname(path), os.path.basename(path)))
             return fd, path
 
-        with mock.patch("oscar.chats.tempfile.mkstemp", spy):
+        with mock.patch("freecad.Oscar.chats.tempfile.mkstemp", spy):
             chats.save(session)
             chats.save(session)
         self.assertEqual({d for d, _ in seen}, {self.sandbox})
@@ -382,7 +382,7 @@ class ThreadSafetyTest(ChatsCase):
         session["history"] = [Message(role="user", content="v1")]
         chats.save(session)
         session["history"] = [Message(role="user", content="v2")]
-        with mock.patch("oscar.chats.os.replace", side_effect=OSError("disk full")):
+        with mock.patch("freecad.Oscar.chats.os.replace", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 chats.save(session)
         self.assertEqual(chats.load(session["id"])["history"][0].content, "v1")
@@ -390,7 +390,7 @@ class ThreadSafetyTest(ChatsCase):
 
     def test_the_save_lock_is_not_held_after_a_failure(self):
         session = chats.new_session("lock")
-        with mock.patch("oscar.chats.os.replace", side_effect=OSError("boom")):
+        with mock.patch("freecad.Oscar.chats.os.replace", side_effect=OSError("boom")):
             with self.assertRaises(OSError):
                 chats.save(session)
         done = []

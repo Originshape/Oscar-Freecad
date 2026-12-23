@@ -19,7 +19,7 @@ def tiny_png_snapshot(doc_name: str, abs_path: str, width: int, height: int):
 
 @dataclass
 class FakeValidation:
-    """ValidationResult look-alike (oscar.tools_verify.ValidationResult has the same fields)."""
+    """ValidationResult look-alike (freecad.Oscar.tools_verify.ValidationResult has the same fields)."""
     ok: bool = True
     doc: str = ""
     health: dict = field(default_factory=lambda: {"valid": True, "counts": {"objects": 1, "solids": 1, "errors": 0, "warnings": 0},
@@ -58,14 +58,14 @@ def legacy_provider(rounds, *, strict: bool = True):
 
 def temp_project(*, chat_id: str = "c0ffee", title: str = "Test project", snapshot_fn=tiny_png_snapshot,
                  create: bool = True, root: str | None = None, clock=None):
-    """A REAL ``oscar.project.Project`` in a fresh directory inside the test sandbox, with the fake PNG
-    snapshotter (no GUI). Skips the calling test when ``oscar.project`` does not exist yet (a later stage)."""
+    """A REAL ``freecad.Oscar.project.Project`` in a fresh directory inside the test sandbox, with the fake PNG
+    snapshotter (no GUI). Skips the calling test when ``freecad.Oscar.project`` does not exist yet (a later stage)."""
     try:
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
     except ModuleNotFoundError as e:
-        if e.name not in ("oscar.project", "project"):
+        if e.name not in ("freecad.Oscar.project", "project"):
             raise
-        raise unittest.SkipTest("oscar.project is not available yet") from e
+        raise unittest.SkipTest("freecad.Oscar.project is not available yet") from e
     from support import isolation
 
     root = root or os.path.join(isolation.fresh_dir("proj_"), "project")

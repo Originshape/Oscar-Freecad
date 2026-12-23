@@ -1,4 +1,4 @@
-"""Sampled star ratings (oscar/rating.py): which turns are asked about (substantial ones, by chance, with a cooldown
+"""Sampled star ratings (freecad/Oscar/rating.py): which turns are asked about (substantial ones, by chance, with a cooldown
 and a daily cap), what a rating sends (prompt, answer, steps, optional picture; never the model's reasoning rows),
 the card's HTML and its links. Pure python (stdlib).
 """
@@ -13,7 +13,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import rating  # noqa: E402
+from freecad.Oscar import rating  # noqa: E402
 
 NOW = 1_800_000_000.0
 TODAY = "2027-01-15"

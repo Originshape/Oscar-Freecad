@@ -1,4 +1,4 @@
-"""The shared plumbing of the kit tools (oscar/tools_kit_base.py): formatting, the spec store, ``valid_subset`` (the rescue rule of
+"""The shared plumbing of the kit tools (freecad/Oscar/tools_kit_base.py): formatting, the spec store, ``valid_subset`` (the rescue rule of
 ``enclosure_spec``), ``merge_validate`` (a raw merge is validated so an unknown key is an error, not silently dropped) and
 ``ensure_spec``. No document is opened: these are the pure helpers."""
 
@@ -13,10 +13,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import tools_kit_base as base  # noqa: E402
-from oscar.kit import spec  # noqa: E402
-from oscar.toolctx import ToolContext  # noqa: E402
-from oscar.tools import ToolError  # noqa: E402
+from freecad.Oscar import tools_kit_base as base  # noqa: E402
+from freecad.Oscar.kit import spec  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext  # noqa: E402
+from freecad.Oscar.tools import ToolError  # noqa: E402
 
 DEFAULT = spec.default_spec().to_dict()
 
@@ -222,7 +222,7 @@ class EnsureSpecTest(unittest.TestCase):
 
 
 class ResolveBoardTest(unittest.TestCase):
-    """``resolve_board``: a weak model writes the board's name, not its id (review of oscar/tools_kit_base.py)."""
+    """``resolve_board``: a weak model writes the board's name, not its id (review of freecad/Oscar/tools_kit_base.py)."""
 
     def test_ids_names_and_aliases_resolve_to_the_catalog_id(self):
         for text in ("rpi4b", "RPI4B", "Raspberry Pi 4 Model B", "raspberry pi 4", "RPi 4", "rpi-4", "  pi4  ", "Pi_4", "raspberry   pi   4b"):
@@ -242,7 +242,7 @@ class ResolveBoardTest(unittest.TestCase):
         self.assertEqual(base.resolve_board(5), "5")
 
     def test_a_name_that_two_boards_share_is_left_for_the_validator(self):
-        from oscar.refparts import catalog
+        from freecad.Oscar.refparts import catalog
 
         fake = [{"id": "a_board", "name": "Alpha", "aliases": ["shared"]}, {"id": "b_board", "name": "Beta", "aliases": ["Shared"]}]
         original = catalog.list_boards

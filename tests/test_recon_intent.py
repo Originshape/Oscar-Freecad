@@ -13,7 +13,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.flow_intent import mesh_operation  # noqa: E402
+from freecad.Oscar.flow_intent import mesh_operation  # noqa: E402
 
 
 class MeshOperationTest(unittest.TestCase):

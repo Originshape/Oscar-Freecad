@@ -4,7 +4,7 @@ rotation and reuse detection) and the gateway: the server's checks in its order 
 501 llm_not_configured, 400 model_unavailable, 402 insufficient_credits), then the scripted replies (SSE or JSON by
 default, typed errors, a scripted Round, recording).
 
-Pure python (stdlib + requests); ``support.scripted_llm`` (for the Round case) imports ``oscar.providers``.
+Pure python (stdlib + requests); ``support.scripted_llm`` (for the Round case) imports ``freecad.Oscar.providers``.
 """
 
 import base64
@@ -255,7 +255,7 @@ class GatewayTest(GatewayCase):
         self.assertEqual(self.fake.counts["gateway"], 6)
 
     def test_a_scripted_round(self):
-        from support.scripted_llm import say   # imports oscar.providers: pure, but only needed here
+        from support.scripted_llm import say   # imports freecad.Oscar.providers: pure, but only needed here
 
         self.fake.gateway = [say("a scripted round")]
         events = _sse_events(self.post().text)

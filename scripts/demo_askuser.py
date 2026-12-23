@@ -27,8 +27,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide import QtCore, QtWidgets  # noqa: E402
 
-from oscar import agent, askuser, tools_ask  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import agent, askuser, tools_ask  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support.scripted_llm import ScriptedProvider, call, calls, say  # noqa: E402
 
 CHAT = "demo-chat-1"
@@ -75,7 +75,7 @@ def user_answers(request):
 
 def main() -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-    from oscar.cad import dispatch as _dispatch
+    from freecad.Oscar.cad import dispatch as _dispatch
 
     _dispatch.init()          # the wake bridge is thread-affine: born HERE, on the GUI thread
     state = {"tool_results": 0, "ok": False}

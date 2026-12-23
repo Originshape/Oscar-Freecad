@@ -1,4 +1,4 @@
-"""oscar.auth.keystore: where the sign-in is kept.
+"""freecad.Oscar.auth.keystore: where the sign-in is kept.
 
 * memory and file backends for real (the file: 0600, atomic replace, a damaged file, the path next to the settings);
 * the macOS (``security -i``), Linux (``secret-tool``) and Windows (``ctypes`` Credential Manager) backends against
@@ -28,9 +28,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import config, keystore  # noqa: E402
-from oscar.auth.keystore import KeystoreError, KeystoreUnavailable, StoredCredential  # noqa: E402
-from oscar.auth.transport import AuthError  # noqa: E402
+from freecad.Oscar.auth import config, keystore  # noqa: E402
+from freecad.Oscar.auth.keystore import KeystoreError, KeystoreUnavailable, StoredCredential  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError  # noqa: E402
 
 API = "https://app.originshape.design"
 OTHER = "http://127.0.0.1:8210"
@@ -649,6 +649,14 @@ class RealKeychainTest(unittest.TestCase):
         self.assertIsNone(backend.read(account))
         backend.delete(account)
 
+    def test_a_provider_key_in_the_login_keychain(self):
+        backend, ref = keystore.MacKeychainBackend(), keystore.new_key_ref()
+        self.addCleanup(backend.delete, ref)
+        for key in (_secret("sk-ant-test-"), 'odd "key" \\ $HOME ü 日本 \' x'):
+            backend.write(ref, keystore.StoredKey(key))
+            self.assertEqual(backend.read(ref).secret, key)
+        backend.delete(ref)
+        self.assertIsNone(backend.read(ref))
 
 
 class RefreshLockTest(unittest.TestCase):

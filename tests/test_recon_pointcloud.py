@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """PLY point-cloud honesty: a vertices-only PLY is detected, reported as what it is, and refused
 for mesh reconstruction with a clear reason — never silently treated as an empty surface mesh
-(oscar.refparts.identity.ply_facts + CadEngine.import_file)."""
+(freecad.Oscar.refparts.identity.ply_facts + CadEngine.import_file)."""
 
 import os
 import sys
@@ -15,7 +15,7 @@ isolation.isolate_process()
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.refparts import identity  # noqa: E402
+from freecad.Oscar.refparts import identity  # noqa: E402
 
 ASCII_MESH_PLY = b"""ply
 format ascii 1.0
@@ -66,7 +66,7 @@ class PointCloudImportTest(unittest.TestCase):
         return path
 
     def test_a_point_cloud_ply_is_refused_with_an_honest_reason(self):
-        from oscar.cad import engine
+        from freecad.Oscar.cad import engine
 
         result = engine.CadEngine().import_file(self._write(ASCII_POINTS_PLY))
         self.assertFalse(result["success"])
@@ -75,7 +75,7 @@ class PointCloudImportTest(unittest.TestCase):
         self.assertNotIn("import failed", result["error"])  # not an opaque importer traceback
 
     def test_a_surface_ply_still_imports_as_a_mesh(self):
-        from oscar.cad import engine
+        from freecad.Oscar.cad import engine
 
         path = self._write(ASCII_MESH_PLY + b"0 0 0\n0 1 0\n1 0 0\n0 0 1\n1 1 1\n"
                                              b"0 1 1\n1 0 1\n1 1 0\n" + b"3 0 1 2\n" * 12)

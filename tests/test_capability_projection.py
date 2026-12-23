@@ -17,8 +17,8 @@ isolation.isolate_process()
 
 import FreeCAD  # noqa: E402,F401
 
-from oscar import tools  # noqa: E402
-from oscar.plan import schema  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.plan import schema  # noqa: E402
 
 
 class CapabilityProjectionTest(unittest.TestCase):

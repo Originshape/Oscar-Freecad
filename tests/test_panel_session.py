@@ -1,4 +1,4 @@
-"""Tests of the panel's per-chat build state and message plumbing (oscar/panel.py, panel_session.py,
+"""Tests of the panel's per-chat build state and message plumbing (freecad/Oscar/panel.py, panel_session.py,
 panel_turn.py): what ``_send`` hands the worker (Project, typed request text, carried plan, per-round persistence),
 the persisted turn records and the restore card, the templates menu, steering with images, and the mutating-tool
 set. The signal-level behaviour (plan strip, step rows, heartbeat, artifacts strip, outcome) is in test_panel_flow.py.
@@ -21,8 +21,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtWidgets
-    from oscar import chats, panel, params
-    from oscar.panel import Block
+    from freecad.Oscar import chats, panel, params
+    from freecad.Oscar.panel import Block
     from test_panel_flow import FlowTestCase, FlowWorker, j, png
     from test_panel_logic import GOOD_SNAPSHOT, FakeWorker, PanelTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
@@ -82,7 +82,7 @@ class SendWiringTest(FlowTestCase):
         for patcher in (mock.patch.object(panel, "AgentWorker", CapturingWorker),
                         mock.patch.object(params, "active_profile",
                                           return_value=params.Profile(name="t", provider="openai_compat", model="m")),
-                        mock.patch("oscar.cad.get_engine", return_value=self.engine)):
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=self.engine)):
             patcher.start()
             self.addCleanup(patcher.stop)
         # The panel resolves the chat's profile through its own profile list (the session already says
@@ -100,7 +100,7 @@ class SendWiringTest(FlowTestCase):
             self.p._on_turn_finished(True, "ok")
 
     def test_the_worker_gets_project_request_text_ledger_and_on_round(self):
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         p = self.p
         worker = self.send("Build the box")
@@ -186,7 +186,7 @@ class SendWiringTest(FlowTestCase):
 
     def test_a_project_that_cannot_be_created_does_not_stop_the_turn(self):
         p = self.p
-        with mock.patch("oscar.project.Project.for_chat", side_effect=OSError("read-only volume")):
+        with mock.patch("freecad.Oscar.project.Project.for_chat", side_effect=OSError("read-only volume")):
             worker = self.send("Build the box")
         self.assertIsNone(worker.kw["project"])
         self.assertTrue(worker.started)
@@ -269,7 +269,7 @@ def fake_menu(chooser):
 
 class TemplatesTest(PanelTestCase):
     def test_entries_come_from_the_prompt_module(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         entries = dict(self.p._template_entries())
         self.assertEqual(len(entries), len(prompt.TEMPLATES))
@@ -277,7 +277,7 @@ class TemplatesTest(PanelTestCase):
         self.assertEqual(entries["Enclosure for a board (insert)"], prompt.TEMPLATES["enclosure_intake"])
 
     def test_menu_keeps_the_historical_entries_and_appends_the_new_ones(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         p = self.p
         menu = fake_menu(lambda m: next(a for a in m.actions() if a.text() == "Mounting bracket (insert)"))
@@ -305,7 +305,7 @@ class TemplatesTest(PanelTestCase):
 
     def test_a_missing_prompt_module_keeps_the_menu_working(self):
         p = self.p
-        with mock.patch.dict(sys.modules, {"oscar.prompt": None}):
+        with mock.patch.dict(sys.modules, {"freecad.Oscar.prompt": None}):
             self.assertEqual(p._template_entries(), [])
         with mock.patch.object(p, "_template_entries", return_value=[]), \
                 mock.patch.object(QtWidgets, "QMenu", fake_menu(lambda m: m.actions()[0])):
@@ -314,7 +314,7 @@ class TemplatesTest(PanelTestCase):
 
     def test_unknown_template_keys_get_a_readable_label(self):
         p = self.p
-        with mock.patch("oscar.prompt.TEMPLATES", {"snap_fit_lid": "Do <x>.", "blank": "  ", "bad": 5}):
+        with mock.patch("freecad.Oscar.prompt.TEMPLATES", {"snap_fit_lid": "Do <x>.", "blank": "  ", "bad": 5}):
             self.assertEqual(p._template_entries(), [("Snap fit lid (insert)", "Do <x>.")])
 
 
@@ -389,7 +389,7 @@ class SteerImagesTest(FlowTestCase):
         with mock.patch.object(panel, "AgentWorker", CapturingWorker), \
                 mock.patch.object(params, "active_profile",
                                   return_value=params.Profile(name="t", provider="openai_compat", model="m")), \
-                mock.patch("oscar.cad.get_engine", return_value=mock.Mock(begin_turn_snapshot=lambda: dict(GOOD_SNAPSHOT))):
+                mock.patch("freecad.Oscar.cad.get_engine", return_value=mock.Mock(begin_turn_snapshot=lambda: dict(GOOD_SNAPSHOT))):
             p._profiles = [params.Profile(name="t", provider="openai_compat", model="m")]
             p._send()
         self.assertEqual(p.history[-1].images, ["B64IMG"])
@@ -463,7 +463,7 @@ class RestoreCardTest(FlowTestCase):
     def test_an_interrupted_chat_says_so(self):
         p = self.p
         calls = [panel.Message(role="assistant", content="", tool_calls=[
-            __import__("oscar.providers", fromlist=["ToolCall"]).ToolCall(id="c1", name="execute_code", arguments={})])]
+            __import__("freecad.Oscar.providers", fromlist=["ToolCall"]).ToolCall(id="c1", name="execute_code", arguments={})])]
         session = self.session()
         session["history"].extend(calls)
         p._activate_session(session)
@@ -631,7 +631,7 @@ class ChatListBehaviourTest(PanelTestCase):
 
 class MutatingToolsTest(PanelTestCase):
     def test_the_set_is_derived_from_the_registry(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         names = set(tools.mutating_names())
         self.assertTrue(names)
@@ -645,7 +645,7 @@ class MutatingToolsTest(PanelTestCase):
         p = self.p
         p.worker = FlowWorker()
         p._turn_mutated = False
-        from oscar import tools
+        from freecad.Oscar import tools
 
         name = "export_model" if "export_model" in tools.mutating_names() else "execute_code"
         self.assertNotIn(name, panel._STATIC_MUTATING if name == "export_model" else ())   # registry-derived, not static
