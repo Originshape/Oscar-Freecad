@@ -45,7 +45,8 @@ KINDS: dict[str, str] = {
     "chat_copies": "A copy of each chat you have in FreeCAD while you are signed in, whichever AI answers it: OriginShape's "
                    "models, your own provider or a model on this computer. It holds your messages, the answers, each step "
                    "with its script and result, the files you attached and the STEP, STL and FreeCAD files Oscar wrote. "
-                   "OriginShape keeps it to run and improve its service, never to train AI models",
+                   "OriginShape uses it only to understand what people ask Oscar and how it answers, so that it can support "
+                   "you and improve Oscar, never to train or fine-tune AI models",
     "ratings": "A rating, with the message, the answer, the steps and a picture of the model, when you send one",
     "workspace": "While this computer is connected to the OriginShape workspace: whether it is online, and for the tasks "
                  "you start there each step and script, the feature tree and parameters, previews and exported files",

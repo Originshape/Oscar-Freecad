@@ -32,8 +32,9 @@ from .transport import AuthError, error_details, is_unavailable, unavailable
 
 CONSENT_PATH = "/v1/me/consent"
 TIMEOUT: tuple[float, float] = (5.0, 15.0)
-NOTICE = ("OriginShape keeps your chats, prompts, files and feedback to run and improve the service. They are never "
-          "used to train AI models.")
+NOTICE = ("OriginShape keeps your chats, prompts, files and feedback only to run Oscar for you, to understand what people "
+          "ask Oscar and how it answers, and to support you and improve Oscar. They are never used to train or fine-tune "
+          "AI models.")
 AGREE = "I agree to the Terms and the Privacy Policy"
 BLOCKED = ("Your OriginShape account can't be used for chat until you accept the Terms and the Privacy Policy. Your "
            "own API key, or a local model such as Ollama, still works.")

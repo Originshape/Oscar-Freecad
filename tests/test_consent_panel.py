@@ -30,8 +30,9 @@ if _IMPORT_ERROR is None:
     from freecad.Oscar import consent_gui, data_consent, params, rating_gui, records  # noqa: E402
     from freecad.Oscar.auth import consent, session  # noqa: E402
 
-NOTICE = ("OriginShape keeps your chats, prompts, files and feedback to run and improve the service. They are never "
-          "used to train AI models.")
+NOTICE = ("OriginShape keeps your chats, prompts, files and feedback only to run Oscar for you, to understand what people "
+          "ask Oscar and how it answers, and to support you and improve Oscar. They are never used to train or fine-tune "
+          "AI models.")
 
 
 class _ConsentCase(_PanelCase):

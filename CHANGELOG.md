@@ -39,7 +39,9 @@
   you click *Allow*, and without it the account works the same and OriginShape keeps no copy. While it is on and you are
   signed in, the copy now also covers chats with **your own provider or a local model**, which were never sent before: your
   messages, the answers, the steps with their scripts and results, the files you attached and the STEP, STL and FreeCAD
-  files Oscar wrote, but never your key or the provider's address. Everyone is asked, also if you allowed OriginShape before.
+  files Oscar wrote, but never your key or the provider's address. OriginShape uses the copy only to understand what people
+  ask Oscar and how it answers, so that it can support you and improve Oscar, and **never to train or fine-tune AI models**.
+  Everyone is asked, also if you allowed OriginShape before.
   ⚙ → Tools & permissions → *AI services* changes it at any time, and chats still waiting to be sent are then dropped.
 - **SECURITY.md and the README say what OriginShape keeps**: the chats, scripts and files in that copy, that files are sent as
   they are, and what is kept whatever you choose (workspace tasks, ratings, usage).

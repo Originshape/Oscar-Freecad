@@ -820,8 +820,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self.share_hint = self._hint(
             "While you are signed in, OriginShape keeps each chat you have in FreeCAD, whichever AI answers it (its own "
             "models, your provider or a local model): your messages, the answers, the steps and scripts, the files you "
-            "attached and the ones Oscar wrote. It is never used to train AI models. Off: OriginShape keeps no copy, and your "
-            "account works the same. A change counts at once, for the chats that follow.", "oscarShareChatsHint")
+            "attached and the ones Oscar wrote. It uses the copy only to understand what people ask Oscar and how it "
+            "answers, so that it can support you and improve Oscar, never to train or fine-tune AI models. Off: OriginShape "
+            "keeps no copy, and your account works the same. A change counts at once, for the chats that follow.",
+            "oscarShareChatsHint")
         layout.addWidget(self.share_hint)
         self._show_data_consents()
         return box

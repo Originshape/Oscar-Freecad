@@ -119,10 +119,10 @@ Create an account at [app.originshape.design](https://app.originshape.design), t
 **Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that question
 has a box, **Share a copy of my chats with OriginShape**. It starts ticked; nothing is sent until you click **Allow**, and
 your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each chat you have
-in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the copy to run and
-improve the service, never to train AI models. [Safety](#safety) lists what is in it. Change your mind at any time in
-**⚙ → Tools & permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are kept
-either way.
+in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the copy **only to
+understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It never uses it to
+train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in **⚙ → Tools &
+permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are kept either way.
 
 With an OriginShape account every request goes to OriginShape's server, which forwards it to the
 AI model and counts the credits it costs. A new

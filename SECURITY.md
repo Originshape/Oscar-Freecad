@@ -43,6 +43,9 @@ What Oscar can do on your machine, and how it is limited:
   - *What is not:* the provider's address and key, and pictures of the 3D view. Keys and tokens are replaced in the text by
     their shape and by value, pieces of keys in a provider's error too, and your home folder reads `~`. **The files are sent
     byte for byte**: a key or a name inside one goes with it.
+  - *What it is for:* only to understand what people ask Oscar and how it answers, so that OriginShape can support you and
+    improve Oscar; its records are also counted, to see how much Oscar is used. **It is not used to train or fine-tune AI
+    models.**
   - *Turning it off* (Settings > Tools & permissions > AI services) counts from the next request: chats still waiting to be
     sent are dropped. It does not delete what OriginShape already has.
   - *Kept whatever you choose:* tasks you start in the workspace on the website, ratings you send, and the account's usage
