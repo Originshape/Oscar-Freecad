@@ -27,8 +27,9 @@ from freecad.Oscar.auth.transport import AuthError, AuthUnavailable, TokenSet  #
 from support.fake_originshape import FakeOriginShape, default_me  # noqa: E402
 
 APP = "https://app.originshape.design"
-NOTICE = ("OriginShape keeps your chats, prompts, files and feedback to run and improve the service. They are never "
-          "used to train AI models.")
+NOTICE = ("OriginShape keeps your chats, prompts, files and feedback only to run Oscar for you, to understand what people "
+          "ask Oscar and how it answers, and to support you and improve Oscar. They are never used to train or fine-tune "
+          "AI models.")
 
 
 def me(*, accepted="2026-11-02", current="2026-11-02", status="approved", terms_url=APP + "/terms",

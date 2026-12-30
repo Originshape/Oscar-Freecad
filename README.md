@@ -116,8 +116,15 @@ Create an account at [app.originshape.design](https://app.originshape.design), t
 4. Oscar then asks you to accept OriginShape's **Terms** and **Privacy Policy** (the box is ticked; **Continue**
    accepts). Until you accept, the OriginShape account can't be used for chat; your own providers keep working.
 
-When you use an OriginShape account, OriginShape keeps your chats, prompts, files and feedback to run and improve the
-service. They are never used to train AI models. Every request goes to OriginShape's server, which forwards it to the
+**Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that question
+has a box, **Share a copy of my chats with OriginShape**. It starts ticked; nothing is sent until you click **Allow**, and
+your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each chat you have
+in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the copy **only to
+understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It never uses it to
+train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in **⚙ → Tools &
+permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are kept either way.
+
+With an OriginShape account every request goes to OriginShape's server, which forwards it to the
 AI model and counts the credits it costs. A new
 account may start on the waitlist: Oscar then shows a waitlist card instead of starting a chat turn, and you can use
 your own provider meanwhile. When the credits run out, Oscar shows a card with **Buy credits**; when that happens
@@ -171,12 +178,13 @@ OriginShape never receives it: it is not on its server or its website, so it can
 |---|---|
 | **OriginShape (your account)** | A sign-in (above). No key, no server address |
 | Anthropic (Claude), OpenAI, Google Gemini, OpenRouter, xAI (Grok), DeepSeek, Groq, Mistral, Together, Fireworks, Cerebras, Perplexity, Z.ai, Qwen | An API key from that provider |
-| **Ollama (local)** | [Ollama](https://ollama.com) running, and a model pulled, for example `ollama pull qwen2.5:7b`. No key; nothing leaves your machine |
+| **Ollama (local)** | [Ollama](https://ollama.com) running, and a model pulled, for example `ollama pull qwen2.5:7b`. No key; nothing leaves your machine, unless you are signed in to OriginShape and [share your chats](#with-an-originshape-account-no-api-key) |
 | **LM Studio (local)** | [LM Studio](https://lmstudio.ai) with its local server started. No key |
 | Custom | Any OpenAI-compatible endpoint: its base URL, model name and key |
 
 You can keep several profiles (say, your account, a cloud model and a local one) and switch between them in the panel
-header. Requests with your own provider go straight to it: they never pass through OriginShape and cost no credits.
+header. Requests with your own provider go straight to it: they never pass through OriginShape and cost no credits. (If you
+are signed in and share your chats, OriginShape gets a copy of the finished chat, not your key or the provider's address.)
 Larger models give better results; small local models work best on simple parts.
 
 ### Your AI model settings on the website
@@ -269,9 +277,14 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
   **Allow**. Your answer is kept per service; Oscar asks again if a later version sends another kind of data. Take it back
   in **⚙ → Tools & permissions → AI services**.
 - **OriginShape accounts:** the same data goes to OriginShape's server, which forwards it to the AI model. The question also
-  lists what an account adds: your sign-in, your AI model settings, a copy of your chats and files, and, if you turn it on,
-  the workspace.
-- **To keep everything on your computer** use Ollama or LM Studio with a local model. Oscar doesn't ask about a server on
+  lists what an account adds: your sign-in, your AI model settings, ratings you send and, if you turn it on, the workspace.
+- **The copy of your chats** goes to OriginShape only while **Share a copy of my chats with OriginShape** is on and you are
+  signed in, with any AI. It holds your messages, the answers, each step with its script and result, the model's name, the
+  chat's and the project's names, the files you attached, and the STEP, STL and FreeCAD files Oscar wrote (up to 50 MB each,
+  100 MB for STL). Keys and your home folder's path are taken out of the text; **the files are sent as they are**. Turning it
+  off stops it at once; it doesn't delete what OriginShape already has.
+- **To keep everything on your computer** use Ollama or LM Studio with a local model, and don't share your chats (or stay
+  signed out of OriginShape). Oscar doesn't ask about a server on
   this computer, and can't tell when such a server passes your data on; it does ask about the models Ollama runs in its
   own cloud (their names end in `cloud`).
 - **API keys** of your own providers and **your OriginShape sign-in** are kept in the system keychain (macOS Keychain,

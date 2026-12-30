@@ -2053,7 +2053,8 @@ def account_card(kind: str, *, reason: str = "", returned: bool = False,
                     "Policy.** Your own API key, or a local model such as Ollama, still works: pick its profile in the "
                     "header, or add one in ⚙ Settings." + back, [review, own_key])
         return ("**Accept OriginShape's Terms to chat with your account.** OriginShape keeps your chats, prompts, "
-                "files and feedback to run and improve the service. They are never used to train AI models." + back,
+                "files and feedback only to run Oscar for you, to understand what people ask Oscar and how it answers, and "
+                "to support you and improve Oscar. They are never used to train or fine-tune AI models." + back,
                 [review, own_key])
     return "", []
 

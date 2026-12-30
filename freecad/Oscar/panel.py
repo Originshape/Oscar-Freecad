@@ -42,7 +42,7 @@ card instead of a turn, a waitlisted account (fresh snapshot) the waitlist card,
 current Terms the consent card and prompt (``consent_gui``, which also asks once after a sign-in); everything else goes
 to the server, which decides about credits. A failed turn's ``account_problem`` (``AgentWorker``) shows the matching
 card instead of the raw provider error, and when the turn's very first request failed the typed message goes back to
-the input. A finished turn on the account is recorded on OriginShape once the Terms are accepted
+the input. While the user shares their chats, OriginShape gets a copy of each finished turn, whichever AI answered it
 (``panel_turn._record_turn``, ``freecad.Oscar.records``).
 
 Dock geometry follows the Help workbench pattern: persisted into user
@@ -1623,7 +1623,8 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
                            # what the turn's record says (panel_turn._record_turn)
                            "chat_id": str(session.get("id") or "") if session is not None else "",
                            "turn": turn_index, "started_at": started,
-                           "model": _params.account_model_alias(getattr(profile, "model", "") or "")}
+                           "model": (_params.account_model_alias(getattr(profile, "model", "") or "")
+                                     if _params.is_account_profile(profile) else getattr(profile, "model", "") or "")}
         if workspace is not None and session is not None and self._turn_sent["workspace_message"]:
             # The workspace turns this FreeCAD run holds (runtime only, never saved: a restart forgets them, as it
             # forgets the cards and the undo stack). A revert from the browser can only reach these (§14).

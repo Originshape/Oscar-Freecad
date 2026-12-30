@@ -813,6 +813,18 @@ class SettingsDialog(QtWidgets.QDialog):
         row.addWidget(self.consent_remove_btn)
         row.addStretch(1)
         layout.addLayout(row)
+        self.share_check = QtWidgets.QCheckBox("Share a copy of my chats with OriginShape")
+        self.share_check.setObjectName("oscarShareChats")
+        self.share_check.clicked.connect(self._share_clicked)
+        layout.addWidget(self.share_check)
+        self.share_hint = self._hint(
+            "While you are signed in, OriginShape keeps each chat you have in FreeCAD, whichever AI answers it (its own "
+            "models, your provider or a local model): your messages, the answers, the steps and scripts, the files you "
+            "attached and the ones Oscar wrote. It uses the copy only to understand what people ask Oscar and how it "
+            "answers, so that it can support you and improve Oscar, never to train or fine-tune AI models. Off: OriginShape "
+            "keeps no copy, and your account works the same. A change counts at once, for the chats that follow.",
+            "oscarShareChatsHint")
+        layout.addWidget(self.share_hint)
         self._show_data_consents()
         return box
 
@@ -824,6 +836,23 @@ class SettingsDialog(QtWidgets.QDialog):
         self.consent_empty.setVisible(not self._consent_rows)
         self.consent_remove_btn.setVisible(bool(self._consent_rows))
         self.consent_remove_btn.setEnabled(self.consent_list.currentRow() >= 0)
+        service = _data_consent.account_service()     # None: a server on this computer (development), nothing to choose
+        self.share_check.setVisible(service is not None)
+        self.share_hint.setVisible(service is not None)
+        self.share_check.setChecked(service is not None and _data_consent.allowed(service) and _data_consent.shares_chats())
+
+    def _share_clicked(self, on: bool) -> None:
+        """Share the chats, or stop, at once. Without a yes to OriginShape yet, turning it on asks the whole question."""
+        try:
+            if on and not _data_consent.allowed(_data_consent.account_service()):
+                _data_consent_gui.ask_account(self)
+            else:
+                _data_consent.share_chats(on)
+        except OSError as e:
+            self._save_failed(f"✗ Could not change what you share with OriginShape: {e}")
+        else:
+            self.save_label.setVisible(False)
+        self._consents_changed()
 
     def _consents_changed(self) -> None:
         """The user may just have allowed a service, or taken a yes back: show it, here and in the update check."""

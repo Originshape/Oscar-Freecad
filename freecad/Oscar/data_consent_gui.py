@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The question Oscar asks before it sends data to a remote AI service (``data_consent`` keeps the answers and enforces
 them): which service, and every kind of data that goes there. *Don't allow* is the default, and what closing the window
-means. GUI thread only."""
+means. A kind the user can leave out (``data_consent.OPTIONAL``: the copy of their chats) has a box of its own under the
+list. GUI thread only."""
 
 from typing import Any
 
@@ -9,6 +10,9 @@ from PySide import QtCore, QtWidgets
 
 from . import data_consent
 from .data_consent import Service
+
+
+OPTIONAL_TITLES = {data_consent.SHARED_CHATS: "Share a copy of my chats with OriginShape (optional)"}
 
 
 class DataConsentDialog(QtWidgets.QDialog):
@@ -40,9 +44,12 @@ class DataConsentDialog(QtWidgets.QDialog):
         grid.setContentsMargins(8, 0, 8, 0)
         grid.setVerticalSpacing(4)
         grid.setColumnStretch(1, 1)
-        for row, kind in enumerate(service.kinds):
+        def words(kind: str) -> str:
+            return ("new: " if again and kind in missing else "") + data_consent.KINDS[kind] + "."
+
+        for row, kind in enumerate(k for k in service.kinds if k not in data_consent.OPTIONAL):
             grid.addWidget(self._label("•"), row, 0, QtCore.Qt.AlignTop)
-            grid.addWidget(self._label(("new: " if again and kind in missing else "") + data_consent.KINDS[kind] + "."), row, 1)
+            grid.addWidget(self._label(words(kind)), row, 1)
         scroll = QtWidgets.QScrollArea()      # a long list still fits a small screen
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
@@ -53,6 +60,17 @@ class DataConsentDialog(QtWidgets.QDialog):
         scroll.setMinimumHeight(min(height, 420))
         scroll.setMaximumHeight(height)
         layout.addWidget(scroll, 1)
+        self._boxes: dict[str, QtWidgets.QCheckBox] = {}
+        for kind in (k for k in service.kinds if k in data_consent.OPTIONAL):
+            box = QtWidgets.QCheckBox(OPTIONAL_TITLES[kind])
+            box.setObjectName(f"oscarDataConsent_{kind}")
+            box.setChecked(data_consent.box_starts_ticked(service, kind))
+            box.setAccessibleDescription(data_consent.KINDS[kind])
+            self._boxes[kind] = box
+            layout.addWidget(box)
+            text = self._label(words(kind))
+            text.setIndent(22)      # under the box's words
+            layout.addWidget(text)
         layout.addWidget(self._label(self._closing(service, update_check)))
         bar = QtWidgets.QDialogButtonBox()
         self.allow_btn = bar.addButton("Allow", QtWidgets.QDialogButtonBox.AcceptRole)
@@ -67,6 +85,10 @@ class DataConsentDialog(QtWidgets.QDialog):
         layout.addWidget(bar)
         self.resize(width, layout.totalHeightForWidth(width))
 
+    def declined(self) -> tuple[str, ...]:
+        """The optional kinds whose box is not ticked."""
+        return tuple(kind for kind, box in self._boxes.items() if not box.isChecked())
+
     @staticmethod
     def _closing(service: Service, update_check: bool) -> str:
         back = "You can take this back at any time in Oscar's settings (⚙ → Tools & permissions)."
@@ -76,9 +98,13 @@ class DataConsentDialog(QtWidgets.QDialog):
         if service.account:
             return ("OriginShape passes your requests on to the AI model that answers them, and handles your data under its "
                     f"Terms and Privacy Policy. {back} To keep everything on this computer, use a local model such as "
-                    "Ollama.")
+                    "Ollama and leave the box above unticked.")
+        copy = ""
+        if data_consent.account_service() is not None and data_consent.shares_chats():
+            copy = (" You also chose to share a copy of your chats with OriginShape while you are signed in; the same page "
+                    "of the settings stops that.")
         return (f"The service handles this data under its own terms. {back} To keep everything on this computer, use a "
-                "local model such as Ollama.")
+                f"local model such as Ollama.{copy}")
 
     @staticmethod
     def _label(text: str) -> QtWidgets.QLabel:
@@ -94,10 +120,11 @@ def ask(parent: Any, service: Service | None) -> bool:
         return True
     if service.account and service.kinds == data_consent.ACCOUNT_KINDS and _workspace_on():   # one question, not two
         service = data_consent.account_service(data_consent.WORKSPACE_KINDS)
-    if DataConsentDialog(service, parent).exec_() != QtWidgets.QDialog.Accepted:
+    dialog = DataConsentDialog(service, parent)
+    if dialog.exec_() != QtWidgets.QDialog.Accepted:
         return False
     try:
-        data_consent.allow(service)
+        data_consent.allow(service, dialog.declined())
     except OSError as e:
         QtWidgets.QMessageBox.warning(parent, "Oscar", f"Oscar could not save your answer, so nothing is sent: {e}")
         return False

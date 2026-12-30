@@ -33,6 +33,18 @@
   the next save), and an older Oscar can still read and save the file.
 
 ### Security
+- **Sharing your chats with OriginShape is now a choice, and covers every AI you use**: since 0.2.1 OriginShape kept a copy
+  of each chat on its account, and there was no way to use the account without it. The question Oscar asks before it
+  contacts OriginShape now has a box, **Share a copy of my chats with OriginShape**. It starts ticked; nothing is sent until
+  you click *Allow*, and without it the account works the same and OriginShape keeps no copy. While it is on and you are
+  signed in, the copy now also covers chats with **your own provider or a local model**, which were never sent before: your
+  messages, the answers, the steps with their scripts and results, the files you attached and the STEP, STL and FreeCAD
+  files Oscar wrote, but never your key or the provider's address. OriginShape uses the copy only to understand what people
+  ask Oscar and how it answers, so that it can support you and improve Oscar, and **never to train or fine-tune AI models**.
+  Everyone is asked, also if you allowed OriginShape before.
+  ⚙ → Tools & permissions → *AI services* changes it at any time, and chats still waiting to be sent are then dropped.
+- **SECURITY.md and the README say what OriginShape keeps**: the chats, scripts and files in that copy, that files are sent as
+  they are, and what is kept whatever you choose (workspace tasks, ratings, usage).
 - **The MCP bridge always needs its token, and warns you first**: every request must carry the token that Oscar writes to
   a file only you can read (`oscar_bridge_token_<port>.json` in the FreeCAD user folder), and
   `OSCAR_BRIDGE_REQUIRE_TOKEN=0`, which switched that off, is gone. Starting the bridge now shows in FreeCAD what a
@@ -110,6 +122,10 @@ The first public release: 0.2.0 (released internally) with these fixes.
 
 With the OriginShape account:
 
+- **OriginShape's Terms and Privacy Policy, and a copy of your chats** (missing from these notes when 0.2.1 came out): the
+  account asks you to accept both before you chat with it. From then on OriginShape keeps each chat on the account: your
+  messages, the answers, the steps and scripts, the files you attached and the STEP, STL and FreeCAD files Oscar wrote.
+  Chats with your own provider are not sent.
 - **A dropped connection to the model is retried**: the server's "connection to the model was interrupted" (and
   Anthropic's own `api_error`) ended the turn instead of being sent again.
 - **Clearer account messages**: a long chat that needs more credits set aside than are left says so ("start a new

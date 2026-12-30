@@ -12,8 +12,9 @@
   cards go; 409 (the Terms changed meanwhile) opens the dialog again on the new version. Continue with the box
   unticked sends nothing: the card says the account can't be used for chat until the Terms are accepted, and the
   user's own providers keep working. Closing the dialog leaves the card.
-* ``ConsentDialog``: ``consent.NOTICE`` word for word, the box (ticked by default) whose "Terms" and "Privacy Policy"
-  open the account's pages, and Continue.
+* ``ConsentDialog``: ``consent.NOTICE`` word for word, what the user chose about the copy of their FreeCAD chats
+  (``sharing_note``; the choice itself is ``data_consent``'s), the box (ticked by default) whose "Terms" and "Privacy
+  Policy" open the account's pages, and Continue.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import Any
 
 from PySide import QtCore, QtWidgets
 
+from . import data_consent
 from . import params as _params
 from .auth import consent
 from .auth.transport import AuthError
@@ -228,6 +230,17 @@ class _AgreeLabel(QtWidgets.QLabel):
             self.clicked.emit()
 
 
+def sharing_note() -> str:
+    """What the user chose about the copy of their FreeCAD chats, for the Terms prompt; "" for a server on this computer."""
+    if data_consent.account_service() is None:
+        return ""
+    if data_consent.shares_chats():
+        return ("This includes the copy of your FreeCAD chats that you chose to share. You can stop sharing it in ⚙ → Tools & "
+                "permissions.")
+    return ("You chose not to share your FreeCAD chats, so OriginShape keeps no copy of them. Tasks you start in the "
+            "workspace on the website are kept there.")
+
+
 class ConsentDialog(QtWidgets.QDialog):
     """What OriginShape keeps, the box (ticked by default) and Continue."""
 
@@ -248,6 +261,13 @@ class ConsentDialog(QtWidgets.QDialog):
         notice.setTextFormat(QtCore.Qt.PlainText)
         notice.setWordWrap(True)
         layout.addWidget(notice)
+        sharing = sharing_note()
+        if sharing:
+            label = QtWidgets.QLabel(sharing)
+            label.setObjectName("oscarConsentSharing")
+            label.setTextFormat(QtCore.Qt.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
         row = QtWidgets.QHBoxLayout()
         self._box = QtWidgets.QCheckBox()
         self._box.setObjectName("oscarConsentAgree")

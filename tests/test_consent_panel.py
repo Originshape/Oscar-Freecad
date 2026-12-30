@@ -5,8 +5,9 @@ Covered: after a sign-in the prompt opens once, its box ticked, with the notice 
 stays in the chat; Continue with the box ticked accepts the current Terms and the card goes; unticked, nothing is sent
 and the account can't chat (the send shows the card and the prompt again, the text stays) while another provider can;
 a 409 opens the prompt again on the new version; a finished turn on the account is recorded once the Terms are
-accepted (the chat id, the turn index, the prompt, the model, the attached file) and a rating names it; nothing is
-recorded for another provider or a server from before the Terms. Needs FreeCAD and Qt (offscreen); the keystore runs
+accepted (the chat id, the turn index, the prompt, the model, the attached file) and a rating names it; so is one with
+another provider, without its key; nothing is recorded when the user doesn't share their chats, or for a server from
+before the Terms. Needs FreeCAD and Qt (offscreen); the keystore runs
 in memory.
 """
 
@@ -26,11 +27,12 @@ from test_account_panel import _IMPORT_ERROR, RecordingWorker, _own, _PanelCase 
 if _IMPORT_ERROR is None:
     from PySide import QtWidgets  # noqa: E402
 
-    from freecad.Oscar import consent_gui, params, rating_gui, records  # noqa: E402
+    from freecad.Oscar import consent_gui, data_consent, params, rating_gui, records  # noqa: E402
     from freecad.Oscar.auth import consent, session  # noqa: E402
 
-NOTICE = ("OriginShape keeps your chats, prompts, files and feedback to run and improve the service. They are never "
-          "used to train AI models.")
+NOTICE = ("OriginShape keeps your chats, prompts, files and feedback only to run Oscar for you, to understand what people "
+          "ask Oscar and how it answers, and to support you and improve Oscar. They are never used to train or fine-tune "
+          "AI models.")
 
 
 class _ConsentCase(_PanelCase):
@@ -180,15 +182,55 @@ class RecordTest(_ConsentCase):
         context = rating_gui._context(p)
         self.assertEqual((context["chat_id"], context["turn"]), (chat, 1))
 
-    def test_nothing_is_recorded_for_another_provider_or_an_old_server(self):
+    def test_a_turn_with_your_own_provider_is_recorded_too_without_its_key(self):
         self.fake.set_consent()
-        self.use([_own(), params.account_profile()])
+        key = "sk-proj-Zq81LmX0pTvB73nCdEfGh4f2a"
+        self.use([_own(api_key=key, model="oscar-default"), params.account_profile()])
         p = self.signed_in_panel()
         p.input.setPlainText("make a cube")
         p._send()
-        self.finish(p)
-        self.assertTrue(self.recorder.wait_idle(5.0))
-        self.assertEqual(self.fake.counts["chat_turn"], 0)
+        chat = p._current_session()["id"]
+        self.finish(p, "Made a **20-mm** cube.")
+        self.assertTrue(self.recorder.wait_idle(15.0))
+        body = self.fake.chat_turns[(chat, 0)]
+        self.assertEqual((body["prompt"], body["reply"], body["ok"]), ("make a cube", "Made a **20-mm** cube.", True))
+        self.assertEqual(body["model"], "oscar-default")     # the provider's name for it, not an alias of the account's
+        self.assertNotIn("llm.example.test", str(body))
+        p.input.setPlainText("again")
+        p._send()
+        p._on_turn_outcome("error", "")
+        p._on_turn_finished(False, f"Provider error: HTTP 401: Incorrect API key provided: sk-proj-****4f2a {key}")
+        self.assertTrue(self.recorder.wait_idle(15.0))
+        reply = self.fake.chat_turns[(chat, 1)]["reply"]
+        self.assertIn("HTTP 401", reply)
+        self.assertNotIn("4f2a", reply)
+
+    def test_nothing_is_recorded_when_the_user_does_not_share_their_chats(self):
+        self.fake.set_consent()
+        for profiles in ([params.account_profile()], [_own()]):
+            with self.subTest(profiles[0].name), mock.patch.object(data_consent, "shares_chats", lambda url="": False):
+                self.use(profiles)
+                p = self.signed_in_panel()
+                p.input.setPlainText("make a cube")
+                p._send()
+                self.finish(p)
+                self.assertEqual(len(RecordingWorker.instances), 1)     # the chat itself works
+                RecordingWorker.instances.clear()
+                self.assertTrue(self.recorder.wait_idle(5.0))
+                self.assertEqual((self.fake.counts["chat_turn"], self.fake.counts["chat_file"]), (0, 0))
+
+    def test_the_terms_say_what_was_chosen_about_the_chats(self):
+        service = data_consent.Service("https://app.example.test", "OriginShape", data_consent.ACCOUNT_KINDS, account=True)
+        with mock.patch.object(data_consent, "account_service", lambda *_a, **_k: service):
+            for shares, words in ((True, "you chose to share"), (False, "keeps no copy")):
+                with mock.patch.object(data_consent, "shares_chats", lambda url="", s=shares: s):
+                    self.assertIn(words, consent_gui.sharing_note())
+        self.assertEqual(consent_gui.sharing_note(), "")         # a server on this computer
+
+    def test_nothing_is_recorded_for_an_old_server(self):
+        self.fake.set_consent()
+        self.use([params.account_profile()])
+        p = self.signed_in_panel()
         del self.fake.me["consent"], self.fake.me["legal"]        # a server from before the Terms
         self.use([params.account_profile()])
         p._reload_profiles()

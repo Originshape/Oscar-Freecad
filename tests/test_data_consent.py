@@ -23,7 +23,8 @@ try:
     from freecad.Oscar import (connect, connect_gui, data_consent, data_consent_gui, params, profile_gate,  # noqa: E402
                                provider_check, provider_probe, providers, settings_sync, settings_ui, updates)
     from freecad.Oscar.auth import session, transport  # noqa: E402
-    from freecad.Oscar.data_consent import ACCOUNT_KINDS, KINDS, PROVIDER_KINDS, UPDATE_KINDS, WORKSPACE_KINDS, Service  # noqa: E402
+    from freecad.Oscar.data_consent import (ACCOUNT_KINDS, KINDS, PROVIDER_KINDS, SHARED_CHATS, UPDATE_KINDS,  # noqa: E402
+                                            WORKSPACE_KINDS, Service)
     from freecad.Oscar.params import Profile  # noqa: E402
     from test_account_panel import RecordingWorker, _own, _PanelCase  # noqa: E402
     from test_account_ui import _DialogCase  # noqa: E402
@@ -125,14 +126,47 @@ class AnswerTest(_Asking, unittest.TestCase):
         data_consent.allow(self.service)
         self.assertTrue(data_consent.allowed(self.service))
         self.assertFalse(data_consent.allowed(Service("https://api.other.com", "x", PROVIDER_KINDS)))
-        more = Service(self.service.key, self.service.name, (*PROVIDER_KINDS, "records"))
-        self.assertEqual(data_consent.missing(more), ("records",))
+        more = Service(self.service.key, self.service.name, (*PROVIDER_KINDS, "ratings"))
+        self.assertEqual(data_consent.missing(more), ("ratings",))
         self.assertFalse(data_consent.allowed(more))
 
     def test_a_smaller_yes_later_does_not_shrink_an_earlier_one(self):
         data_consent.allow(self.service)
         data_consent.allow(Service(self.service.key, self.service.name, ("version",)))
         self.assertTrue(data_consent.allowed(self.service))
+
+    def test_a_no_to_sharing_the_chats_is_a_yes_to_the_rest(self):
+        service = data_consent.account_service()
+        self.assertFalse(data_consent.shares_chats())            # no answer is no
+        data_consent.allow(service, (SHARED_CHATS,))
+        self.assertTrue(data_consent.allowed(service))
+        self.assertFalse(data_consent.shares_chats())
+        data_consent.require_account()                           # requests to the account go through
+        self.assertIn("without a copy of your chats", data_consent.granted()[0]["label"])
+        data_consent.allow(data_consent.account_service(UPDATE_KINDS))      # another yes keeps the no
+        self.assertFalse(data_consent.shares_chats())
+        self.assertEqual(data_consent.missing(service), ())
+        data_consent.share_chats(True)                           # changed in the settings, both ways
+        self.assertTrue(data_consent.shares_chats())
+        data_consent.share_chats(False)
+        self.assertFalse(data_consent.shares_chats())
+        self.assertTrue(data_consent.allowed(service))
+
+    def test_only_an_optional_kind_can_be_declined(self):
+        service = data_consent.account_service()
+        data_consent.allow(service, ("messages", SHARED_CHATS))
+        self.assertIn("messages", params.get_data_consents()[service.key]["kinds"])
+        state = {"data_consents": {service.key: {"kinds": [k for k in ACCOUNT_KINDS if k != "messages"],
+                                                 "declined": ["messages"]}}}
+        with mock.patch.object(params, "_read_state", return_value=state):
+            self.assertEqual(data_consent.missing(service), ("messages",))
+
+    def test_a_yes_from_before_the_choice_does_not_share_the_chats(self):
+        service = data_consent.account_service()
+        before = (*(k for k in ACCOUNT_KINDS if k != SHARED_CHATS), "records")
+        params.add_data_consent(service.key, service.name, before)
+        self.assertFalse(data_consent.shares_chats())
+        self.assertEqual(data_consent.missing(service), (SHARED_CHATS,))         # asked again, about this only
 
     def test_taking_it_back(self):
         data_consent.allow(self.service)
@@ -255,6 +289,33 @@ class QuestionTest(_Asking, unittest.TestCase):
                 self.assertIn(KINDS[kind], text)
             self.assertNotIn("new: ", text)
             self.assertIn("take this back", text)
+
+    def share_box(self, dialog):
+        return dialog.findChild(QtWidgets.QCheckBox, f"oscarDataConsent_{SHARED_CHATS}")
+
+    def test_the_question_about_originshape_has_a_box_for_the_chats(self):
+        self.assertIsNone(self.share_box(self.dialog(data_consent.service_for(_profile()))))
+        self.assertIsNone(self.share_box(self.dialog(data_consent.account_service(UPDATE_KINDS))))
+        box = self.share_box(self.dialog(data_consent.account_service()))
+        self.assertTrue(box.isChecked())                         # ticked to start ...
+        self.assertFalse(data_consent.shares_chats())            # ... which shares nothing before Allow
+        self.assertFalse(data_consent_gui.ask_account(None))     # Don't allow, the box still ticked
+        self.assertFalse(data_consent.shares_chats())
+
+    def test_the_box_decides_and_a_no_is_remembered(self):
+        for ticked in (False, True):
+            with self.subTest(ticked=ticked):
+                data_consent.withdraw(data_consent.account_service().key)
+
+                def click(dialog, ticked=ticked):
+                    self.share_box(dialog).setChecked(ticked)
+                    return QtWidgets.QDialog.Accepted
+
+                with mock.patch.object(data_consent_gui.DataConsentDialog, "exec_", click):
+                    self.assertTrue(data_consent_gui.ask_account(None))
+                self.assertEqual(data_consent.shares_chats(), ticked)
+                # Asked again later, about something else: the box is as the user left it.
+                self.assertEqual(self.share_box(self.dialog(data_consent.account_service(WORKSPACE_KINDS))).isChecked(), ticked)
 
     def test_the_answer_is_no_unless_the_user_clicks_allow(self):
         dialog = self.dialog(data_consent.service_for(_profile()))
@@ -466,6 +527,29 @@ class SettingsTest(_Asking, _DialogCase):
         self.assertFalse(d.update_check.isChecked())
         self.assertTrue(d._may_sign_in())
         self.assertTrue(d.update_check.isChecked())
+
+    def test_sharing_the_chats_is_switched_in_the_settings(self):
+        self.start_asking(answer=False)
+        d = self.dialog([_own()])
+        self.assertFalse(d.share_check.isChecked())
+        d.share_check.click()                                   # OriginShape isn't allowed yet: the whole question, a no
+        self.assertEqual((len(self.asked), d.share_check.isChecked()), (1, False))
+        self.assertFalse(data_consent.shares_chats())
+        self.answer = True
+        d.share_check.click()
+        self.assertEqual((len(self.asked), d.share_check.isChecked()), (2, True))
+        self.assertTrue(data_consent.shares_chats())
+        d.share_check.click()                                   # off, at once, without Save; the account stays allowed
+        self.assertFalse(data_consent.shares_chats())
+        self.assertTrue(data_consent.allowed(data_consent.account_service()))
+        self.assertIn("without a copy of your chats", d.consent_list.item(0).text())
+        d.share_check.click()                                   # and on again, without a question
+        self.assertTrue(data_consent.shares_chats())
+        self.assertEqual(len(self.asked), 2)
+        with mock.patch.object(params, "add_data_consent", side_effect=PermissionError(13, "busy")):
+            d.share_check.click()
+        self.assertTrue(d.share_check.isChecked())              # not saved: still shown as it is
+        self.assertIn("Could not change what you share", d.save_label.text())
 
     def test_taking_a_yes_back(self):
         self.start_asking(answer=True)

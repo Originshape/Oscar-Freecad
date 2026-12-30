@@ -18,9 +18,9 @@ additive ones feed a ``panel_render.TurnView`` and the widgets built here:
   matching ``ACCOUNT`` card replaces the raw "Provider error: ..." line (``panel_render.account_problem_card``), and
   when the turn's very first request failed the message goes back into the input (``_give_back_turn``).
 
-When the turn has ended (answered, failed or stopped; not when its message went back to the input) and it ran on the
-OriginShape account, ``_record_turn`` hands it to ``freecad.Oscar.records`` (``records.applies``: only once the account
-accepted the current Terms, never for another provider or a workspace turn).
+When the turn has ended (answered, failed or stopped; not when its message went back to the input), ``_record_turn``
+hands it to ``freecad.Oscar.records``, whichever AI answered it (``records.applies``: only while the user shares their
+chats and is signed in to an account that accepted the current Terms, never for a workspace turn).
 
 Thumbnails: each snapshot PNG is decoded once into ``self._thumbs`` and served to the log document by URL
 (``panel_blocks.LogBrowser``); the registration is repeated after every ``setHtml``.
@@ -998,19 +998,20 @@ class TurnMixin:
 
     def _record_turn(self, sent: dict | None, ok: bool, text: str, outcome: str, card: Block | None,
                      steered: list[str]) -> None:
-        """Hand the finished turn to ``freecad.Oscar.records`` (sent on its own thread) when it ran on the OriginShape account
-        and the account accepted the current Terms (``records.applies``): the prompt as typed (and what was typed to
+        """Hand the finished turn to ``freecad.Oscar.records`` (sent on its own thread) when the user shares their chats with
+        OriginShape and is signed in, whichever AI answered (``records.applies``): the prompt as typed (and what was typed to
         steer it), the reply, the steps, the files attached to the message and those the turn wrote in the project
         folder. Never raises: a record is never a reason for the chat to fail."""
         if not sent:
             return
         try:
-            from . import records
+            from . import params, records
 
             state = self._account_state()
-            if not records.applies(account_profile=bool(sent.get("account")), workspace=bool(sent.get("workspace")),
-                                   state=state):
+            if not records.applies(workspace=bool(sent.get("workspace")), state=state):
                 return
+            if not ok and outcome != "stopped":   # a provider's error, which can quote pieces of its key
+                text = records.error_text(text, [p.api_key for p in params.load_profiles()])
             session = self._turn_chat()
             project = self._project_of(session)
             root = str(getattr(project, "root", "") or "")
@@ -1025,7 +1026,7 @@ class TurnMixin:
                 stopped=outcome == "stopped", started_at=started, finished_at=time.time(),
                 attachments=list(sent.get("pending") or []),
                 outputs=records.output_files(root, started) if root else [])
-            records.record_turn(record, account_profile=True, workspace=False, state=state)
+            records.record_turn(record, workspace=False, state=state)
         except Exception as e:  # noqa: BLE001
             self._log_panel_error("record_turn", e)
 

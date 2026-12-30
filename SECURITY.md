@@ -24,15 +24,36 @@ What Oscar can do on your machine, and how it is limited:
   your documents; pictures of the 3D view that Oscar takes by itself; the files you attach; file names and paths; scripts,
   their output and error messages; what it read on the web; and the API key for that service. With an OriginShape account it
   goes to OriginShape's server, which forwards it to the AI model, and the question adds the sign-in and this computer's
-  name, versions and operating system, your AI model settings (never a key), a copy of each chat and its files, and
-  ratings; connecting to the workspace is asked about separately. *Don't allow* is the default. The answer is kept per
+  name, versions and operating system, your AI model settings (never a key) and ratings, and has a box for the copy of
+  your chats (next point); connecting to the workspace is asked about separately. *Don't allow* is the default. The answer is kept per
   address (scheme, host and port) in `oscar_settings.json`, and Oscar asks again when the address or the kinds of data
   change. The check sits in front of the requests themselves (chat, Test connection, model lists, metadata, sign-in,
   account, sync, workspace, update check), so a request nobody asked about is refused, not sent. Settings > Tools &
   permissions > AI services takes an answer back; a turn that is already running finishes first, and signing out still
   tells the server to end the sign-in.
+- **OriginShape keeps a copy of your FreeCAD chats only if you share them.** The box *Share a copy of my chats with
+  OriginShape* in that question starts ticked, but nothing is sent before *Allow*, and the account works without it. While
+  it is on and you are signed in to an account that accepted the current Terms, each finished turn typed in FreeCAD is sent
+  to OriginShape's server and stored there, **whichever AI answered it: OriginShape's models, your own provider or a model on
+  this computer**.
+  - *What is sent:* your message, the answer, every step (the tool, its title, whether it worked, its result or error, the
+    whole script if it ran one), the model's name, the chat's and the project folder's names, the start and end times and
+    Oscar's version; the files you attached; and the STEP, STL and FreeCAD files written in the project folder during the
+    turn (each file once, up to 50 MB, 100 MB for STL).
+  - *What is not:* the provider's address and key, and pictures of the 3D view. Keys and tokens are replaced in the text by
+    their shape and by value, pieces of keys in a provider's error too, and your home folder reads `~`. **The files are sent
+    byte for byte**: a key or a name inside one goes with it.
+  - *What it is for:* only to understand what people ask Oscar and how it answers, so that OriginShape can support you and
+    improve Oscar; its records are also counted, to see how much Oscar is used. **It is not used to train or fine-tune AI
+    models.**
+  - *Turning it off* (Settings > Tools & permissions > AI services) counts from the next request: chats still waiting to be
+    sent are dropped. It does not delete what OriginShape already has.
+  - *Kept whatever you choose:* tasks you start in the workspace on the website, ratings you send, and the account's usage
+    (model, token counts, credits, times; no text).
+- **Oscar's own log** (`agent.log`) stays on this computer.
 - **A server on this computer** (`localhost`, `127.0.0.0/8`, `::1`) needs no answer: with Ollama, LM Studio or another local
-  model everything stays on your machine. Oscar can't tell when a local server passes data on, except for the models
+  model everything stays on your machine, except the copy of your chats if you are signed in and share it (above). Oscar
+  can't tell when a local server passes data on, except for the models
   Ollama runs in its cloud (tags ending in `cloud`), which it asks about.
 - **The update check** asks the OriginShape server for the latest Oscar version number (`GET /v1/plugin`, nothing about you
   is sent) once a day, only after you allowed Oscar to contact that server; Settings > Tools & permissions > Updates, or
