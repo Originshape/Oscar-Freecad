@@ -163,6 +163,10 @@ FreeCAD was last restarted can only be undone here (Edit > Undo, or reopen the f
 3. Paste your **API key** (not needed for local models).
 4. Click **Test connection** to check it, then **Save**.
 
+**Your key stays on this computer.** Oscar keeps it in the system keychain and sends it only to the provider you chose.
+OriginShape never receives it: it is not on its server or its website, so it can't leak from there.
+[Safety](#safety) says where Oscar keeps it when there is no keychain.
+
 | Provider | What you need |
 |---|---|
 | **OriginShape (your account)** | A sign-in (above). No key, no server address |
@@ -181,7 +185,7 @@ Signed in with OriginShape (**Sign in with OriginShape** or **Sign in with a cod
 keeps its AI model settings in step with your account: whether you use your OriginShape account or your own provider,
 your profiles (name, provider, base URL, model, reasoning, **Advanced overrides**) and the one in use. Change them
 in FreeCAD or on the website (**Settings → AI model** on app.originshape.design) and the other side follows.
-**Your API keys never leave this computer**: the website only learns whether FreeCAD holds a key for a profile, so
+**OriginShape never receives your API keys**: the website only learns whether FreeCAD holds a key for a profile, so
 keys are added and changed here, in **⚙ → AI model**.
 
 - **When:** when the Oscar panel opens, after you sign in, when you open **⚙**, after **Save** there (and when you pick a
