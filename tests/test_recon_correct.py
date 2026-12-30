@@ -15,7 +15,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.recon.reconstruct import corrections_from_regions  # noqa: E402
+from freecad.Oscar.recon.reconstruct import corrections_from_regions  # noqa: E402
 
 
 def region(op, fitted, constructed, conf="HIGH", dtype="DIMENSION_ERROR"):

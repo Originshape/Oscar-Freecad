@@ -21,11 +21,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 
 import project_support as S  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_export as X  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar import project_replay as R  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_export as X  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar import project_replay as R  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 def unique(prefix: str) -> str:
@@ -458,7 +458,7 @@ class ParamsMirrorTest(RealDocTestCase):
 
     def test_the_mirror_rows_are_exactly_the_rows_of_cad_health_read_param_table(self):
         """The sheet reader exists once (cad.health): the Project mirrors its rows verbatim."""
-        from oscar.cad import health
+        from freecad.Oscar.cad import health
 
         doc = self.new_model()
         canonical = health.read_param_table(doc)
@@ -551,7 +551,7 @@ class BlankFrameTest(unittest.TestCase):
 
 
 class CaptureSnapshotTest(unittest.TestCase):
-    """``capture_snapshot`` in a simulated GUI session (a fake FreeCADGui and a fake ``oscar.cad.views``)."""
+    """``capture_snapshot`` in a simulated GUI session (a fake FreeCADGui and a fake ``freecad.Oscar.cad.views``)."""
 
     def setUp(self):
         import types
@@ -562,12 +562,12 @@ class CaptureSnapshotTest(unittest.TestCase):
         self.fit_calls = []
         self.fake_gui = types.ModuleType("FreeCADGui")
         self.fake_gui.updateGui = lambda: self.calls.append("updateGui")
-        self.views = types.ModuleType("oscar.cad.views")
+        self.views = types.ModuleType("freecad.Oscar.cad.views")
         self.views.fit_view = lambda: self.fit_calls.append(1)
-        import oscar.cad as cad_pkg
+        import freecad.Oscar.cad as cad_pkg
 
         patches = [mock.patch.object(App, "GuiUp", True, create=True),
-                   mock.patch.dict(sys.modules, {"FreeCADGui": self.fake_gui, "oscar.cad.views": self.views}),
+                   mock.patch.dict(sys.modules, {"FreeCADGui": self.fake_gui, "freecad.Oscar.cad.views": self.views}),
                    mock.patch.object(cad_pkg, "views", self.views, create=True)]
         for patch in patches:
             patch.start()
@@ -788,7 +788,7 @@ class ReplayEqualityTest(RealDocTestCase):
               "doc.recompute()\nprint('made', cut.Shape.Volume)\n")
 
     def build(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         name = unique("T3R")
         ctx = ToolContext(project=self.proj, turn_id="T20261001-000001-0a1b")
@@ -885,7 +885,7 @@ class ReplayEqualityTest(RealDocTestCase):
 
     def test_a_tool_only_replay_next_to_the_open_original_uses_a_sibling_document(self):
         name = unique("T3K")
-        from oscar import tools
+        from freecad.Oscar import tools
 
         ctx = ToolContext(project=self.proj, turn_id="T20261001-000001-0a1b")
         with use_context(ctx):

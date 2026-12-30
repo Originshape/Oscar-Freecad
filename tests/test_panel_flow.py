@@ -1,4 +1,4 @@
-"""Tests of the panel's wiring of the structured build flow (oscar/panel*.py), driven by hand-written
+"""Tests of the panel's wiring of the structured build flow (freecad/Oscar/panel*.py), driven by hand-written
 payloads that follow.10 exactly.
 
 A real ``OscarPanel`` on an offscreen QApplication (nothing is shown to the user); the worker is a small fake that
@@ -37,9 +37,9 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtGui, QtWidgets
-    from oscar import panel, panel_anchors
-    from oscar.panel import Block, Step
-    from oscar.panel_render import thumb_url
+    from freecad.Oscar import panel, panel_anchors
+    from freecad.Oscar.panel import Block, Step
+    from freecad.Oscar.panel_render import thumb_url
     from test_panel_logic import GOOD_SNAPSHOT, FakeWorker, PanelTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
@@ -539,14 +539,14 @@ class ThumbnailTest(FlowTestCase):
         self.open_log()                                     # the Logs page follows the journal (a mock project here)
         # the timeline resolves the record's relative snapshot against the project root — the path the
         # Logs page feeds refresh_from -> build_timeline(snapshot_dir=project.root)
-        from oscar.panel_activity import build_timeline
+        from freecad.Oscar.panel_activity import build_timeline
         entries = build_timeline([{"call_id": self.card().steps[0].call_id, "tool": "execute_code", "ok": True,
                                    "snapshot": "snapshots/001_a.png"}], snapshot_dir=root)
         self.assertEqual(os.path.normpath(entries[0]["snapshot_path"]),
                          os.path.normpath(os.path.join(root, "snapshots", "001_a.png")))
 
     def test_cache_is_bounded_and_remembers_failures(self):
-        from oscar.panel_blocks import ThumbCache
+        from freecad.Oscar.panel_blocks import ThumbCache
 
         cache = ThumbCache(limit=3)
         for i in range(5):
@@ -576,7 +576,7 @@ class ThumbnailTest(FlowTestCase):
             card.steps.append(step)
         p._render()
         self.assertEqual(len(p._thumbs.keys()), 0)            # step snapshots never enter the panel cache
-        from oscar.panel_timeline import TimelineTab          # their home since the redesign
+        from freecad.Oscar.panel_timeline import TimelineTab          # their home since the redesign
         tab = TimelineTab()
         self.addCleanup(tab.deleteLater)
         tab.load_entries([{"op": "execute_code", "explanation": "s", "snapshot": path,
@@ -802,7 +802,7 @@ class ArtifactsStripTest(FlowTestCase):
         engine.import_file.return_value = {"success": True, "document_name": "model"}
         fake_app = mock.MagicMock()
         fake_app.listDocuments.return_value = {}
-        with mock.patch("oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app), \
+        with mock.patch("freecad.Oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app), \
                 mock.patch.object(QtGui.QDesktopServices, "openUrl") as opener, mock.patch.object(p, "_fit_view_after_turn"):
             p._on_anchor_text("oscar://artifact/open-doc")
             p._on_anchor_text("oscar://artifact/open-doc/docs%2FOther.FCStd")
@@ -822,7 +822,7 @@ class ArtifactsStripTest(FlowTestCase):
         fake_app.listDocuments.return_value = {"PiCase": doc}
         fake_gui = mock.MagicMock()
         engine = mock.Mock()
-        with mock.patch("oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app), \
+        with mock.patch("freecad.Oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app), \
                 mock.patch.object(panel_anchors, "Gui", fake_gui):
             p._on_anchor_text("oscar://artifact/open-doc")
         engine.import_file.assert_not_called()
@@ -837,7 +837,7 @@ class ArtifactsStripTest(FlowTestCase):
         engine.import_file.return_value = {"success": False, "error": "corrupt file"}
         fake_app = mock.MagicMock()
         fake_app.listDocuments.return_value = {}
-        with mock.patch("oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app):
+        with mock.patch("freecad.Oscar.cad.get_engine", return_value=engine), mock.patch.object(panel_anchors, "App", fake_app):
             p._on_anchor_text("oscar://artifact/open-doc")
         self.assertIn("open failed: corrupt file", p.log.toPlainText())
 
@@ -996,7 +996,7 @@ class OutcomeTest(FlowTestCase):
         self.assertEqual([b.text for b in p.blocks if b.kind == Block.ERROR][-1], "Stopped.")
 
     def test_capped_offers_continue_which_sends_the_exact_resume_prompt(self):
-        from oscar import flow
+        from freecad.Oscar import flow
 
         p = self.p
         self.finish("capped", "Wrapped up.\n\n(Stopped after 30 tool rounds.)", summary=BUILD_SUMMARY)
@@ -1057,7 +1057,7 @@ class OutcomeTest(FlowTestCase):
 
 class LedgerCarryTest(FlowTestCase):
     def test_a_work_turn_carries_the_workers_live_ledger(self):
-        from oscar import flow
+        from freecad.Oscar import flow
 
         p = self.p
         live = flow.Ledger.from_request("Build a housing for a Raspberry Pi 4 with vents")
@@ -1066,7 +1066,7 @@ class LedgerCarryTest(FlowTestCase):
         self.assertEqual(p._current_session()["ledger"], live.to_dict())
 
     def test_a_question_turn_keeps_the_previous_plan(self):
-        from oscar import flow
+        from freecad.Oscar import flow
 
         p = self.p
         previous = ledger()
@@ -1089,7 +1089,7 @@ class LedgerCarryTest(FlowTestCase):
         self.assertIs(p._current_session()["ledger"], previous)
 
     def test_a_work_turn_with_no_steps_replaces_the_old_plan(self):
-        from oscar import flow
+        from freecad.Oscar import flow
 
         p = self.p
         p._current_session()["ledger"] = ledger()

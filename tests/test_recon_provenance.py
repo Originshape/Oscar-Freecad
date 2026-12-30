@@ -1,4 +1,4 @@
-"""K3: ``oscar.recon.provenance`` — the four-category ledger (original / modified /
+"""K3: ``freecad.Oscar.recon.provenance`` — the four-category ledger (original / modified /
 synthetic / removed), coordinate-keyed so renumbering cannot hide a change, verified
 against the mesh (UNCERTAIN when the mapping degrades), consumed by ``recognize.survey``
 (evidence tags + synthetic-dimension flags) and persisted as the project's
@@ -24,7 +24,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import meshops, provenance, recognize  # noqa: E402
+from freecad.Oscar.recon import meshops, provenance, recognize  # noqa: E402
 
 
 def box_mesh(size=20.0, tess=2.0):
@@ -180,7 +180,7 @@ class VerificationTest(unittest.TestCase):
 
 class AnalysisFileTest(unittest.TestCase):
     def test_project_write_analysis_persists_the_payload(self):
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         root = os.path.join(tempfile.mkdtemp(prefix="k3proj_"), "proj")
         proj = Project(root, create=True)
@@ -194,7 +194,7 @@ class AnalysisFileTest(unittest.TestCase):
         self.assertEqual(back["diagnostics"]["closed"], True)
 
     def test_analysis_payload_covers_identity_quality_and_provenance(self):
-        from oscar.tools_recon import _analysis_payload
+        from freecad.Oscar.tools_recon import _analysis_payload
 
         doc = App.newDocument("k3payload")
         self.addCleanup(App.closeDocument, "k3payload")
@@ -203,7 +203,7 @@ class AnalysisFileTest(unittest.TestCase):
         if "OscarImportSha256" not in obj.PropertiesList:
             obj.addProperty("App::PropertyString", "OscarImportSha256", "Oscar", "src")
         obj.OscarImportSha256 = "abc123"
-        from oscar.recon import quality as _q
+        from freecad.Oscar.recon import quality as _q
         survey = recognize.survey(obj.Mesh, quality=_q.estimate_tolerances(obj.Mesh))
         payload = _analysis_payload("analyse", obj, "k3payload", meshops.diagnose(obj.Mesh),
                                     survey, None, None)
@@ -387,7 +387,7 @@ class H3CollisionTest(unittest.TestCase):
 class H4IntegrityTest(unittest.TestCase):
     """The analysis evidence file stays trustworthy."""
     def _project(self):
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         return Project(os.path.join(tempfile.mkdtemp(prefix="h4_"), "proj"), create=True)
 
@@ -400,7 +400,7 @@ class H4IntegrityTest(unittest.TestCase):
             self.assertEqual(json.load(fh)["v"], 2)
 
     def test_mesh_digest_makes_stale_evidence_detectable(self):
-        from oscar.tools_recon import _analysis_payload
+        from freecad.Oscar.tools_recon import _analysis_payload
 
         doc = App.newDocument("h4")
         self.addCleanup(App.closeDocument, "h4")
@@ -415,7 +415,7 @@ class H4IntegrityTest(unittest.TestCase):
                             "a consumer can detect the file no longer describes this mesh")
 
     def test_failed_write_returns_none_and_does_not_raise(self):
-        import oscar.project as project_mod
+        import freecad.Oscar.project as project_mod
 
         proj = self._project()
         with mock.patch.object(project_mod, "_atomic_write_json",
@@ -470,7 +470,7 @@ class H5ScenariosTest(unittest.TestCase):
                         "partly-synthetic regions must read as mixed")
 
     def test_uncertain_provenance_demotes_the_outcome(self):
-        from oscar.recon import meshops as mo, reconstruct as rc
+        from freecad.Oscar.recon import meshops as mo, reconstruct as rc
 
         mesh = self._bracket()
         real_diag = mo.diagnose(mesh)                  # captured BEFORE the diagnose patch
@@ -501,7 +501,7 @@ class H5ScenariosTest(unittest.TestCase):
 
 class H6RenderTest(unittest.TestCase):
     def test_plain_language_lines(self):
-        from oscar.tools_recon import _provenance_line
+        from freecad.Oscar.tools_recon import _provenance_line
 
         self.assertIn("all original", _provenance_line(None, None, 10))
         led = provenance.new_ledger()

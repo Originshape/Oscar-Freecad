@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pure decision-request logic: question/wizard validation, the pending-request registry and the
-answer protocol (oscar.askuser). No FreeCAD, no Qt — the thread handshake is exercised for real."""
+answer protocol (freecad.Oscar.askuser). No FreeCAD, no Qt — the thread handshake is exercised for real."""
 
 import os
 import sys
@@ -15,7 +15,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # every suite member isolates itself before importing oscar
 
-from oscar import askuser  # noqa: E402
+from freecad.Oscar import askuser  # noqa: E402
 
 
 QUESTION = {

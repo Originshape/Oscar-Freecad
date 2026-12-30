@@ -1,4 +1,4 @@
-"""Tests for oscar.kit.spec / oscar.kit.materials (pure: no FreeCAD needed).
+"""Tests for freecad.Oscar.kit.spec / freecad.Oscar.kit.materials (pure: no FreeCAD needed).
 
 Covers: the default JSON, merge / from_dict coercion, EVERY row of the validation table,
 the stage hashes ("an edit changes exactly the stages of its row"), the derived Pi 4 numbers, connector openings, hook
@@ -21,11 +21,11 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import materials, spec  # noqa: E402
+from freecad.Oscar.kit import materials, spec  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _FIX = os.path.join(_HERE, "fixtures", "enclosure")
-_KIT = os.path.join(_HERE, "..", "oscar", "kit")
+_KIT = os.path.join(_HERE, "..", "freecad", "Oscar", "kit")
 
 
 def _load(name: str) -> dict:
@@ -149,7 +149,7 @@ class PurityTest(unittest.TestCase):
                 self.assertFalse(set(names) & banned, f"{fname} imports {names} at module level")
 
     def test_kit_package_is_lazy(self):
-        import oscar.kit as kit
+        import freecad.Oscar.kit as kit
         self.assertIs(kit.spec, spec)
         self.assertIs(kit.materials, materials)
         with self.assertRaises(AttributeError):

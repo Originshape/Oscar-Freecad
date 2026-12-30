@@ -32,9 +32,9 @@ import Mesh  # noqa: E402
 import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
-from oscar.recon import lofting  # noqa: E402
-from oscar.recon import section as section_mod  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import lofting  # noqa: E402
+from freecad.Oscar.recon import section as section_mod  # noqa: E402
 
 V = App.Vector
 

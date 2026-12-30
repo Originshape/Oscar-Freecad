@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The §16 ↔ ask_user bridge: question cards, structured answers, and the units decision
-round-trip with reuse (oscar.recon.askwire). Pure python — the ``ask`` seam is a lambda."""
+round-trip with reuse (freecad.Oscar.recon.askwire). Pure python — the ``ask`` seam is a lambda."""
 
 import os
 import sys
@@ -12,9 +12,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import askuser  # noqa: E402
-from oscar.recon import askwire  # noqa: E402
-from oscar.recon.approve import AnswerStore  # noqa: E402
+from freecad.Oscar import askuser  # noqa: E402
+from freecad.Oscar.recon import askwire  # noqa: E402
+from freecad.Oscar.recon.approve import AnswerStore  # noqa: E402
 
 MISMATCH = {"status": "POSSIBLE_MM_INCH_MISMATCH", "dims_source": [185.0, 12.0, 200.0],
             "source_unit_note": "STL stores no unit metadata", "evidence": "inch grid exact"}
@@ -27,7 +27,7 @@ def store():
 
 class CardTest(unittest.TestCase):
     def test_a_units_question_becomes_a_valid_card_with_the_recommended_likeliest(self):
-        from oscar.recon.approve import approval_triggers, build_question
+        from freecad.Oscar.recon.approve import approval_triggers, build_question
 
         trigger = approval_triggers({"units": MISMATCH})[0]
         card = askwire.card_from_question(build_question(trigger))
@@ -68,7 +68,7 @@ class CardTest(unittest.TestCase):
                          {"choice": "other_value", "value": "m"})
 
     def test_custom_unit_answers_normalize_only_supported_units(self):
-        from oscar.recon.approve import CHOICE_OTHER
+        from freecad.Oscar.recon.approve import CHOICE_OTHER
 
         self.assertEqual(askwire._unit_of(CHOICE_OTHER, "centimeters"), "cm")
         self.assertEqual(askwire._unit_of(CHOICE_OTHER, '"'), "inch")
@@ -288,7 +288,7 @@ class FiveUnitAnswerTest(unittest.TestCase):
             self.assertEqual(askwire._unit_of(unit, None), unit)
 
     def test_custom_metre_and_foot_aliases_normalize(self):
-        from oscar.recon.approve import CHOICE_OTHER
+        from freecad.Oscar.recon.approve import CHOICE_OTHER
 
         self.assertEqual(askwire._unit_of(CHOICE_OTHER, "m"), "m")
         self.assertEqual(askwire._unit_of(CHOICE_OTHER, "metres"), "m")
@@ -296,7 +296,7 @@ class FiveUnitAnswerTest(unittest.TestCase):
         self.assertEqual(askwire._unit_of(CHOICE_OTHER, "foot"), "ft")
 
     def test_the_units_question_offers_all_five_units_and_other(self):
-        from oscar.recon import approve
+        from freecad.Oscar.recon import approve
 
         trigger = approve._trigger(approve.RULE_UNITS, "units",
                                    reason="units undeterminable", evidence=[], threshold="known",

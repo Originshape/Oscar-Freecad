@@ -28,7 +28,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import requests  # noqa: E402
 
-from oscar.refparts import catalog, fetch, importref, measure  # noqa: E402
+from freecad.Oscar.refparts import catalog, fetch, importref, measure  # noqa: E402
 
 REAL_DIR = os.environ.get("OSCAR_REAL_STEP_DIR", "")
 ZIP_PATH = os.path.join(REAL_DIR, "rp5.zip")

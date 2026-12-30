@@ -30,8 +30,8 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar import panel as panel_mod
-    from oscar.panel import OscarPanel
+    from freecad.Oscar import panel as panel_mod
+    from freecad.Oscar.panel import OscarPanel
 except Exception as exc:  # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
     OscarPanel = object
@@ -120,7 +120,7 @@ class ChatContentTest(_PanelCase):
         self.assertFalse(scroll.horizontalScrollBar().isVisibleTo(bar))
 
     def test_f_many_messages_scroll_internally_and_never_grow_the_panel(self):
-        from oscar.panel_blocks import Block
+        from freecad.Oscar.panel_blocks import Block
 
         self.pump()   # settle the panel's initial (throttled) render first
         before = self.p.sizeHint().height()

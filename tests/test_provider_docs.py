@@ -21,8 +21,8 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import test_providers as tp  # noqa: E402
-from oscar import models, provider_probe, provider_reasoning as pr, providers  # noqa: E402
-from oscar.provider_stream import stop_info  # noqa: E402
+from freecad.Oscar import models, provider_probe, provider_reasoning as pr, providers  # noqa: E402
+from freecad.Oscar.provider_stream import stop_info  # noqa: E402
 
 HIST = [providers.Message(role="user", content="hi")]
 TOOL = tp.TOOL

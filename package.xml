@@ -10,7 +10,7 @@
     <url type="bugtracker">https://github.com/Originshape/Oscar-Freecad/issues</url>
     <url type="readme">https://github.com/Originshape/Oscar-Freecad/blob/main/README.md</url>
     <url type="website">https://app.originshape.design</url>
-    <icon>Resources/icons/Oscar.svg</icon>
+    <icon>freecad/Oscar/resources/icons/Oscar.svg</icon>
     <freecadmin>1.1.0</freecadmin>
     <tag>AI</tag>
     <tag>assistant</tag>
@@ -19,8 +19,7 @@
     <content>
         <workbench>
             <classname>OscarWorkbench</classname>
-            <subdirectory>./</subdirectory>
-            <icon>Resources/icons/Oscar.svg</icon>
+            <icon>freecad/Oscar/resources/icons/Oscar.svg</icon>
         </workbench>
     </content>
 </package>

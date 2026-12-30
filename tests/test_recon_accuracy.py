@@ -32,10 +32,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 
-from oscar.cad import health_eval, imported  # noqa: E402
-from oscar.plan import builder  # noqa: E402
-from oscar.refparts import compare, mesh_survey  # noqa: E402
-from oscar.tools_verify_edit import editability_test  # noqa: E402
+from freecad.Oscar.cad import health_eval, imported  # noqa: E402
+from freecad.Oscar.plan import builder  # noqa: E402
+from freecad.Oscar.refparts import compare, mesh_survey  # noqa: E402
+from freecad.Oscar.tools_verify_edit import editability_test  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "plans")
 TESS = 0.3          # mm: the scan-like source-mesh deviation

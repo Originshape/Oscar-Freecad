@@ -22,8 +22,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.plan import _buildcore, _featurebuild, builder, schema
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.plan import _buildcore, _featurebuild, builder, schema
 
 _WORKBENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(_WORKBENCH, "tests", "fixtures", "plans")
@@ -846,7 +846,7 @@ class FailureCauseTest(_DocCase):
                             f"{cause} has no recovery alternative")
 
     def test_an_unknown_op_fails_with_its_cause(self):
-        from oscar.plan import _sketchbuild  # noqa: F401 - sibling import sanity
+        from freecad.Oscar.plan import _sketchbuild  # noqa: F401 - sibling import sanity
 
         doc = self._doc()
         body = doc.addObject("PartDesign::Body", "Body")
@@ -871,7 +871,7 @@ class FailureCauseTest(_DocCase):
                          _buildcore.RECOVERY_ALTERNATIVES["missing_reference"])
 
     def test_an_unsupported_profile_shape_fails_with_its_cause(self):
-        from oscar.plan import _sketchbuild
+        from freecad.Oscar.plan import _sketchbuild
 
         doc = self._doc()
         body = doc.addObject("PartDesign::Body", "Body")
@@ -932,7 +932,7 @@ def _run_tool(name: str, arguments: dict):
     without appending to the on-disk activity log."""
     with mock.patch.object(tools, "_screenshot_with_reason",
                            return_value=(None, "no 3D view (patched by the test)")), \
-            mock.patch("oscar.turnlog.log_event"):
+            mock.patch("freecad.Oscar.turnlog.log_event"):
         return tools.run_tool(name, arguments)
 
 
@@ -1050,7 +1050,7 @@ class UndoCoversTheWholeApplyTest(_DocCase):
         self.assertVolume(doc, 100 * 60 * 12 - 4 * math.pi * 25 * 12, delta=2.0)
 
     def test_revert_turn_after_a_tool_reapply_is_refused_as_undo_unsafe(self):
-        from oscar.cad import get_engine
+        from freecad.Oscar.cad import get_engine
 
         doc = self._undo_doc()
         self._build(_example("plate_4holes"), doc=doc)
@@ -1076,7 +1076,7 @@ class UndoCoversTheWholeApplyTest(_DocCase):
         depth = doc.UndoCount
         self._build(_example("plate_4holes"), doc=doc)
         self.assertEqual(_new_labels(doc, depth), PLATE_LABELS)
-        from oscar.cad.engine import is_undo_unsafe
+        from freecad.Oscar.cad.engine import is_undo_unsafe
 
         self.assertTrue(all(is_undo_unsafe(label) for label in PLATE_LABELS))
 
@@ -1292,7 +1292,7 @@ class PlanUndoCrashReproductionTest(unittest.TestCase):
     signal (``crashed``)."""
 
     def test_undoing_plan_builds_in_a_helper_process(self):
-        from oscar.cad import headless
+        from freecad.Oscar.cad import headless
 
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         code = (
@@ -1300,7 +1300,7 @@ class PlanUndoCrashReproductionTest(unittest.TestCase):
             "sys.dont_write_bytecode = True\n"
             f"sys.path.insert(0, {root!r})\n"
             "import FreeCAD as App\n"
-            "from oscar.plan import builder\n"
+            "from freecad.Oscar.plan import builder\n"
             f"plan = json.load(open({os.path.join(EXAMPLES, 'plate_4holes.json')!r}, encoding='utf-8'))\n"
             "for round_ in range(12):\n"
             "    doc = App.newDocument('Repro%d' % round_)\n"

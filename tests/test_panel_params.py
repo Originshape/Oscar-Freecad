@@ -1,4 +1,4 @@
-"""Tests of the Parameters workspace tab (oscar/panel_params.py).
+"""Tests of the Parameters workspace tab (freecad/Oscar/panel_params.py).
 
 Pure tests of the decision logic (parsing, diffing, change collection, unit
 rules, nudging, flags) run on any interpreter; the widget tests build a real
@@ -22,7 +22,7 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar.panel_params import (
+    from freecad.Oscar.panel_params import (
         COLS_BASE, COLS_FULL, FLAG_APPLIED, FLAG_ERROR, FLAG_MODIFIED, ParamsTab,
         collect_changes, diff_rows, flag_state, format_number, has_evidence, item_flag,
         nudge_text, normalize_input, parse_numeric, row_change, row_is_editable,

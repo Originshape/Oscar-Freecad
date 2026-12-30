@@ -19,7 +19,7 @@ import Mesh  # noqa: E402
 import numpy as np  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import recognize  # noqa: E402
+from freecad.Oscar.recon import recognize  # noqa: E402
 
 
 def _mesh_of(shape, dev=0.3):

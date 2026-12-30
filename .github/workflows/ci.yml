@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }   # FreeCAD 1.1.x bundles Python 3.11
-      # FreeCAD bundles requests/urllib3; a plain setup-python interpreter does not, and oscar.providers imports it
+      # FreeCAD bundles requests/urllib3; a plain setup-python interpreter does not, and freecad.Oscar.providers imports it
       - run: python -m pip install requests urllib3
       - run: python tests/run.py --pure
         env: { OSCAR_TEST_ALLOW_REAL_HOME: "1" }
@@ -111,6 +111,7 @@ jobs:
           $fc = (Get-ChildItem "$env:RUNNER_TEMP\fc113" -Directory | Select-Object -First 1).FullName
           $env:PYTHONUTF8 = "1"; $env:PYTHONDONTWRITEBYTECODE = "1"
           $env:OSCAR_ALLOW_CODE = "1"   # scripts are off by default and asked about per call; the suite runs them unasked
+          $env:OSCAR_CREDENTIAL_STORE = "memory"
           $run = "$PWD\tests\run.py" -replace '\\', '/'
           function Invoke-Module([string]$module, [string]$sandbox) {
             New-Item -ItemType Directory -Force "$sandbox\fchome\Mod" | Out-Null
@@ -166,6 +167,7 @@ jobs:
           $fc = (Get-ChildItem "$env:RUNNER_TEMP\fc114" -Directory | Select-Object -First 1).FullName
           $env:PYTHONUTF8 = "1"; $env:PYTHONDONTWRITEBYTECODE = "1"
           $env:OSCAR_ALLOW_CODE = "1"
+          $env:OSCAR_CREDENTIAL_STORE = "memory"
           $run = "$PWD\tests\run.py" -replace '\\', '/'
           function Invoke-Module([string]$module, [string]$sandbox) {
             New-Item -ItemType Directory -Force "$sandbox\fchome\Mod" | Out-Null

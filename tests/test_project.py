@@ -1,4 +1,4 @@
-"""Project (oscar/project.py) file logic: paths, layout, lazy creation, atomic writes, step records, script
+"""Project (freecad/Oscar/project.py) file logic: paths, layout, lazy creation, atomic writes, step records, script
 capture, provenance, notes, ledger / spec / validation files, thread safety, the hook skip rule and budget,
 checkpoint pruning, finalize / verify_artifacts. No FreeCAD document is opened here (``doc=""`` or fakes):
 the real-document behaviour is in test_project_gui.py, the generated text in test_project_docs.py."""
@@ -18,10 +18,10 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import project_support as S  # noqa: E402
-from oscar import paths  # noqa: E402
-from oscar import project as P  # noqa: E402
-from oscar import project_gui as gui  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import paths  # noqa: E402
+from freecad.Oscar import project as P  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 class PathsTest(unittest.TestCase):
@@ -506,7 +506,7 @@ class ScriptCaptureTest(unittest.TestCase):
         self.assertEqual(rec.script, "scripts/001_bottom-shell-with-standoffs.py")
         self.assertTrue(lines[0].startswith("# Oscar step 001: Bottom shell with standoffs"))
         self.assertTrue(lines[1].startswith(f"# turn {S.TURN}  tool execute_code  doc "))
-        self.assertTrue(lines[2].startswith("# Run through oscar.cad.scripting.run_script"))
+        self.assertTrue(lines[2].startswith("# Run through freecad.Oscar.cad.scripting.run_script"))
         self.assertEqual("\n".join(lines[3:]).rstrip("\n"), code)
         self.assertTrue(text.endswith("\n"))
         compile(text, "script", "exec")
@@ -1176,7 +1176,7 @@ class VerifyAndFinalizeTest(unittest.TestCase):
     def test_an_auto_export_failure_becomes_an_unresolved_note_never_an_exception(self):
         self.proj.manifest["active_doc"] = "Gone"
         self.proj.ensure_dir()
-        with mock.patch("oscar.project.export_tips", side_effect=RuntimeError("no writer")):
+        with mock.patch("freecad.Oscar.project.export_tips", side_effect=RuntimeError("no writer")):
             self.proj.finalize(ledger={"intent": "enclosure", "steps": [], "requirements": []}, outcome="validated",
                                validation=None)
         notes = self.proj.read_notes()
@@ -1196,7 +1196,7 @@ class VerifyAndFinalizeTest(unittest.TestCase):
             calls.append((doc, kw["formats"]))
             return Result()
 
-        with mock.patch("oscar.project.export_tips", fake_export):
+        with mock.patch("freecad.Oscar.project.export_tips", fake_export):
             self.proj.finalize(ledger={"intent": "inspect", "steps": []}, outcome="answered", validation=None)
             self.assertEqual(calls, [])
             self.proj.finalize(ledger={"intent": "enclosure", "steps": []}, outcome="validated", validation=None)
@@ -1228,7 +1228,7 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
 
     def test_begin_turn_on_an_unwritable_disk_does_not_raise(self):
         proj = self.unwritable()
-        with mock.patch("oscar.project.log_event") as log:
+        with mock.patch("freecad.Oscar.project.log_event") as log:
             self.assertIsNone(proj.begin_turn(S.TURN, "build", work=True))
         self.assertTrue(any(c.args[0] == "project_error" and c.kwargs["where"] == "begin_turn" for c in log.call_args_list))
         self.assertEqual(proj._turn_id, S.TURN)   # the turn is still tracked in memory
@@ -1236,14 +1236,14 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
     def test_end_turn_with_a_full_disk_does_not_raise(self):
         proj = S.make_project(create=True)
         with mock.patch.object(P.Project, "_append_raw", side_effect=OSError("disk full")), \
-                mock.patch("oscar.project.log_event") as log:
+                mock.patch("freecad.Oscar.project.log_event") as log:
             self.assertIsNone(proj.end_turn(S.TURN, "answered", rounds=2))
         self.assertTrue(any(c.kwargs.get("where") == "end_turn" for c in log.call_args_list))
 
     def test_save_ledger_logs_disk_errors_but_still_rejects_a_bad_argument(self):
         proj = S.make_project(create=True)
-        with mock.patch("oscar.project._atomic_write_json", side_effect=OSError("disk full")), \
-                mock.patch("oscar.project.log_event") as log:
+        with mock.patch("freecad.Oscar.project._atomic_write_json", side_effect=OSError("disk full")), \
+                mock.patch("freecad.Oscar.project.log_event") as log:
             self.assertIsNone(proj.save_ledger({"intent": "other"}))
         self.assertTrue(any(c.kwargs.get("where") == "save_ledger" for c in log.call_args_list))
         with self.assertRaises(P.ProjectError):
@@ -1252,15 +1252,15 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
     def test_archive_ledger_and_record_validation_do_not_raise_on_disk_errors(self):
         proj = S.make_project(create=True)
         proj.save_ledger({"intent": "other"})
-        with mock.patch("oscar.project.os.replace", side_effect=OSError("denied")), mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.os.replace", side_effect=OSError("denied")), mock.patch("freecad.Oscar.project.log_event"):
             self.assertIsNone(proj.archive_ledger("T1"))
-        with mock.patch("oscar.project._atomic_write_json", side_effect=OSError("denied")), mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project._atomic_write_json", side_effect=OSError("denied")), mock.patch("freecad.Oscar.project.log_event"):
             self.assertIsNone(proj.record_validation({"ok": True, "ran": ["health"]}))
 
     def test_ensure_turn_checkpoint_on_an_unwritable_disk_returns_empty(self):
         proj = self.unwritable()
         proj.begin_turn(S.TURN, "x")
-        with mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.log_event"):
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), "")
 
     def test_a_gui_timeout_does_not_disable_the_turn_checkpoint_for_the_whole_turn(self):
@@ -1271,8 +1271,8 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
         suffix = "T" + S.TURN[-4:]
         timeout = (None, "'project_turn_checkpoint' did not complete within 20s")
         ok = ({"id": suffix, "doc": "Doc", "existing": True}, "")
-        with mock.patch("oscar.project.gui.gui_call", side_effect=[timeout, ok]) as call, \
-                mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.gui.gui_call", side_effect=[timeout, ok]) as call, \
+                mock.patch("freecad.Oscar.project.log_event"):
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), "")        # busy GUI: nothing captured ...
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), suffix)    # ... but the next call retries and succeeds
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), suffix)    # and a success IS cached
@@ -1282,7 +1282,7 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
         proj = S.make_project(create=True)
         proj.begin_turn(S.TURN, "x")
         timeout = (None, "'project_turn_checkpoint' did not complete within 20s")
-        with mock.patch("oscar.project.gui.gui_call", return_value=timeout) as call, mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.gui.gui_call", return_value=timeout) as call, mock.patch("freecad.Oscar.project.log_event"):
             for _ in range(proj.TURN_CKPT_RETRIES + 3):
                 self.assertEqual(proj.ensure_turn_checkpoint("Doc"), "")
         self.assertEqual(call.call_count, proj.TURN_CKPT_RETRIES)           # a permanently failing capture is bounded
@@ -1293,14 +1293,14 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
         suffix = "T" + S.TURN[-4:]
         failed = ({"note": "save failed", "doc": "Doc"}, "")
         ok = ({"id": suffix, "doc": "Doc", "existing": True}, "")
-        with mock.patch("oscar.project.gui.gui_call", side_effect=[failed, ok]), mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.gui.gui_call", side_effect=[failed, ok]), mock.patch("freecad.Oscar.project.log_event"):
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), "")
             self.assertEqual(proj.ensure_turn_checkpoint("Doc"), suffix)
 
     def test_finalize_still_returns_the_summary_when_the_files_cannot_be_written(self):
         proj = S.make_project(create=True)
         with mock.patch.object(P.Project, "_finalize_files", side_effect=OSError("disk full")), \
-                mock.patch("oscar.project.log_event") as log:
+                mock.patch("freecad.Oscar.project.log_event") as log:
             summary = proj.finalize(ledger={"intent": "other", "steps": [], "requirements": []}, outcome="answered",
                                     validation=None)
         self.assertTrue(summary.markdown.startswith("## Build Summary"))
@@ -1316,7 +1316,7 @@ class LifecycleNeverRaisesTest(unittest.TestCase):
 
     def test_the_hook_survives_an_unwritable_disk(self):
         proj = self.unwritable()
-        with mock.patch("oscar.project.log_event"):
+        with mock.patch("freecad.Oscar.project.log_event"):
             rec = S.record(proj)
         self.assertEqual(rec.index, -1)
         self.assertIn("project error", rec.snapshot_note)
@@ -1328,7 +1328,7 @@ class PureImportTest(unittest.TestCase):
     def test_no_top_level_freecad_or_qt_import(self):
         import ast
 
-        base = os.path.join(os.path.dirname(__file__), "..", "oscar")
+        base = os.path.join(os.path.dirname(__file__), "..", "freecad", "Oscar")
         banned = {"FreeCAD", "FreeCADGui", "PySide", "PySide2", "PySide6", "Part", "Mesh"}
         for name in ("project.py", "project_docs.py", "project_export.py", "project_gui.py", "project_replay.py",
                      "project_summary.py", "project_util.py", "paths.py", "chats.py"):

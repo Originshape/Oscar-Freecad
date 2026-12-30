@@ -1,4 +1,4 @@
-"""oscar.agent against a REAL ``Project`` and REAL documents (the provider is the only fake).
+"""freecad.Oscar.agent against a REAL ``Project`` and REAL documents (the provider is the only fake).
 
 Every test drives ``AgentWorker.run_turn`` with the real ``tools.run_tool`` (so the Project hook, the health hook and
 the ledger tick run for real), a scripted provider and a project folder under the test sandbox. They pin what only a
@@ -21,12 +21,12 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import agent, params  # noqa: E402
-from oscar.cad import health as cad_health  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.project import Project  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import agent, params  # noqa: E402
+from freecad.Oscar.cad import health as cad_health  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.project import Project  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support.fakes import fake_validation, temp_project, tiny_png_snapshot  # noqa: E402
 from support.scripted_llm import ScriptedProvider, call, calls, say  # noqa: E402
 from support.signal_recorder import SignalRecorder  # noqa: E402
@@ -223,9 +223,9 @@ class RealValidatorTest(RealCase):
     def setUp(self):
         super().setUp()
         try:
-            from oscar import tools_verify  # noqa: F401
+            from freecad.Oscar import tools_verify  # noqa: F401
         except ModuleNotFoundError:
-            self.skipTest("oscar.tools_verify is not installed yet")
+            self.skipTest("freecad.Oscar.tools_verify is not installed yet")
 
     def test_the_default_validator_validates_a_clean_build(self):
         doc = unique("AgReal")

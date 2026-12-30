@@ -74,7 +74,7 @@ class GoldenRun:
         if self.config is not None:
             kw["config"] = self.config
         if self.persist:
-            from oscar import chats
+            from freecad.Oscar import chats
 
             self.session = chats.new_session("Pi 4 housing")
             kw["on_round"] = lambda history: chats.persist_round(self.session)

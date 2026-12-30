@@ -23,7 +23,7 @@ Selection (all combinable, in this order of appearance):
 
 Guards: it FAILS (exit 2) when zero tests were collected, and refuses to run (exit 3) when
 ``FREECAD_USER_HOME`` is unset, because the installed app's user Mod dir may be a symlink to the main
-checkout and ``import oscar`` would then silently test the wrong code; set ``OSCAR_TEST_ALLOW_REAL_HOME=1``
+checkout and ``import freecad.Oscar`` would then silently test the wrong code; set ``OSCAR_TEST_ALLOW_REAL_HOME=1``
 to override (CI does). Exit code: 0 all passed, 1 failures/errors, 2 nothing collected, 3 refused. The
 process ends with ``os._exit(code)`` after flushing stdout/stderr, because freecadcmd aborts at teardown
 (code 134, recursive_mutex) and the real status must survive. It also ignores SIGPIPE (freecadcmd leaves it at the
@@ -346,7 +346,7 @@ def main(argv=None, environ=None, tests_dir=None, file_hint=None, stream=None):
             if path not in sys.path:
                 sys.path.insert(0, path)
         if not environ.get("FREECAD_USER_HOME") and environ.get("OSCAR_TEST_ALLOW_REAL_HOME") != "1":
-            _say("OSCAR_TESTS: refusing to run: FREECAD_USER_HOME is not set, so 'import oscar' may resolve to the "
+            _say("OSCAR_TESTS: refusing to run: FREECAD_USER_HOME is not set, so 'import freecad.Oscar' may resolve to the "
                  "installed (symlinked) checkout instead of this one. Use scripts/test.sh, or set "
                  "OSCAR_TEST_ALLOW_REAL_HOME=1 to override.")
             return EXIT_REFUSED

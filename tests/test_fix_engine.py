@@ -34,8 +34,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.cad import dispatch, engine as engine_module, get_engine  # noqa: E402
-from oscar.cad.properties import apply_properties  # noqa: E402
+from freecad.Oscar.cad import dispatch, engine as engine_module, get_engine  # noqa: E402
+from freecad.Oscar.cad.properties import apply_properties  # noqa: E402
 
 
 def _new_doc(name: str, undo: bool = True):
@@ -221,7 +221,7 @@ class DispatchReentrancyTest(_DocTestCase):
 
     def setUp(self):
         super().setUp()
-        from oscar.cad import scripting
+        from freecad.Oscar.cad import scripting
 
         self.scripting = scripting
         self._empty()

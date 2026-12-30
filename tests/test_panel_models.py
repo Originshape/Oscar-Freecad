@@ -8,7 +8,7 @@ from support import isolation  # noqa: E402  (the header every test that imports
 
 isolation.isolate_process()   # sandboxed settings/projects/logs BEFORE importing oscar
 
-from oscar.panel_models import catalog_models, model_availability, selected_profile  # noqa: E402
+from freecad.Oscar.panel_models import catalog_models, model_availability, selected_profile  # noqa: E402
 
 
 class ModelCatalogTest(unittest.TestCase):

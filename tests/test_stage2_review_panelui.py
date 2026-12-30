@@ -21,10 +21,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar import chats, netguard, panel
-    from oscar import params as _params
-    from oscar.panel import Block
-    from oscar.params import Profile
+    from freecad.Oscar import chats, netguard, panel
+    from freecad.Oscar import params as _params
+    from freecad.Oscar.panel import Block
+    from freecad.Oscar.params import Profile
     from test_panel_flow import FlowTestCase, FlowWorker, j
     from test_panel_logic import GOOD_SNAPSHOT, PanelTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
@@ -61,7 +61,7 @@ class _SettingsCase(unittest.TestCase):
             cls.app = QtWidgets.QApplication(sys.argv[:1])
 
     def dialog(self, profiles=None, active="Alpha"):
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         _params.save_profiles(profiles or _profiles())
         _params.set_active_profile(active)
@@ -111,12 +111,13 @@ class SettingsRemoveTest(_SettingsCase):
         dialog._remove()
         self.assertEqual(dialog.profiles[1].model, "m-gamma-edited")
 
-    def test_the_last_remaining_profile_cannot_be_removed(self):
+    def test_the_last_remaining_profile_can_be_removed_too(self):
         dialog = self.dialog(profiles=_profiles()[:1])
-        with mock.patch.object(QtWidgets.QMessageBox, "information") as info:
-            dialog._remove()
-        self.assertEqual(len(dialog.profiles), 1)
-        info.assert_called_once()
+        dialog._remove()
+        self.assertEqual(dialog.profiles, [])
+        self.assertFalse(dialog.use_own_radio.isChecked() or dialog.use_account_radio.isChecked())
+        dialog._save()
+        self.assertEqual(_params.load_profiles(), [])
 
 
 class SettingsActiveProfileTest(_SettingsCase):
@@ -267,7 +268,7 @@ class StartupRestoreTest(unittest.TestCase):
         self.assertIn("Restored “Pi 4 housing” — 2 messages", p.log.toPlainText())
 
     def test_a_crash_in_the_middle_of_a_step_is_announced_at_startup(self):
-        from oscar.providers import ToolCall
+        from freecad.Oscar.providers import ToolCall
 
         self.saved_chat([panel.Message(role="user", content="build"),
                          panel.Message(role="assistant", content="", tool_calls=[
@@ -415,7 +416,7 @@ class PersistFailureTest(PanelTestCase):
         p = self.p
         p.history.append(panel.Message(role="user", content="hello"))
         with mock.patch.object(chats, "save", side_effect=OSError("disk full")), \
-                mock.patch("oscar.turnlog.log_event") as log:
+                mock.patch("freecad.Oscar.turnlog.log_event") as log:
             p._persist_current()
         self.assertTrue(any(c.args[:1] == ("panel_error",) and c.kwargs.get("where") == "persist"
                             and "disk full" in c.kwargs.get("error", "") for c in log.call_args_list), log.call_args_list)
@@ -469,7 +470,7 @@ class DamagedChatFileTest(unittest.TestCase):
     def test_a_chat_that_cannot_be_loaded_is_skipped_and_logged(self):
         self.write("20260101-000000-abcdef", {"title": "x", "messages": [{"role": "user", "content": "hi"}]})
         with mock.patch.object(chats, "load", side_effect=RuntimeError("boom")), \
-                mock.patch("oscar.turnlog.log_event") as log:
+                mock.patch("freecad.Oscar.turnlog.log_event") as log:
             p = panel.OscarPanel()
         self.addCleanup(p.deleteLater)
         self.assertEqual(len(p.sessions), 1)                           # a fresh chat instead
@@ -484,7 +485,7 @@ class _RevertHarness(FlowTestCase):
         from test_panel_logic import FakeEngine
 
         self.engine = FakeEngine()
-        patcher = mock.patch("oscar.cad.get_engine", return_value=self.engine)
+        patcher = mock.patch("freecad.Oscar.cad.get_engine", return_value=self.engine)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.project = mock.Mock(root="", manifest={})
@@ -539,7 +540,7 @@ class PanelRevertJournalTest(_RevertHarness):
     def test_a_journal_failure_never_breaks_the_revert(self):
         self.project.note_reverted.side_effect = RuntimeError("disk")
         card = self.turn(4)
-        with mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.turnlog.log_event") as log:
             self.p._revert_turn(card)
         self.assertTrue(card.reverted)
         self.assertTrue(any(c.kwargs.get("where") == "revert_journal" for c in log.call_args_list))
@@ -612,7 +613,7 @@ class WorkerEndedTest(FlowTestCase):
         with mock.patch.object(panel, "AgentWorker", Ended), \
                 mock.patch.object(_params, "active_profile",
                                   return_value=Profile(name="t", provider="openai_compat", model="m")), \
-                mock.patch("oscar.cad.get_engine", return_value=engine):
+                mock.patch("freecad.Oscar.cad.get_engine", return_value=engine):
             p.input.setPlainText("hello")
             p._send()
         Ended.SIG.connect.assert_called_once_with(p._worker_ended)
@@ -629,9 +630,9 @@ class RealWorkerReviewTest(FlowTestCase):
         import threading
         import time
 
-        from oscar import agent
-        from oscar.cad import dispatch
-        from oscar.toolctx import ToolOutcome, current_context
+        from freecad.Oscar import agent
+        from freecad.Oscar.cad import dispatch
+        from freecad.Oscar.toolctx import ToolOutcome, current_context
         from test_panel_flow import png
 
         self.release = threading.Event()
@@ -663,7 +664,7 @@ class RealWorkerReviewTest(FlowTestCase):
         for patcher in (mock.patch.object(_params, "active_profile",
                                           return_value=Profile(name="t", provider="openai_compat", model="m")),
                         mock.patch.object(_params, "active_profile_name", return_value="t"),
-                        mock.patch("oscar.cad.get_engine", return_value=engine),
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=engine),
                         mock.patch.object(agent._tools, "run_tool", fake_run_tool)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -691,7 +692,7 @@ class RealWorkerReviewTest(FlowTestCase):
         return condition()
 
     def start_turn(self, text, script, on=None):
-        from oscar import agent
+        from freecad.Oscar import agent
         from support.fakes import fake_validation
         from support.scripted_llm import ScriptedProvider
 
@@ -719,7 +720,7 @@ class RealWorkerReviewTest(FlowTestCase):
         self.assertTrue(self.wait_until(lambda: target.worker is None), "the turn did not finish")
 
     def projects_root(self):
-        from oscar import paths
+        from freecad.Oscar import paths
 
         return paths.projects_dir(probe=False)
 
@@ -748,13 +749,13 @@ class RealWorkerReviewTest(FlowTestCase):
         self.box_turn("Add a second box.", on=p2)
         self.assertEqual(os.path.realpath(self.workers[-1]["project"].root), os.path.realpath(root))
         self.assertEqual(sorted(os.listdir(self.projects_root())), folders)
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         self.assertEqual(len(Project.open(root)._journal()[1]), 2)           # both turns are in ONE journal
         self.assertEqual(p2._current_session()["project_dir"], root)
 
     def test_every_chat_has_its_own_project_and_a_second_chat_never_touches_the_first(self):
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         p = self.p
         first = p._current_session()
@@ -884,7 +885,7 @@ class SettingsCommandRefreshTest(PanelTestCase):
         self.dock.setWidget(self.p)
 
     def test_the_open_panel_follows_the_saved_active_profile(self):
-        from oscar import commands
+        from freecad.Oscar import commands
 
         self.assertIn("Alpha", self.p.profile_button.text())
         _params.set_active_profile("Gamma")                       # what the dialog's Save did
@@ -894,7 +895,7 @@ class SettingsCommandRefreshTest(PanelTestCase):
         self.assertIn("m-gamma", self.p.model_label.text())
 
     def test_without_a_panel_nothing_happens(self):
-        from oscar import commands
+        from freecad.Oscar import commands
 
         bare = QtWidgets.QMainWindow()
         self.addCleanup(bare.deleteLater)
@@ -904,7 +905,7 @@ class SettingsCommandRefreshTest(PanelTestCase):
             self.assertFalse(commands.refresh_panel_profiles())   # no main window: never raises
 
     def test_only_a_saved_dialog_refreshes_the_panel(self):
-        from oscar import commands, settings_ui
+        from freecad.Oscar import commands, settings_ui
 
         for accepted in (1, 0):
             class Dialog:
@@ -936,7 +937,7 @@ class _SendHarness(FlowTestCase):
                         mock.patch.object(_params, "active_profile",
                                           return_value=Profile(name="t", provider="openai_compat", model="m")),
                         mock.patch.object(_params, "active_profile_name", return_value="t"),
-                        mock.patch("oscar.cad.get_engine", return_value=engine)):
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=engine)):
             patcher.start()
             self.addCleanup(patcher.stop)
         for session in self.p.sessions:   # the panel pinned these to the sandbox default profile at init
@@ -1054,7 +1055,7 @@ class PdfAttachmentThreadTest(_SendHarness):
         QtCore.QTimer.singleShot(100, during)
         p.add_attachments([self.pdf])
         p.input.setPlainText("use the datasheet")
-        with mock.patch("oscar.attachments.build_user_message", slow_build):
+        with mock.patch("freecad.Oscar.attachments.build_user_message", slow_build):
             p._send()
         self.assertEqual(seen["thread"], "oscar-attachments")
         self.assertTrue(seen["busy"])                                  # the timer ran: the event loop was alive
@@ -1087,7 +1088,7 @@ class PdfAttachmentThreadTest(_SendHarness):
         QtCore.QTimer.singleShot(100, during)
         p.add_attachments([self.pdf])
         p.input.setPlainText("read it")
-        with mock.patch("oscar.attachments.build_user_message", slow_build):
+        with mock.patch("freecad.Oscar.attachments.build_user_message", slow_build):
             p._send()
         self.assertTrue(seen["same"])
         self.assertIs(p._current_session(), first)
@@ -1107,7 +1108,7 @@ class PdfAttachmentThreadTest(_SendHarness):
 
         p.add_attachments([notes])
         p.input.setPlainText("see notes")
-        with mock.patch("oscar.attachments.build_user_message", build):
+        with mock.patch("freecad.Oscar.attachments.build_user_message", build):
             p._send()
         self.assertEqual(names, [threading.current_thread().name])
 
@@ -1119,7 +1120,7 @@ class PdfAttachmentThreadTest(_SendHarness):
 
         p.add_attachments([self.pdf])
         p.input.setPlainText("use the datasheet")
-        with mock.patch("oscar.attachments.build_user_message", boom), mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.attachments.build_user_message", boom), mock.patch("freecad.Oscar.turnlog.log_event") as log:
             p._send()
         content = p.history[-1].content
         self.assertTrue(content.startswith("use the datasheet"))
@@ -1186,7 +1187,7 @@ class PermissionDialogTimeoutTest(_SettingsCase):
     def test_an_unanswered_dialog_closes_itself_with_a_deny(self):
         import time
 
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         waits = []
         window = QtWidgets.QMainWindow()
@@ -1211,7 +1212,7 @@ class SteerHashingTest(FlowTestCase):
     PDF (up to 256 MB) on the GUI thread each time, for files that were going to stay pending anyway."""
 
     def test_only_images_are_examined_when_a_message_is_steered(self):
-        from oscar import attachments
+        from freecad.Oscar import attachments
         from test_panel_flow import png
 
         p = self.p
@@ -1231,7 +1232,7 @@ class SteerHashingTest(FlowTestCase):
             return real(path)
 
         p.input.setPlainText("look at this")
-        with mock.patch("oscar.attachments.make", spy):
+        with mock.patch("freecad.Oscar.attachments.make", spy):
             p._send()
         self.assertEqual(made, ["a.png"])
         self.assertEqual(p.pending, [stl, pdf])                       # the others wait for the next full turn
@@ -1299,7 +1300,7 @@ class ThumbnailChurnTest(FlowTestCase):
         self.assertTrue(all(p.log.has_resource(s.call_id) for s in cards[1].steps))
 
     def test_the_cache_never_evicts_a_protected_image_and_otherwise_stays_bounded(self):
-        from oscar.panel_blocks import ThumbCache
+        from freecad.Oscar.panel_blocks import ThumbCache
         from test_panel_flow import png
 
         path = png(os.path.join(self.tmp, "t.png"), 40, 30)
@@ -1320,7 +1321,7 @@ class ShowPanelTest(_SettingsCase):
     keyboard shortcut all call it)."""
 
     def test_the_dock_is_created_once_and_reused(self):
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         self.addCleanup(setattr, netguard, "on_permission_wait", netguard.on_permission_wait)   # the panel installs its hook
         window = QtWidgets.QMainWindow()

@@ -25,7 +25,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _buildcore, builder, schema  # noqa: E402
+from freecad.Oscar.plan import _buildcore, builder, schema  # noqa: E402
 
 _WORKBENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(_WORKBENCH, "tests", "fixtures", "plans")
@@ -1056,7 +1056,7 @@ class ModuleHygieneTest(_DocTest):
         import ast
 
         for name in ("builder", "_buildcore", "_sketchbuild", "_featurebuild", "schema"):
-            path = os.path.join(_WORKBENCH, "oscar", "plan", f"{name}.py")
+            path = os.path.join(_WORKBENCH, "freecad", "Oscar", "plan", f"{name}.py")
             with open(path, encoding="utf-8") as f:
                 tree = ast.parse(f.read())
             for node in tree.body:
@@ -1074,7 +1074,7 @@ class ModuleHygieneTest(_DocTest):
         import ast
 
         for name in ("builder", "_buildcore", "_sketchbuild", "_featurebuild"):
-            with open(os.path.join(_WORKBENCH, "oscar", "plan", f"{name}.py"),
+            with open(os.path.join(_WORKBENCH, "freecad", "Oscar", "plan", f"{name}.py"),
                       encoding="utf-8") as f:
                 tree = ast.parse(f.read())
             calls = [n.lineno for n in ast.walk(tree)

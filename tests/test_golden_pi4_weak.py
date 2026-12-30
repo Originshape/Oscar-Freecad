@@ -24,8 +24,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.flow import AgentConfig, WatchdogConfig  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, WatchdogConfig  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
 from support import personas  # noqa: E402
 from support.golden import GoldenRun  # noqa: E402
 from support.realflow import SUMMARY_HEADINGS, RealFlowCase  # noqa: E402

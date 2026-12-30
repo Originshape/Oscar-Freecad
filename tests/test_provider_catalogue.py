@@ -19,10 +19,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import models as _models  # noqa: E402
-from oscar import params as _params  # noqa: E402
-from oscar import provider_check, settings_model  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import models as _models  # noqa: E402
+from freecad.Oscar import params as _params  # noqa: E402
+from freecad.Oscar import provider_check, settings_model  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 
 class _FakeResponse:
@@ -59,7 +59,7 @@ class SettingsSelectionRegressionTest(unittest.TestCase):
                           model="mock-model", api_key="key-123")
         _params.save_profiles([profile])
         _params.set_active_profile("Primary")
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         dialog = SettingsDialog()
         dialog._load_editor(dialog.profiles[0], 0)
@@ -302,14 +302,14 @@ class FakeProvider:
         self.log.append({"mode": (self.profile.caps_override or {}).get("tools", "auto"), "tools": [t.name for t in tools],
                          "images": bool(messages[-1].images), "system": system, "tool_choice": opts.get("tool_choice")})
         if should_stop is not None and should_stop():
-            from oscar.providers import StopRequested
+            from freecad.Oscar.providers import StopRequested
 
             raise StopRequested()
         yield from self.behaviour(self, system, messages, tools)
 
 
 def echo_call():
-    from oscar.providers import ToolCall
+    from freecad.Oscar.providers import ToolCall
 
     return ("tool_calls", [ToolCall(id="c1", name="echo", arguments={"text": "oscar-ok"})])
 
@@ -453,7 +453,7 @@ class ConnectionTestTest(unittest.TestCase):
         self.probe.assert_not_called()
 
     def test_stop_is_propagated(self):
-        from oscar.providers import StopRequested
+        from freecad.Oscar.providers import StopRequested
 
         with self.assertRaises(StopRequested):
             self.run_test(self.talk, should_stop=lambda: True)
@@ -501,7 +501,7 @@ class _DialogCase(unittest.TestCase):
         self.addCleanup(lambda: (_models._LEARNED.pop(key, None), _params.set_model_caps(key, {})))
 
     def dialog(self):
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         dialog = SettingsDialog()
         self.addCleanup(dialog._cancel_all_jobs)
@@ -659,7 +659,7 @@ class SettingsThreadingTest(_DialogCase):
             return ["alpha", "beta", "gamma"], ""
 
         d = self.dialog()
-        with mock.patch("oscar.providers.list_models", slow_list):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_list):
             started = time.monotonic()
             d._load_models()
             self.assertLess(time.monotonic() - started, 1.0)                      # control came back while the call is pending
@@ -674,7 +674,7 @@ class SettingsThreadingTest(_DialogCase):
 
     def test_the_users_model_stays_selected_when_the_list_does_not_contain_it(self):
         d = self.dialog()
-        with mock.patch("oscar.providers.list_models", lambda profile: (["alpha", "beta"], "")):
+        with mock.patch("freecad.Oscar.providers.list_models", lambda profile: (["alpha", "beta"], "")):
             d._load_models()
             self.assertTrue(self.wait(lambda: not d._job_running("models")))
         self.assertEqual(d.model_combo.currentText(), self.profile.model)
@@ -683,11 +683,11 @@ class SettingsThreadingTest(_DialogCase):
 
     def test_a_failed_listing_shows_the_reason(self):
         d = self.dialog()
-        with mock.patch("oscar.providers.list_models", lambda profile: ([], "HTTP 401: bad key")):
+        with mock.patch("freecad.Oscar.providers.list_models", lambda profile: ([], "HTTP 401: bad key")):
             d._load_models()
             self.assertTrue(self.wait(lambda: "Could not load" in d.test_label.text()))
         self.assertIn("HTTP 401: bad key", d.test_label.text())
-        with mock.patch("oscar.providers.list_models", side_effect=RuntimeError("boom")):
+        with mock.patch("freecad.Oscar.providers.list_models", side_effect=RuntimeError("boom")):
             d._load_models()
             self.assertTrue(self.wait(lambda: "boom" in d.test_label.text()))
 
@@ -695,7 +695,7 @@ class SettingsThreadingTest(_DialogCase):
         release = threading.Event()
         d = self.dialog()
         before = d.model_combo.count()
-        with mock.patch("oscar.providers.list_models", lambda profile: (release.wait(5), (["x1", "x2"], ""))[1]):
+        with mock.patch("freecad.Oscar.providers.list_models", lambda profile: (release.wait(5), (["x1", "x2"], ""))[1]):
             d._load_models()
             d._load_models()                                                      # the same button cancels
             self.assertEqual(d.test_label.text(), "Model list cancelled.")
@@ -812,7 +812,7 @@ class SettingsThreadingTest(_DialogCase):
             return ["only"], ""
 
         d = self.dialog()
-        with mock.patch("oscar.providers.list_models", fake):
+        with mock.patch("freecad.Oscar.providers.list_models", fake):
             d._load_models()
             first = d._jobs["models"][1]
             d._cancel_job("models")

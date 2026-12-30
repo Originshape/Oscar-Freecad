@@ -1,4 +1,4 @@
-"""oscar.project_paths and its use in the chat: a path inside an Oscar project is said as "Oscar project[/rest]",
+"""freecad.Oscar.project_paths and its use in the chat: a path inside an Oscar project is said as "Oscar project[/rest]",
 never with the full folder. Covered: redaction for the workspace (project paths, Windows slashes, other paths under
 home become ``~``, nothing else touched) and the panel's markdown, where the same paths become a link to the real
 folder, inside backticks too, while other paths keep their own link.
@@ -15,7 +15,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import panel_render, project_paths  # noqa: E402
+from freecad.Oscar import panel_render, project_paths  # noqa: E402
 
 ROOT = "/Users/ada/Documents/Oscar/Projects"
 REPLY = ("I exported the shell and lid to `/Users/ada/Documents/Oscar/Projects/workspace-hello-3aad94/exports` "

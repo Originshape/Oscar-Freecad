@@ -1,4 +1,4 @@
-"""Connect mode in the panel (oscar.connect_gui): a job from the fake OriginShape workspace runs as a REAL panel turn.
+"""Connect mode in the panel (freecad.Oscar.connect_gui): a job from the fake OriginShape workspace runs as a REAL panel turn.
 
 The worker runs on a real QThread with a scripted provider and fake tools, exactly as in test_panel_e2e; the connect
 loop runs on its own thread against the fake workspace. Covered: turning the setting on starts the loop; a job opens
@@ -32,11 +32,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore
-    from oscar import agent, connect, connect_gui, models, panel, params
-    from oscar.auth import account, discovery, keystore, session
-    from oscar.auth.transport import TokenSet
-    from oscar.cad import dispatch
-    from oscar.toolctx import ToolOutcome, current_context
+    from freecad.Oscar import agent, connect, connect_gui, models, panel, params
+    from freecad.Oscar.auth import account, discovery, keystore, session
+    from freecad.Oscar.auth.transport import TokenSet
+    from freecad.Oscar.cad import dispatch
+    from freecad.Oscar.toolctx import ToolOutcome, current_context
     from support.fake_workspace import FakeWorkspace
     from test_panel_flow import FlowTestCase, png
     from test_panel_logic import GOOD_SNAPSHOT
@@ -117,7 +117,7 @@ class ConnectPanelTest(FlowTestCase):
                                      validator=lambda doc, ctx: fake_validation(True), **kw)
 
         for patcher in (
-            mock.patch("oscar.cad.get_engine", return_value=engine),
+            mock.patch("freecad.Oscar.cad.get_engine", return_value=engine),
             mock.patch.object(agent._tools, "run_tool", fake_run_tool),
             mock.patch.object(panel, "AgentWorker", factory),
             mock.patch.object(self.p, "_send_blocker", return_value=""),
@@ -303,7 +303,7 @@ class ConnectPanelTest(FlowTestCase):
         self.assertEqual(self.p.pending, [])               # FreeCAD's own attachment bar is left alone
 
     def test_a_question_at_this_computer_reaches_the_running_turn(self):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         connector = self.p._workspace
         turn = connect_gui.GuiTurn(connect.Job.parse({"task_id": "t1", "message": {"id": "m1", "text": "x"}}))
@@ -321,7 +321,7 @@ class ConnectPanelTest(FlowTestCase):
         self.assertEqual(turn.events.drain(), [])
 
     def test_a_question_is_offered_to_the_browser_only_with_the_setting_on(self):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         turn = connect_gui.GuiTurn(connect.Job.parse({"task_id": "t1", "message": {"id": "m1", "text": "x"}}))
         self.p._workspace._turn = turn
@@ -345,7 +345,12 @@ class ConnectPanelTest(FlowTestCase):
         self.assertEqual((on["title"], on["script"]), ("Waiting for your approval", "print('hi')"))
         self.assertEqual([(c["key"], c["tone"]) for c in on["choices"]], [("run", "approve"), ("deny", "decline")])
         self.assertTrue(turn.awaiting_answer())
+        long = "x = 1\n" * connect.SCRIPT_LIMIT      # more than the browser shows: answered in FreeCAD only
+        netguard.on_approval({**info, "id": 23, "detailed": long, "state": "waiting"})
+        (whole,) = (event["data"] for event in turn.events.drain())
+        self.assertNotIn("choices", whole)
         with mock.patch.object(netguard, "answer_remote", return_value=True) as answer_remote:
+            turn.answer("approval-23", "run")
             turn.answer("approval-21", "run")     # not offered to the browser
             turn.answer("approval-22", "run")
         answer_remote.assert_called_once_with(22, "run")
@@ -462,7 +467,7 @@ class ConnectPanelTest(FlowTestCase):
             self.assertEqual(turn.take_preview(), (4, data, "glb"))
 
     def test_a_job_runs_on_the_tasks_model(self):
-        from oscar.providers import Message, make_provider
+        from freecad.Oscar.providers import Message, make_provider
 
         labels = []
         real_show = connect_gui._show_model
@@ -531,8 +536,8 @@ class ConnectPanelTest(FlowTestCase):
                                  "model.FCStd"])
 
     def test_a_closed_turn_is_answered_from_the_tasks_chat(self):
-        from oscar import chats
-        from oscar.providers import Message
+        from freecad.Oscar import chats
+        from freecad.Oscar.providers import Message
 
         connector = self.p._workspace
         session = chats.new_session(title="Workspace: Bracket")

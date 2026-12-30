@@ -29,7 +29,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _buildcore, _sketchbuild, builder  # noqa: E402
+from freecad.Oscar.plan import _buildcore, _sketchbuild, builder  # noqa: E402
 
 
 def _p(value: float) -> dict:

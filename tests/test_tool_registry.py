@@ -22,10 +22,10 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import toolpipe, toolrun, tools  # noqa: E402
-from oscar.cad.health_types import (  # noqa: E402
+from freecad.Oscar import toolpipe, toolrun, tools  # noqa: E402
+from freecad.Oscar.cad.health_types import (  # noqa: E402
     Finding, HealthReport, ObjectDelta, StateSnapshot)
-from oscar.toolctx import ToolContext, ToolOutcome, current_context, use_context  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, ToolOutcome, current_context, use_context  # noqa: E402
 
 # The source of truth: name -> (category, mutating, geometry, phase mask over
 # INTAKE SOURCE PLAN PARAMS BUILD VERIFY DELIVER).
@@ -217,7 +217,7 @@ class SpecsTest(unittest.TestCase):
     def test_bracket_and_fixture_are_offered_the_feature_plan(self):
         """The structured_part playbook builds a bracket / fixture from a FeaturePlan, so both see the plan tools (film-shoot
         finding: they were hidden with the enclosure kit's list, so the playbook never switched on)."""
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         for intent in ("bracket", "fixture"):
             names = {s.name for s in tools.specs(intent=intent)}
@@ -297,7 +297,7 @@ class SpecsTest(unittest.TestCase):
 
 
 class ModuleLayoutTest(unittest.TestCase):
-    """``oscar.tools`` re-exports the registry API and ``run_tool`` from ``oscar.toolrun``."""
+    """``freecad.Oscar.tools`` re-exports the registry API and ``run_tool`` from ``freecad.Oscar.toolrun``."""
 
     NAMES = ("CORE_TOOLS", "LITE_TOOLS", "INTENT_CATEGORIES", "INTENT_HIDDEN", "get_tools", "tool_meta",
              "is_mutating", "is_geometry", "mutating_names", "specs", "derive_title", "run_tool", "clip_text",
@@ -317,21 +317,21 @@ class ModuleLayoutTest(unittest.TestCase):
     def test_toolrun_can_be_imported_before_tools(self):
         import importlib
 
-        saved = {k: v for k, v in sys.modules.items() if k == "oscar.toolrun" or k.startswith("oscar.tools")}
-        package = sys.modules["oscar"]
-        saved_attrs = {k.split(".")[1]: getattr(package, k.split(".")[1], None) for k in saved}
+        saved = {k: v for k, v in sys.modules.items() if k == "freecad.Oscar.toolrun" or k.startswith("freecad.Oscar.tools")}
+        package = sys.modules["freecad.Oscar"]
+        saved_attrs = {k.split(".")[2]: getattr(package, k.split(".")[2], None) for k in saved}
         try:
             for key in saved:
                 del sys.modules[key]
-                if hasattr(package, key.split(".")[1]):
-                    delattr(package, key.split(".")[1])      # ``from . import x`` would find the old module
-            fresh = importlib.import_module("oscar.toolrun")
-            fresh_tools = sys.modules["oscar.tools"]
+                if hasattr(package, key.split(".")[2]):
+                    delattr(package, key.split(".")[2])      # ``from . import x`` would find the old module
+            fresh = importlib.import_module("freecad.Oscar.toolrun")
+            fresh_tools = sys.modules["freecad.Oscar.tools"]
             self.assertIs(fresh_tools.run_tool, fresh.run_tool)
-            self.assertIsNot(fresh_tools, saved["oscar.tools"])
+            self.assertIsNot(fresh_tools, saved["freecad.Oscar.tools"])
             self.assertGreaterEqual(len(fresh_tools.get_tools()), 32)
         finally:
-            for key in [k for k in sys.modules if k == "oscar.toolrun" or k.startswith("oscar.tools")]:
+            for key in [k for k in sys.modules if k == "freecad.Oscar.toolrun" or k.startswith("freecad.Oscar.tools")]:
                 del sys.modules[key]
             sys.modules.update(saved)
             for attr, value in saved_attrs.items():
@@ -347,7 +347,7 @@ class ToolModuleLoopTest(unittest.TestCase):
 
     def test_a_module_that_is_not_delivered_yet_is_tolerated(self):
         def fake(name):
-            if name == "oscar.tools_ref":
+            if name == "freecad.Oscar.tools_ref":
                 return object()
             raise ModuleNotFoundError(f"No module named '{name}'", name=name)
 
@@ -371,7 +371,7 @@ class ToolModuleLoopTest(unittest.TestCase):
         seen = []
         with mock.patch.object(tools.importlib, "import_module", side_effect=lambda n: seen.append(n)):
             tools._import_tool_modules(["tools_flow", "tools_verify"])
-        self.assertEqual(seen, ["oscar.tools_flow", "oscar.tools_verify"])
+        self.assertEqual(seen, ["freecad.Oscar.tools_flow", "freecad.Oscar.tools_verify"])
 
 
 # --------------------------------------------------------------------------------------------
@@ -605,7 +605,7 @@ class BuildFailureTextTest(unittest.TestCase):
         self.assertTrue(toolpipe.build_failure_text(None))
 
     def test_builder_formatter_is_preferred_when_it_exists(self):
-        from oscar.plan import builder
+        from freecad.Oscar.plan import builder
 
         with mock.patch.object(builder, "format_build_failure", create=True, return_value="FROM BUILDER"):
             self.assertEqual(toolpipe.build_failure_text({"success": False}), "FROM BUILDER")
@@ -746,7 +746,7 @@ class PrepareArgumentsTest(unittest.TestCase):
 
 
 class FakeHealth:
-    """Stands in for ``oscar.cad.health``. ``snapshots`` are returned one per
+    """Stands in for ``freecad.Oscar.cad.health``. ``snapshots`` are returned one per
     ``snapshot_all_via_dispatch`` call (before, then after); ``reports`` per doc."""
 
     def __init__(self, calls, snapshots=None, reports=None, fail_report=False):

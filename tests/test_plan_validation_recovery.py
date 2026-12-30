@@ -23,7 +23,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _buildcore, builder, schema  # noqa: E402
+from freecad.Oscar.plan import _buildcore, builder, schema  # noqa: E402
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures", "plans")
@@ -227,8 +227,8 @@ class StaleDressingRepairTest(_DocTest):
         self.assertTrue(doc.getObject("Body").Shape.isValid())
 
     def test_set_parameter_repairs_a_repairable_fillet_instead_of_refusing(self):
-        from oscar import tools_kit_params
-        from oscar.toolctx import ToolContext, use_context
+        from freecad.Oscar import tools_kit_params
+        from freecad.Oscar.toolctx import ToolContext, use_context
 
         doc, _plan = self.plate_with_fillet("VRFilSet")
         fillet = doc.getObject("rounds")

@@ -1,4 +1,4 @@
-"""Tests of the reference-part catalog and the board library (``oscar.refparts.catalog``).
+"""Tests of the reference-part catalog and the board library (``freecad.Oscar.refparts.catalog``).
 
 Pure data and logic: no FreeCAD, no network. Covers the shipped data (the Pi 4 file is pinned, every other
 board is honest and unverified), alias matching, the derived openings (7.1 / 7.1a numbers), and the board validator with
@@ -21,7 +21,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.refparts import catalog  # noqa: E402
+from freecad.Oscar.refparts import catalog  # noqa: E402
 
 _PI4_JSON = json.dumps(catalog.load_board("rpi4b"))      # read before any test patches the data directory
 BOARD_IDS = ["rpi4b", "rpi3bplus", "rpi5", "rpizero2w", "rpi_pico", "arduino_uno", "arduino_nano", "esp32_devkitc", "jetson_nano"]

@@ -1,4 +1,4 @@
-"""The pen next to the paperclip (oscar.panel_markup): the drawing dialog on a picture of the view, what Attach leaves
+"""The pen next to the paperclip (freecad.Oscar.panel_markup): the drawing dialog on a picture of the view, what Attach leaves
 (the picture with the strokes, the region line), and the panel's draft and attachments after it.
 
 Offscreen QApplication (nothing is shown to the user). The dialog takes the picture and a ``pick`` stand-in, so no 3D
@@ -20,7 +20,7 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtGui, QtWidgets
-    from oscar import markup, panel_markup
+    from freecad.Oscar import markup, panel_markup
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
 

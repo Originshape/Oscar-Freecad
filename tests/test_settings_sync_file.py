@@ -8,7 +8,7 @@ sync through ``params`` against the fake API (keys, ``model_caps``, preferences 
 snapshot in the file, a website edit pulled); the Test in FreeCAD reading the profile with its key from the file; and
 the dialog: the sync line, a pull reloading the tab (or offering Reload over unsaved changes, Save keeping both), a
 key set aside offered back, Duplicate making a new id.
-``oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
+``freecad.Oscar.params`` imports FreeCAD, so this module runs under freecadcmd; every test has its own settings file.
 """
 
 import json
@@ -27,15 +27,16 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import params, settings_sync  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import params, settings_sync  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 from support.fake_workspace import FakeWorkspace  # noqa: E402
 
 KEY = "sk-ant-api03-" + "Zq7xT2wPk9" * 5
 WORK = {"name": "Work", "provider": "anthropic", "base_url": "https://api.anthropic.com", "model": "claude-sonnet-4-5",
         "api_key": KEY}
+NO_KEY = {k: v for k, v in WORK.items() if k != "api_key"}
 LOCAL = {"name": "Local", "provider": "openai_compat", "base_url": "http://localhost:11434/v1", "model": "qwen3:8b"}
 OLD_FIELDS = ("name", "provider", "base_url", "model", "api_key", "temperature", "max_tokens", "notes", "reasoning",
               "caps_override")   # the Profile of Oscar 0.2.1
@@ -69,7 +70,7 @@ class _Settings(unittest.TestCase):
 
 class IdsTest(_Settings):
     def test_a_file_from_before_ids_reads_with_stable_ids_and_the_next_write_keeps_them(self):
-        raw = self.put({"profiles": [WORK, LOCAL], "active_profile": "Local", "prefs": {"DockArea": 1},
+        raw = self.put({"profiles": [NO_KEY, LOCAL], "active_profile": "Local", "prefs": {"DockArea": 1},
                         "model_caps": {"k": {"learned": {"tools": "text"}}}})
         ids = [p.id for p in params.load_profiles()]
         self.assertEqual(ids, [p.id for p in params.load_profiles()])
@@ -79,7 +80,6 @@ class IdsTest(_Settings):
         params.set_bool("PanelAutoOpen", True)
         stored = self.stored()
         self.assertEqual([p["id"] for p in stored["profiles"]], ids)
-        self.assertEqual(stored["profiles"][0]["api_key"], KEY)
         self.assertEqual((stored["prefs"]["DockArea"], stored["model_caps"]), (1, {"k": {"learned": {"tools": "text"}}}))
 
     def test_new_profiles_get_their_own_id(self):
@@ -121,7 +121,7 @@ class BackwardCompatibilityTest(_Settings):
         # what Oscar 0.2.1 does with it: _well_formed, then Profile(**{only the fields it knows})
         self.assertTrue(params._well_formed(state))
         old = [{k: v for k, v in p.items() if k in OLD_FIELDS} for p in state["profiles"]]
-        self.assertEqual([(p["name"], p["api_key"]) for p in old], [("Work", KEY), ("Local", "")])
+        self.assertEqual([(p["name"], p.get("api_key")) for p in old], [("Work", None), ("Local", None)], "no key in it")
         self.assertEqual(state["active_profile"], "Local", "the name an older Oscar reads is kept up to date")
 
     def test_what_an_older_oscar_saved_is_understood(self):
@@ -136,7 +136,7 @@ class BackwardCompatibilityTest(_Settings):
         self.assertEqual([p.id for p in loaded[:2]], ["id-work", "id-local"], "found again by name")
         self.assertTrue(settings_sync.valid_id(loaded[2].id))
         self.assertEqual((params.active_profile_name(), params.active_profile_id()), ("Work", "id-work"))
-        self.assertEqual(loaded[0].api_key, KEY)
+        self.assertEqual(loaded[0].api_key, "", "an older Oscar drops the reference to the key: it is entered again")
 
 
 class SaveMergeTest(_Settings):
@@ -158,7 +158,7 @@ class SaveMergeTest(_Settings):
         self.assertEqual([(p["name"], p["model"]) for p in stored["profiles"]],
                          [("Work (renamed)", "claude-sonnet-4-5"), ("Local", "llama3.3"),
                           ("From the web", "claude-sonnet-4-5")])
-        self.assertEqual(stored["profiles"][0]["api_key"], KEY)
+        self.assertEqual(keystore.load_key(stored["profiles"][0]["key_ref"]), KEY)
         self.assertEqual(stored["active_profile_id"], work.id)
 
 
@@ -187,8 +187,8 @@ class ConfirmationTest(_Settings):
                           "model": "m", "approved": {}, **extra})
 
     def test_no_provider_is_made_for_it(self):
-        from oscar import providers
-        from oscar.provider_transport import ProviderError
+        from freecad.Oscar import providers
+        from freecad.Oscar.provider_transport import ProviderError
 
         for profile in (self.moved(), self.made(), self.moved(api_key="")):
             with self.subTest(profile.name, keyed=bool(profile.api_key)), self.assertRaises(ProviderError) as caught:
@@ -199,7 +199,7 @@ class ConfirmationTest(_Settings):
         providers.make_provider(params.account_profile())
 
     def test_no_test_connection_no_model_list_no_probe(self):
-        from oscar import provider_check, provider_probe
+        from freecad.Oscar import provider_check, provider_probe
 
         def nothing(*args, **kwargs):
             raise AssertionError("no request for a profile waiting for confirmation")
@@ -218,7 +218,7 @@ class ConfirmationTest(_Settings):
 
     def test_the_panel_refuses_to_send(self):
         try:
-            from oscar import panel
+            from freecad.Oscar import panel
         except ImportError as e:
             self.skipTest(f"the panel needs FreeCAD's GUI modules: {e}")
         for profile in (self.moved(), self.made()):
@@ -298,15 +298,16 @@ class ParamsSyncTest(_FakeSession):
         self.assertEqual(syncer.sync()["state"], "synced")
         stored = self.stored()
         work = stored["profiles"][1]
-        self.assertEqual((work["name"], work["model"], work["api_key"]), ("Work (web)", "claude-opus-4-1", KEY))
+        self.assertEqual((work["name"], work["model"], keystore.load_key(work["key_ref"])),
+                         ("Work (web)", "claude-opus-4-1", KEY))
         self.assertEqual(params.active_profile_name(), "Local")
         for key in ("model_caps", "prefs", "net_grants"):
             self.assertEqual(stored[key], before[key], key)
         self.assertEqual(len(self.fake.ai_settings_puts), 1)
 
     def test_a_0_2_1_file_never_approves_an_address_the_website_sets(self):
-        from oscar import providers
-        from oscar.provider_transport import ProviderError
+        from freecad.Oscar import providers
+        from freecad.Oscar.provider_transport import ProviderError
 
         self.put({"profiles": [WORK, dict(LOCAL)], "active_profile": "Work", "prefs": {}})   # no ids, no approvals
         syncer = settings_sync.Syncer(session_for=lambda: self.session, notify=lambda *a: None)
@@ -365,7 +366,7 @@ class ParamsSyncTest(_FakeSession):
 try:
     from PySide import QtWidgets  # noqa: E402
 
-    from oscar import settings_ui  # noqa: E402
+    from freecad.Oscar import settings_ui  # noqa: E402
     _QT_ERROR = None
 except ImportError as e:   # FreeCAD / PySide missing: the dialog tests skip
     _QT_ERROR = e
@@ -445,7 +446,7 @@ class DialogTest(_Settings):
         stored = self.stored()
         self.assertEqual([(p["name"], p["model"]) for p in stored["profiles"][1:]],
                          [("Work (edited here)", "claude-sonnet-4-5"), ("Local", "llama3.3")])
-        self.assertEqual(stored["profiles"][1]["api_key"], KEY)
+        self.assertEqual(keystore.load_key(stored["profiles"][1]["key_ref"]), KEY)
 
     def test_reload_drops_the_unsaved_changes(self):
         work, local = Profile(**WORK), Profile(**LOCAL)

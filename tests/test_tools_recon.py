@@ -21,10 +21,10 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar import prompt, tools  # noqa: E402
-from oscar.flow import tool_category  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
-from oscar.toolrun import LITE_TOOLS, tool_meta  # noqa: E402
+from freecad.Oscar import prompt, tools  # noqa: E402
+from freecad.Oscar.flow import tool_category  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.toolrun import LITE_TOOLS, tool_meta  # noqa: E402
 
 
 def bracket_mesh():
@@ -40,7 +40,7 @@ class ReconToolCase(unittest.TestCase):
         self.addCleanup(self._close)
 
     def _close(self):
-        from oscar.cad.health_eval import clear_cache
+        from freecad.Oscar.cad.health_eval import clear_cache
 
         for name in self._made:
             if name in App.listDocuments():
@@ -82,7 +82,7 @@ class ReconToolModesTest(ReconToolCase):
         doc = self.doc_with_mesh("RRep")
         ctx = ToolContext(turn_id="turn-repair", call_id="call-repair",
                           request="Repair the imported scan")
-        with mock.patch("oscar.netguard.ask_user", return_value="safe_only"):
+        with mock.patch("freecad.Oscar.netguard.ask_user", return_value="safe_only"):
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertIsNotNone(doc.getObject("Scan_repaired"))
@@ -103,7 +103,7 @@ class ReconToolModesTest(ReconToolCase):
         doc = self.doc_with_mesh("RApproved")
         ctx = ToolContext(turn_id="turn-approved", call_id="call-approved",
                           request="Repair only this imported scan")
-        with mock.patch("oscar.netguard.ask_user", return_value="approve") as ask:
+        with mock.patch("freecad.Oscar.netguard.ask_user", return_value="approve") as ask:
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertIsNotNone(doc.getObject("Scan_repaired"))
@@ -118,14 +118,14 @@ class ReconToolModesTest(ReconToolCase):
         doc = self.doc_with_mesh("RRejected")
         ctx = ToolContext(turn_id="turn-rejected", call_id="call-rejected",
                           request="Repair this scan")
-        with mock.patch("oscar.netguard.ask_user", return_value="cancel"):
+        with mock.patch("freecad.Oscar.netguard.ask_user", return_value="cancel"):
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertTrue(is_error, text)
         self.assertIn("user approval was not granted", text)
         self.assertIsNone(doc.getObject("Scan_repaired"))
 
     def test_repair_approval_uses_gui_dispatch_for_preflight_and_execution(self):
-        from oscar import tools_recon
+        from freecad.Oscar import tools_recon
 
         doc = self.doc_with_mesh("RDispatch")
         ctx = ToolContext(turn_id="turn-dispatch", call_id="call-dispatch",
@@ -138,7 +138,7 @@ class ReconToolModesTest(ReconToolCase):
             return real_gui_call(fn, op, timeout, cooperative)
 
         with mock.patch.object(tools_recon, "_gui_call", side_effect=record_dispatch), \
-                mock.patch("oscar.netguard.ask_user", return_value="approve"):
+                mock.patch("freecad.Oscar.netguard.ask_user", return_value="approve"):
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertEqual(dispatched, ["reconstruct_mesh repair approval", "reconstruct_mesh"])
@@ -148,8 +148,8 @@ class ReconToolModesTest(ReconToolCase):
         """P0-b: repair-mode document work dispatches with cooperative=True and hands
         meshops.repair the task's pause, so each independent operation trial yields the
         event loop back (and a Stop is honoured at the next trial boundary)."""
-        from oscar import tools_recon
-        from oscar.recon import meshops
+        from freecad.Oscar import tools_recon
+        from freecad.Oscar.recon import meshops
 
         doc = self.doc_with_mesh("RCoopRepair")
         ctx = ToolContext(turn_id="turn-coop-repair", call_id="call-coop-repair",
@@ -169,10 +169,10 @@ class ReconToolModesTest(ReconToolCase):
             coop_flags.append(cooperative)
             return real_recon_call(fn, op, timeout, cooperative)
 
-        with mock.patch("oscar.recon.meshops.repair", side_effect=spy_repair), \
+        with mock.patch("freecad.Oscar.recon.meshops.repair", side_effect=spy_repair), \
                 mock.patch.object(tools_recon, "_reconstruction_gui_call",
                                   side_effect=spy_recon_call), \
-                mock.patch("oscar.netguard.ask_user", return_value="safe_only"):
+                mock.patch("freecad.Oscar.netguard.ask_user", return_value="safe_only"):
             text, _img, is_error = self.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertIn(True, coop_flags, "repair document work must run in a cooperative task")
@@ -181,8 +181,8 @@ class ReconToolModesTest(ReconToolCase):
         self.assertIsNotNone(doc.getObject("Scan_repaired"))
 
     def test_stale_and_reused_repair_approvals_are_rejected(self):
-        from oscar import tools_recon
-        from oscar.recon import provenance
+        from freecad.Oscar import tools_recon
+        from freecad.Oscar.recon import provenance
 
         doc = self.doc_with_mesh("RStaleApproval")
         mesh_obj = doc.getObject("Scan")
@@ -278,7 +278,7 @@ class ScanQualityRenderTest(unittest.TestCase):
                 "scan_quality": scan_quality}
 
     def test_a_degraded_parametric_result_states_the_cap_and_the_reasons(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         text = _render(self._parametric(
             scan_degraded=["1 doubled-surface region(s) (offsets [0.5] mm)"]))
@@ -287,7 +287,7 @@ class ScanQualityRenderTest(unittest.TestCase):
         self.assertIn("doubled-surface", text)
 
     def test_a_caution_scan_reports_its_notes_without_capping(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         sq = {"readiness": {"verdict": "caution", "reasons": [],
                             "notes": ["outer scan rim present (one-sided/open scan)"]}}
@@ -296,7 +296,7 @@ class ScanQualityRenderTest(unittest.TestCase):
         self.assertNotIn("capped at PARTIAL", text)
 
     def test_the_analysis_payload_carries_the_scan_quality_digest(self):
-        from oscar.tools_recon import _scan_quality_digest
+        from freecad.Oscar.tools_recon import _scan_quality_digest
 
         sq = {"readiness": {"verdict": "degraded", "reasons": ["r"], "notes": []},
               "completeness": {"boundary_loops": 1, "open_chains": 0,
@@ -343,7 +343,7 @@ class G6FillPolicyRenderTest(unittest.TestCase):
         self.addCleanup(case._close)
         doc = case.doc_with_mesh("G6Rep", mesh=self.holed_sheet())
         ctx = ToolContext(turn_id="turn-g6", call_id="call-g6", request="Repair the mesh")
-        with mock.patch("oscar.netguard.ask_user", return_value="approve"):
+        with mock.patch("freecad.Oscar.netguard.ask_user", return_value="approve"):
             text, _img, is_error = case.run_tool(_ctx=ctx, doc_name=doc.Name, mode="repair")
         self.assertFalse(is_error, text)
         self.assertIn("SKIPPED fillupHoles: G6 fill policy", text)
@@ -354,7 +354,7 @@ class G6FillPolicyRenderTest(unittest.TestCase):
                          "a skipped fill must not change a single facet")
 
     def test_parametric_render_states_the_measured_only_mask(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         text = _render({"mode": "parametric", "mesh": "Scan", "supported": True,
                         "meta": {"route": "prismatic_extrusion", "holes": 0},
@@ -384,7 +384,7 @@ class ExactIouRenderTest(unittest.TestCase):
                 "exact_iou": exact_iou}
 
     def test_a_computed_iou_reaches_the_tool_text(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         text = _render(self._parametric({"kind": "exact_iou", "iou": 0.9938, "note": "",
                                          "elapsed_s": 6.2}))
@@ -393,7 +393,7 @@ class ExactIouRenderTest(unittest.TestCase):
         self.assertIn("not used by the result class", text)
 
     def test_the_default_path_stays_silent(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         with mock.patch.dict(os.environ, {"OSCAR_RECON_IOU": ""}):
             text = _render(self._parametric({"kind": "exact_iou", "iou": None,
@@ -401,7 +401,7 @@ class ExactIouRenderTest(unittest.TestCase):
         self.assertNotIn("EXACT IOU", text)
 
     def test_an_opted_in_run_that_could_not_compute_says_why(self):
-        from oscar.tools_recon import _render
+        from freecad.Oscar.tools_recon import _render
 
         note = "skipped: 34628 facets above the 20000 cap (boolean cost)"
         with mock.patch.dict(os.environ, {"OSCAR_RECON_IOU": "1"}):
@@ -452,7 +452,7 @@ class PlanPreviewTest(ReconToolCase):
         # amend: thicken the plate by editing the plan the preview returned —
         # fetch it through the engine (the render is text; the plan rides in
         # the analysis payload path, so rebuild it via reconstruct.preview)
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         result = reconstruct.reconstruct(doc, doc.getObject("Scan").Mesh,
                                          warn_mm=0.5, preview=True)
@@ -472,7 +472,7 @@ class PlanPreviewTest(ReconToolCase):
         self.assertAlmostEqual(float(sheet.get("plate_t")), 12.0, delta=1e-6)
 
     def test_the_survey_cache_reuses_the_recognition(self):
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         doc = self.doc_with_mesh("RCache")
         mesh = doc.getObject("Scan").Mesh
@@ -498,7 +498,7 @@ class UnitsAskGateTest(ReconToolCase):
     def test_a_gate_ambiguous_mesh_asks_through_the_card_and_applies_the_answer(self):
         from test_recon_units import box_mesh
 
-        from oscar import tools_ask
+        from freecad.Oscar import tools_ask
 
         doc = self.doc_with_mesh("UnitsAskT", box_mesh(50.8, 25.4, 12.7))
         cards = []
@@ -525,7 +525,7 @@ class UnitsAskGateTest(ReconToolCase):
     def test_headless_stays_silent_and_honest(self):
         from test_recon_units import box_mesh
 
-        from oscar import tools_ask
+        from freecad.Oscar import tools_ask
 
         doc = self.doc_with_mesh("UnitsAskHeadless", box_mesh(50.8, 25.4, 12.7))
         surface_keep = tools_ask.surface
@@ -553,8 +553,8 @@ class InterpretationAskGateTest(ReconToolCase):
     def test_accepting_the_alternative_steer_prefer_class_into_reconstruct(self):
         from test_recon_units import box_mesh
 
-        from oscar import tools_ask, tools_recon
-        from oscar.recon import reconstruct as _recon
+        from freecad.Oscar import tools_ask, tools_recon
+        from freecad.Oscar.recon import reconstruct as _recon
 
         doc = self.doc_with_mesh("InterpAskT", box_mesh(50.0, 25.0, 12.0))   # mm grid: no units card
         cards = []
@@ -603,7 +603,7 @@ class InterpretationAskGateTest(ReconToolCase):
     def test_headless_probes_nothing(self):
         from test_recon_units import box_mesh
 
-        from oscar import tools_ask, tools_recon
+        from freecad.Oscar import tools_ask, tools_recon
 
         doc = self.doc_with_mesh("InterpAskHeadless", box_mesh(50.8, 25.4, 12.7))
         surface_keep = tools_ask.surface
@@ -629,7 +629,7 @@ class RealAskTransportTest(ReconToolCase):
 
     def _answering_surface(self, pick):
         """A stand-in for the panel's ask surface: it answers like a user would, through the registry."""
-        from oscar import askuser
+        from freecad.Oscar import askuser
 
         def surface(request):
             answer = pick(request.payload)
@@ -642,7 +642,7 @@ class RealAskTransportTest(ReconToolCase):
         return surface
 
     def _run_with_surface(self, surface, doc):
-        from oscar import tools_ask
+        from freecad.Oscar import tools_ask
 
         surface_keep = tools_ask.surface
         tools_ask.surface = surface
@@ -689,8 +689,8 @@ class RealAskTransportTest(ReconToolCase):
     def test_an_interpretation_answered_in_the_panel_steers_the_same_run(self):
         from test_recon_units import box_mesh
 
-        from oscar import tools_recon
-        from oscar.recon import reconstruct as _recon
+        from freecad.Oscar import tools_recon
+        from freecad.Oscar.recon import reconstruct as _recon
 
         doc = self.doc_with_mesh("RealTransportInterp", box_mesh(50.0, 25.0, 12.0))   # mm grid: no units card
         seen = {}
@@ -713,7 +713,7 @@ class RealAskTransportTest(ReconToolCase):
         self.assertEqual(seen.get("prefer_class"), "prismatic")   # the accepted alternative steers THIS run
 
 
-from oscar import tools_recon  # noqa: E402  (the clarification wiring under test)
+from freecad.Oscar import tools_recon  # noqa: E402  (the clarification wiring under test)
 
 
 def _bore_plate(x=30.0, length=60.0):
@@ -736,14 +736,14 @@ class DesignDecisionTransportTest(ReconToolCase):
 
     def setUp(self):
         super().setUp()
-        from oscar.recon import run
+        from freecad.Oscar.recon import run
 
         run.RUNS.clear()
         self.addCleanup(run.RUNS.clear)
         self.cards, self.analyses, self.calls = [], 0, 0
 
     def _wrapped(self):
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         real = reconstruct.reconstruct
 
@@ -765,7 +765,7 @@ class DesignDecisionTransportTest(ReconToolCase):
 
     def _surface(self, pick):
         """A stand-in for the panel's ask surface: it answers like a user would, through the registry."""
-        from oscar import askuser
+        from freecad.Oscar import askuser
 
         def surface(request):
             answer = pick(request.payload)
@@ -788,8 +788,8 @@ class DesignDecisionTransportTest(ReconToolCase):
         return pick
 
     def _run(self, ctx, doc, surface):
-        from oscar import tools_ask
-        from oscar.recon import reconstruct
+        from freecad.Oscar import tools_ask
+        from freecad.Oscar.recon import reconstruct
 
         real, wrapped = self._wrapped()
         saved = tools_ask.surface
@@ -811,7 +811,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         return next(o for o in doc.Objects if o.TypeId == "PartDesign::Hole")
 
     def test_a_through_answer_in_the_panel_reaches_the_model_through_the_real_transport(self):
-        from oscar.recon import run
+        from freecad.Oscar.recon import run
 
         doc = self.doc_with_mesh("DesignTransport", Mesh.Mesh(_bore_plate().tessellate(0.1)))
         ctx = ToolContext(conversation_id="chat-1", turn_id="turn-1", request="Reconstruct the scanned plate")
@@ -847,7 +847,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         self.assertTrue(body.Shape.isInside(App.Vector(30, 20, 2), 1e-6, True))
 
     def test_an_invalid_custom_answer_is_asked_again_with_the_reason_and_records_nothing_until_valid(self):
-        from oscar.recon import run
+        from freecad.Oscar.recon import run
 
         doc = self.doc_with_mesh("DesignTransportInvalid", Mesh.Mesh(_bore_plate().tessellate(0.1)))
         ctx = ToolContext(conversation_id="chat-1", turn_id="turn-1")
@@ -864,7 +864,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         self.assertEqual(run.RUNS.snapshot(), [])
 
     def test_a_call_that_ends_with_its_question_unanswered_suspends_the_run_and_the_next_call_resumes_it(self):
-        from oscar.recon import run
+        from freecad.Oscar.recon import run
 
         doc = self.doc_with_mesh("DesignTransportResume", Mesh.Mesh(_bore_plate().tessellate(0.1)))
 
@@ -928,8 +928,8 @@ class DesignDecisionTransportTest(ReconToolCase):
         self._assert_through(doc)
 
     def test_a_cancelled_run_is_never_suspended_and_the_next_call_starts_a_new_run(self):
-        from oscar import askuser
-        from oscar.recon import run
+        from freecad.Oscar import askuser
+        from freecad.Oscar.recon import run
 
         doc = self.doc_with_mesh("DesignTransportCancel", Mesh.Mesh(_bore_plate().tessellate(0.1)))
         stop = threading.Event()
@@ -956,7 +956,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         self._assert_through(doc)
 
     def test_the_same_mesh_reuses_a_confirmed_answer_in_a_later_run(self):
-        from oscar.recon import uncertainty
+        from freecad.Oscar.recon import uncertainty
 
         doc = self.doc_with_mesh("DesignTransportReuse", Mesh.Mesh(_bore_plate().tessellate(0.1)))
         store = uncertainty.DecisionStore(os.path.join(isolation.fresh_dir("store_"), "clarifications.json"))
@@ -984,7 +984,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         self.assertEqual(store.count(), 1)
 
     def test_another_mesh_cannot_reuse_the_answer(self):
-        from oscar.recon import uncertainty
+        from freecad.Oscar.recon import uncertainty
 
         store = uncertainty.DecisionStore(os.path.join(isolation.fresh_dir("store_"), "clarifications.json"))
         first_doc = self.doc_with_mesh("DesignTransportMeshA", Mesh.Mesh(_bore_plate().tessellate(0.1)))
@@ -1005,7 +1005,7 @@ class DesignDecisionTransportTest(ReconToolCase):
         self.assertEqual(store.count(), 2)                            # each mesh its own decision
 
     def test_another_chat_cannot_resume_a_suspended_run(self):
-        from oscar.recon import run
+        from freecad.Oscar.recon import run
 
         doc = self.doc_with_mesh("DesignTransportChat", Mesh.Mesh(_bore_plate().tessellate(0.1)))
 

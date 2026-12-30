@@ -1,4 +1,4 @@
-"""Tests for oscar.kit.geometry and oscar.kit._cutters: tags, scanning, the Builder primitives and the snap-fit numbers.
+"""Tests for freecad.Oscar.kit.geometry and freecad.Oscar.kit._cutters: tags, scanning, the Builder primitives and the snap-fit numbers.
 
 The pure parts (formatting, ``barb_profile``, ``hook_plans``) need only FreeCAD's Part module for the polygon prism; everything that
 touches a document runs under freecadcmd (tests/run.py) and is skipped on a plain interpreter. The board is the byte-identical copy
@@ -18,14 +18,14 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import spec  # noqa: E402
+from freecad.Oscar.kit import spec  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
     import Part  # noqa: E402
-    from oscar.kit import _cutters as C  # noqa: E402
-    from oscar.kit import build, params  # noqa: E402
-    from oscar.kit import geometry as G  # noqa: E402
+    from freecad.Oscar.kit import _cutters as C  # noqa: E402
+    from freecad.Oscar.kit import build, params  # noqa: E402
+    from freecad.Oscar.kit import geometry as G  # noqa: E402
 except ImportError:
     App = None
 

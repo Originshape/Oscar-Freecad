@@ -22,7 +22,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _buildcore, _partbuild, builder, schema
+from freecad.Oscar.plan import _buildcore, _partbuild, builder, schema
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures", "plans")
@@ -334,7 +334,7 @@ class V1RegressionTest(_DocTest):
         self.assertEqual(len(doc.Objects), 0)
 
     def test_the_solid_builder_table_is_the_registry(self):
-        from oscar.plan import _featurebuild
+        from freecad.Oscar.plan import _featurebuild
         self.assertEqual(set(_featurebuild.SOLID_BUILDERS),
                          {n for n, o in schema.OPS.items() if o.kind == "solid"})
         for name, spec in schema.OPS.items():
@@ -346,7 +346,7 @@ class RegistryDrivenUnknownOpTest(_DocTest):
     def test_an_op_without_a_translator_is_refused_by_the_builder_not_the_validator(self):
         from unittest import mock
 
-        from oscar.plan import _featurebuild
+        from freecad.Oscar.plan import _featurebuild
         plan = plate_plan("noop", [{"id": "round", "op": "fillet", "size": "round_r", "edges": "vertical"}],
                           round_r=1)
         doc = self.new_doc("NoTranslator")
@@ -362,7 +362,7 @@ class ToolWiringTest(_DocTest):
     """apply_feature_plan / reapply_plan_feature / feature_tree_status as the model sees them."""
 
     def test_the_descriptions_teach_schema_2(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         plan_tool = tools.tool_meta("apply_feature_plan")
         for needle in ("schema_version 1 or 2", "fillet", "chamfer", "thickness", "linear_pattern", "polar_pattern",
                        "mirror", "boss", "profiles", "parts", "assembly", "source{kind", "edges_of_feature:<id>",
@@ -374,7 +374,7 @@ class ToolWiringTest(_DocTest):
         self.assertIn("multi-part", tools.tool_meta("feature_tree_status").description)
 
     def test_the_compact_example_in_the_hint_is_a_valid_plan(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         text = tools._PLAN_SCHEMA_HINT
         example = json.loads(text[text.index('{"schema_version":2'):])
         ok, errors, _w = schema.validate(example)
@@ -385,7 +385,7 @@ class ToolWiringTest(_DocTest):
         self.assertEqual([f["op"] for f in result["features"]], ["sketch", "pad", "fillet"])
 
     def test_a_typo_reaches_the_model_with_the_field_and_the_nearest_spelling(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc = self.new_doc("WireTypo")
         plan = plate_plan("typo", [{"id": "f3", "op": "fillet", "size": "round_r", "edges": "vertcal"}], round_r=2)
         text, _image, is_error = tools.run_tool("apply_feature_plan", {"doc_name": doc.Name, "plan": plan})
@@ -396,7 +396,7 @@ class ToolWiringTest(_DocTest):
         self.assertEqual(len(doc.Objects), 0)                    # nothing was built from a rejected plan
 
     def test_a_build_failure_names_the_feature_and_what_was_completed(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc = self.new_doc("WireFail")
         plan = plate_plan("big", [{"id": "round", "op": "fillet", "size": "round_r", "edges": "vertical"}], round_r=45)
         text, _image, is_error = tools.run_tool("apply_feature_plan", {"doc_name": doc.Name, "plan": plan})
@@ -405,7 +405,7 @@ class ToolWiringTest(_DocTest):
         self.assertIn("Completed features: ['base_sk', 'base_pad']", text)
 
     def test_reapply_plan_feature_takes_a_v2_plan(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc, _r = self.build(plate_plan("wf", [hole(x="hole_x"), {"id": "row", "op": "linear_pattern", "of": "hole1",
                                                                    "count": "n_holes", "spacing": "pitch"}],
                                         hole_x=-10, hole_d=4, n_holes=3, pitch=10), "WireFeature")

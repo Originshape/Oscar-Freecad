@@ -1,4 +1,4 @@
-"""K4: ``oscar.recon.units`` — source-unit metadata (3MF re-read from the source file; the
+"""K4: ``freecad.Oscar.recon.units`` — source-unit metadata (3MF re-read from the source file; the
 importer drops it — verified), transparent mm/inch plausibility (grid roundness evidence,
 never size assumptions), safe ×25.4 conversion on working copies, user confirmation, and the
 reconstruction gate: an unconfirmed mm/inch interpretation can never yield a VERIFIED
@@ -23,7 +23,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import provenance, units  # noqa: E402
+from freecad.Oscar.recon import provenance, units  # noqa: E402
 
 
 def box_mesh(x, y, z, tess=None):
@@ -193,7 +193,7 @@ class GateTest(unittest.TestCase):
         return Mesh.Mesh(shape.tessellate(0.762))
 
     def test_unconfirmed_mismatch_caps_the_outcome(self):
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         mesh = self._inch_bracket()
         report = units.analyse_units(mesh)
@@ -210,7 +210,7 @@ class GateTest(unittest.TestCase):
                          units.POSSIBLE_MM_INCH_MISMATCH)
 
     def test_user_confirmed_mm_allows_full_verification(self):
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         mesh = self._inch_bracket()
         doc = App.newDocument("k4gate2")
@@ -227,7 +227,7 @@ class GateTest(unittest.TestCase):
 
 class IntegrationTest(unittest.TestCase):
     def test_analysis_payload_carries_the_unit_report(self):
-        from oscar.tools_recon import _analysis_payload
+        from freecad.Oscar.tools_recon import _analysis_payload
 
         doc = App.newDocument("k4i")
         self.addCleanup(App.closeDocument, "k4i")
@@ -241,8 +241,8 @@ class IntegrationTest(unittest.TestCase):
         json.dumps(payload["extra"])                    # fully JSON-serialisable
 
     def test_the_tool_renders_the_unit_status(self):
-        from oscar import tools
-        from oscar.toolctx import ToolContext, use_context
+        from freecad.Oscar import tools
+        from freecad.Oscar.toolctx import ToolContext, use_context
 
         doc = App.newDocument("k4r")
         self.addCleanup(App.closeDocument, "k4r")
@@ -257,8 +257,8 @@ class IntegrationTest(unittest.TestCase):
         self.assertIn("please confirm the intended units", text)
 
     def test_user_confirmation_is_persisted_on_the_mesh(self):
-        from oscar import tools
-        from oscar.toolctx import ToolContext, use_context
+        from freecad.Oscar import tools
+        from freecad.Oscar.toolctx import ToolContext, use_context
 
         doc = App.newDocument("k4u")
         self.addCleanup(App.closeDocument, "k4u")

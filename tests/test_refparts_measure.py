@@ -23,7 +23,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.refparts import catalog, importref, measure, measure_mesh, measure_params  # noqa: E402
+from freecad.Oscar.refparts import catalog, importref, measure, measure_mesh, measure_params  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "refparts")
 STEP = os.path.join(FIXTURES, "pi4_like.step")
@@ -591,7 +591,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.m = measure.analyze(records(pi_shapes()), board=BOARD, object_name="Ref_RPI4B")
 
     def table(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         return {r["name"]: r for r in params.Params(self.doc).table()}
 
@@ -622,7 +622,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertIn("Ref_RPI4B", rows["board_len"]["note"])
 
     def test_write_adopts_an_existing_sheet_and_never_duplicates_it(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("wall_t", 2.4, source="user_requirement")
@@ -637,7 +637,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual([d["name"] for d in report["diff"]], ["pcb_t"])
 
     def test_a_user_requirement_is_never_overwritten(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("board_len", 90.0, source="user_requirement")
         report = measure_params.sync(self.doc, self.m, write=True)
@@ -647,7 +647,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(report["diff"][0]["measured"], 85.0)
 
     def test_pcb_t_tallest_z_and_bottom_z_are_one_group(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("tallest_z", 20.0, source="user_requirement")
         report = measure_params.sync(self.doc, self.m, write=True)
@@ -659,7 +659,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertNotIn("pcb_t", self.table(), "no half-written group")
 
     def test_formula_rows_are_left_alone(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("board_w", 56.0, source="datasheet")
@@ -672,7 +672,7 @@ class ParamsSyncTest(unittest.TestCase):
         report = measure_params.sync(self.doc, self.m, write=False)
         self.assertEqual((report["sheet"], report["written"], report["diff"]), (False, [], []))
         self.assertIsNone(self.doc.getObject("Params"))
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("board_len", 86.0, source="assumption")
@@ -684,7 +684,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(self.table(), before)
 
     def test_differences_below_the_tolerance_are_not_reported(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("board_len", 85.004, source="assumption")
         self.assertEqual(measure_params.sync(self.doc, self.m, write=False)["diff"], [])
@@ -697,7 +697,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(self.table(), first)
 
     def test_one_failing_row_does_not_stop_the_others(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         real = params.Params.set
 

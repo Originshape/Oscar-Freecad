@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""OriginShape's Terms in Oscar (oscar/auth/consent.py with the account snapshot and the session): what /v1/me says
+"""OriginShape's Terms in Oscar (freecad/Oscar/auth/consent.py with the account snapshot and the session): what /v1/me says
 about them (a server from before the Terms asks nothing), the prompt's logic (the box ticked by default; Continue
 posts accept_terms, the current version and marketing_emails null; an unticked box sends nothing and keeps the account
 blocked for chat, never another provider), POST /v1/me/consent against the fake server (200 updates the snapshot with
@@ -21,9 +21,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import panel_render as pr  # noqa: E402
-from oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import AuthError, AuthUnavailable, TokenSet  # noqa: E402
+from freecad.Oscar import panel_render as pr  # noqa: E402
+from freecad.Oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError, AuthUnavailable, TokenSet  # noqa: E402
 from support.fake_originshape import FakeOriginShape, default_me  # noqa: E402
 
 APP = "https://app.originshape.design"

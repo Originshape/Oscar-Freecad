@@ -1,4 +1,4 @@
-"""oscar.flow_guard: the reasoning Watchdog and the FailureBreaker (pure Python, injected clock)."""
+"""freecad.Oscar.flow_guard: the reasoning Watchdog and the FailureBreaker (pure Python, injected clock)."""
 
 import os
 import sys
@@ -10,8 +10,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.flow import FailureBreaker, Watchdog, WatchdogConfig  # noqa: E402
-from oscar.providers import ToolCall  # noqa: E402
+from freecad.Oscar.flow import FailureBreaker, Watchdog, WatchdogConfig  # noqa: E402
+from freecad.Oscar.providers import ToolCall  # noqa: E402
 
 
 class Clock:

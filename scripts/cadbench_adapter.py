@@ -36,8 +36,8 @@ def _grade_one(shape, mesh, recon):
     """Comparable metrics for one case: exact IoU + sampled Chamfer."""
     import numpy as np
 
-    from oscar.cad.imported import solid_from_mesh
-    from oscar.recon import deviation
+    from freecad.Oscar.cad.imported import solid_from_mesh
+    from freecad.Oscar.recon import deviation
 
     rows = {"outcome": recon.get("outcome"),
             "features": (recon.get("build") or {}).get("feature_count"),
@@ -67,7 +67,7 @@ def run(cases_dir, out_dir, warn_mm=0.5):
     import Mesh
 
     sys.path.insert(0, ROOT)
-    from oscar.recon import reconstruct
+    from freecad.Oscar.recon import reconstruct
 
     stls = sorted(f for f in os.listdir(cases_dir) if f.lower().endswith(".stl"))
     results = []

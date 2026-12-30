@@ -1,4 +1,4 @@
-"""Searching the panel's chats (oscar.chatsearch): every word as a word prefix, in any order, case- and
+"""Searching the panel's chats (freecad.Oscar.chatsearch): every word as a word prefix, in any order, case- and
 accent-insensitive, in the title or in one message. Pure logic; runs under any interpreter."""
 
 import os
@@ -11,7 +11,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
-from oscar import chatsearch  # noqa: E402
+from freecad.Oscar import chatsearch  # noqa: E402
 
 CHATS = [
     ("Raspberry Pi 4 housing", [("user", "A housing for a Pi 4 with vents"), ("assistant", "Built the shell, 2 mm walls.")]),

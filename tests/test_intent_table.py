@@ -16,7 +16,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.flow import INTENTS, WORK, Ledger, classify_intent, extract_requirements, is_continuation, needs_reference  # noqa: E402
+from freecad.Oscar.flow import INTENTS, WORK, Ledger, classify_intent, extract_requirements, is_continuation, needs_reference  # noqa: E402
 
 # (typed text, intent)
 TABLE = [
@@ -269,7 +269,7 @@ class ReferenceAndRequirementsTest(unittest.TestCase):
 try:
     from support.realflow import RealFlowCase
     from support.scripted_llm import call, calls, say
-    from oscar.providers import Message
+    from freecad.Oscar.providers import Message
 except ImportError:      # a pure interpreter: the table above still runs
     RealFlowCase = None
 

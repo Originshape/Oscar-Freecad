@@ -1,7 +1,7 @@
 """Regression tests for the panel review fixes (panel-a-*, panel-b-*).
 
-The chat panel (oscar/panel.py), the runtime UI renamer (oscar/ui_rebrand.py)
-and the application commands (oscar/commands.py). Runs in the console
+The chat panel (freecad/Oscar/panel.py), the runtime UI renamer (freecad/Oscar/ui_rebrand.py)
+and the application commands (freecad/Oscar/commands.py). Runs in the console
 interpreter: no real window is ever shown (widgets that need layout carry
 WA_DontShowOnScreen, and the platform plugin is forced to ``offscreen`` when
 this module creates the QApplication), no network.
@@ -35,7 +35,7 @@ if "FreeCADGui" not in sys.modules:
 
 try:
     from PySide import QtCore, QtGui, QtWidgets
-    from oscar import panel as panel_mod
+    from freecad.Oscar import panel as panel_mod
 except Exception:  # pragma: no cover - GUI-less interpreter
     QtCore = QtGui = QtWidgets = panel_mod = None
 
@@ -53,12 +53,12 @@ def _qapp():
 
 def _make_panel():
     """A real OscarPanel that sees no persisted chats and never shows."""
-    from oscar import chats
+    from freecad.Oscar import chats
 
     with mock.patch.object(chats, "list_sessions", return_value=[]):
         panel = panel_mod.OscarPanel()
     # the panel installs a hook on this module global; do not leak it
-    from oscar import netguard
+    from freecad.Oscar import netguard
 
     netguard.on_permission_wait = None
     # layout needs a visible widget; this one is never put on screen
@@ -457,7 +457,7 @@ class RevertTurnTest(_PanelCase):
         self.panel.deleteLater()
 
     def _engine(self, result):
-        return mock.patch("oscar.cad.get_engine", return_value=types.SimpleNamespace(
+        return mock.patch("freecad.Oscar.cad.get_engine", return_value=types.SimpleNamespace(
             revert_turn=lambda snapshot: result))
 
     def test_failed_revert_leaves_the_card_revertible(self):
@@ -717,7 +717,7 @@ class CardHeaderTest(_PanelCase):
 
 class DockPersistenceTest(_PanelCase):
     def setUp(self):
-        from oscar import params
+        from freecad.Oscar import params
 
         self.params = params
         self._saved = (params.get_int("DockArea", 2),
@@ -785,7 +785,7 @@ class SettingsCommandTest(_PanelCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        from oscar import commands
+        from freecad.Oscar import commands
 
         cls.commands = commands
 
@@ -813,7 +813,7 @@ class SettingsCommandTest(_PanelCase):
 
         gui = types.SimpleNamespace(getMainWindow=lambda: window)
         with mock.patch.object(self.commands, "Gui", gui), \
-                mock.patch("oscar.settings_ui.SettingsDialog", FakeDialog):
+                mock.patch("freecad.Oscar.settings_ui.SettingsDialog", FakeDialog):
             self.commands.SettingsCommand().Activated()
         return widget
 

@@ -1,4 +1,4 @@
-"""Cooperative GUI tasks (``oscar.cad.dispatch`` ``cooperative=True`` / ``breathe``) and the responsive
+"""Cooperative GUI tasks (``freecad.Oscar.cad.dispatch`` ``cooperative=True`` / ``breathe``) and the responsive
 reconstruction path built on them.
 
 Under ``freecadcmd`` there is no FreeCAD GUI, so the test thread IS the stand-in GUI thread: it owns the
@@ -27,7 +27,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # a stand-in GUI thread, never a window
 
-from oscar.cad import dispatch  # noqa: E402
+from freecad.Oscar.cad import dispatch  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
@@ -229,8 +229,8 @@ class CooperativeDispatchTest(unittest.TestCase):
         """Live-GUI finding: the panel refuses a card that belongs to another chat; that refusal is raised
         inside the GUI-thread call, which the dispatcher reports as a VALUE — the tool used to ignore that
         value and wait out its whole request timeout for an answer to a card nobody ever saw."""
-        from oscar import askuser, toolctx, tools_ask
-        from oscar.tools import ToolError
+        from freecad.Oscar import askuser, toolctx, tools_ask
+        from freecad.Oscar.tools import ToolError
 
         def refuse(_request):
             raise RuntimeError("the decision belongs to another chat")
@@ -274,7 +274,7 @@ class ResponsiveReconstructionTest(unittest.TestCase):
         dispatch.init()
 
     def setUp(self):
-        from oscar.recon import reconstruct
+        from freecad.Oscar.recon import reconstruct
 
         self.doc = App.newDocument("responsive_probe")
         self.obj = self.doc.addObject("Mesh::Feature", "Mesh")
@@ -296,7 +296,7 @@ class ResponsiveReconstructionTest(unittest.TestCase):
         return carry
 
     def _document_pass(self, prepared, should_stop=None):
-        from oscar import tools_recon
+        from freecad.Oscar import tools_recon
 
         def task():
             return tools_recon._task(self.doc.Name, "parametric", "", 0.3, progress=self.stages.append,
@@ -332,8 +332,8 @@ class ResponsiveReconstructionTest(unittest.TestCase):
             if activity == "geometric_validation":            # the tree is built: Stop while it is measured
                 flag.set()
 
-        from oscar import tools_recon
-        from oscar.plan import builder
+        from freecad.Oscar import tools_recon
+        from freecad.Oscar.plan import builder
 
         def task():
             try:
@@ -367,7 +367,7 @@ class ResponsiveReconstructionTest(unittest.TestCase):
             if activity == "native_cad_construction":
                 close_now.set()
 
-        from oscar import tools_recon
+        from freecad.Oscar import tools_recon
 
         def task():
             try:
@@ -430,8 +430,8 @@ class ResponsiveReconstructionTest(unittest.TestCase):
             if activity == "native_cad_construction":
                 flag.set()
 
-        from oscar import tools_recon
-        from oscar.plan import builder
+        from freecad.Oscar import tools_recon
+        from freecad.Oscar.plan import builder
 
         def task():
             try:

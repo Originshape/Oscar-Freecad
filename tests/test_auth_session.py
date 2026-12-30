@@ -1,4 +1,4 @@
-"""oscar.auth.session (and account.fetch_me / fetch_models): the session of one API URL against the fake OriginShape API.
+"""freecad.Oscar.auth.session (and account.fetch_me / fetch_models): the session of one API URL against the fake OriginShape API.
 
 Covered: 10 threads -> exactly one refresh; proactive renewal 60 s before expiry; the rotated refresh token is
 persisted (a restart can still refresh, with no reuse detected); invalid_grant -> signed out, store cleared,
@@ -23,9 +23,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.keystore import KeystoreError, StoredCredential  # noqa: E402
-from oscar.auth.transport import AuthError, AuthUnavailable, SignedOut, TokenSet  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.keystore import KeystoreError, StoredCredential  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError, AuthUnavailable, SignedOut, TokenSet  # noqa: E402
 from support.fake_originshape import FakeOriginShape, envelope  # noqa: E402
 
 

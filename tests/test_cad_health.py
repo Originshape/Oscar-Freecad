@@ -21,10 +21,10 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import Sketcher  # noqa: E402
 
-from oscar.cad import health, health_eval  # noqa: E402
-from oscar.cad.health_types import (FINDING_CODES, TRANSIENT_SUFFIX, Finding, HealthReport, ObjectDelta,  # noqa: E402
+from freecad.Oscar.cad import health, health_eval  # noqa: E402
+from freecad.Oscar.cad.health_types import (FINDING_CODES, TRANSIENT_SUFFIX, Finding, HealthReport, ObjectDelta,  # noqa: E402
                                     ObjRow, StateSnapshot, delta_between)
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -133,7 +133,7 @@ class FindingAndSnapshotTypesTest(unittest.TestCase):
             self.assertTrue(trigger)
 
     def test_num_is_json_safe(self):
-        from oscar.cad.health_types import _num
+        from freecad.Oscar.cad.health_types import _num
         self.assertIsNone(_num(float("nan")))
         self.assertIsNone(_num(float("inf")))
         self.assertIsNone(_num("x"))
@@ -922,7 +922,7 @@ class ViaDispatchTest(DocCase):
         self.assertIsNotNone(health.snapshot_via_dispatch(self.doc.Name.lower()))
 
     def test_unknown_document_gives_none_and_logs_health_error(self):
-        with mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.turnlog.log_event") as log:
             self.assertIsNone(health.snapshot_via_dispatch("NoSuchDoc"))
             self.assertIsNone(health.health_via_dispatch("NoSuchDoc"))
         self.assertEqual({c.args[0] for c in log.call_args_list}, {"health_error"})
@@ -951,7 +951,7 @@ class ViaDispatchTest(DocCase):
 
     def test_stop_from_the_bound_context_abandons_the_call(self):
         self.box("A")
-        with mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.turnlog.log_event") as log:
             with use_context(ToolContext(should_stop=lambda: True)):
                 self.assertIsNone(health.snapshot_via_dispatch(None))
                 self.assertIsNone(health.health_via_dispatch(None))
@@ -961,7 +961,7 @@ class ViaDispatchTest(DocCase):
 
     def test_a_dispatcher_that_raises_never_propagates(self):
         with mock.patch.object(health._dispatch, "dispatch", side_effect=RuntimeError("boom")), \
-                mock.patch("oscar.turnlog.log_event") as log:
+                mock.patch("freecad.Oscar.turnlog.log_event") as log:
             self.assertIsNone(health.snapshot_via_dispatch(None))
         self.assertEqual(log.call_args.kwargs["error"], "boom")
 

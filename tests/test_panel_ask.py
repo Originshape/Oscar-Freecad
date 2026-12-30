@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ask_user decision cards on the panel: surface registration, anchor answers through the
 registry, the QuestionsBar interception (option + typed custom), wizard in-place advance, chat
-isolation and the settle states (the panel._ask_surface cluster of oscar/panel.py)."""
+isolation and the settle states (the panel._ask_surface cluster of freecad/Oscar/panel.py)."""
 
 import os
 import sys
@@ -15,8 +15,8 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
 from test_panel_logic import PanelTestCase  # noqa: E402
-from oscar import askuser, tools_ask  # noqa: E402
-from oscar.panel import Block  # noqa: E402
+from freecad.Oscar import askuser, tools_ask  # noqa: E402
+from freecad.Oscar.panel import Block  # noqa: E402
 
 QUESTION = {
     "title": "Which unit is Base.STL in?",
@@ -243,7 +243,7 @@ class AskCardTest(PanelTestCase):
         self.assertEqual(record["payload"]["title"], QUESTION["title"])
 
     def test_the_restore_card_renders_persisted_decisions(self):
-        from oscar import panel_render
+        from freecad.Oscar import panel_render
 
         meta = {"v": 1, "request": "rebuild the bracket", "outcome": "answered", "header": "", "steps": [],
                 "asks": [{"request_id": "abc123", "state": "answered", "created_ts": 0.0, "resolved_ts": 1.0,

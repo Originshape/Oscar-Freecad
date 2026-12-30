@@ -26,10 +26,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import __version__, models, provider_chat, provider_originshape, provider_probe, providers  # noqa: E402
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import LLM_NOT_CONFIGURED_MESSAGE, TokenSet  # noqa: E402
-from oscar.provider_transport import ProviderError  # noqa: E402
+from freecad.Oscar import __version__, models, provider_chat, provider_originshape, provider_probe, providers  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import LLM_NOT_CONFIGURED_MESSAGE, TokenSet  # noqa: E402
+from freecad.Oscar.provider_transport import ProviderError  # noqa: E402
 from support.fake_originshape import (GATEWAY_PATH, FakeOriginShape, envelope, gateway_error, raw_reply,  # noqa: E402
                                       sse_text)
 
@@ -43,7 +43,7 @@ TURN_ID = "T20261007-101011-9f3e"
 
 
 def bare_profile(provider: str, model: str, base_url: str = "") -> types.SimpleNamespace:
-    """A profile as the provider reads it (``oscar.params`` imports FreeCAD, so the pure suite cannot build one)."""
+    """A profile as the provider reads it (``freecad.Oscar.params`` imports FreeCAD, so the pure suite cannot build one)."""
     return types.SimpleNamespace(name="t", provider=provider, base_url=base_url, model=model, api_key="",
                                  temperature=1.0, max_tokens=32000, reasoning="auto", caps_override={})
 

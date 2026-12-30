@@ -22,10 +22,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore
-    from oscar import agent, chats, panel, params
-    from oscar.cad import dispatch
-    from oscar.panel import Block
-    from oscar.toolctx import ToolOutcome, current_context
+    from freecad.Oscar import agent, chats, panel, params
+    from freecad.Oscar.cad import dispatch
+    from freecad.Oscar.panel import Block
+    from freecad.Oscar.toolctx import ToolOutcome, current_context
     from test_panel_flow import FlowTestCase, png
     from test_panel_logic import GOOD_SNAPSHOT
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
@@ -74,7 +74,7 @@ class EndToEndTest(FlowTestCase):
         self.addCleanup(dispatch.shutdown)
         for patcher in (mock.patch.object(params, "active_profile",
                                           return_value=params.Profile(name="t", provider="openai_compat", model="m")),
-                        mock.patch("oscar.cad.get_engine", return_value=engine),
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=engine),
                         mock.patch.object(agent._tools, "run_tool", fake_run_tool)):
             patcher.start()
             self.addCleanup(patcher.stop)

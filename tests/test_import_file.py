@@ -29,8 +29,8 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.cad import get_engine, imported  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.cad import get_engine, imported  # noqa: E402
 
 
 def _cube(size=20.0, at=(0.0, 0.0, 0.0)):

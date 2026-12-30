@@ -18,7 +18,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.recon.reconstruct import _geometric_ok  # noqa: E402
+from freecad.Oscar.recon.reconstruct import _geometric_ok  # noqa: E402
 
 
 class GeometricOkTest(unittest.TestCase):
@@ -83,7 +83,7 @@ class AlignedNeverUpgradesTest(unittest.TestCase):
         import FreeCAD as App  # noqa: F401 - Part/Mesh resolve after the runtime is up
         import Part
 
-        from oscar.recon import deviation
+        from freecad.Oscar.recon import deviation
 
         shape = Part.makeBox(60, 40, 10)
         mesh = self._misaligned_mesh(shape, 2.0, (0.5, -0.3, 0.2))
@@ -107,7 +107,7 @@ class AlignedNeverUpgradesTest(unittest.TestCase):
         import Mesh
         import Part
 
-        from oscar.recon import reconstruct as rc
+        from freecad.Oscar.recon import reconstruct as rc
 
         box = Part.makeBox(60, 40, 10).cut(
             Part.makeCylinder(3.3, 30, App.Vector(15, 10, -10)))

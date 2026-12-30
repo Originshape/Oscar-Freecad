@@ -16,7 +16,7 @@ isolation.isolate_process()
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from oscar import project_export as X  # noqa: E402
+from freecad.Oscar import project_export as X  # noqa: E402
 
 
 class DrawingExportTest(unittest.TestCase):

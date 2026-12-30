@@ -1,4 +1,4 @@
-"""oscar.prompt against the REAL tool registry (every ``tools_*`` module, kit tools included) and the lite persona.
+"""freecad.Oscar.prompt against the REAL tool registry (every ``tools_*`` module, kit tools included) and the lite persona.
 
 * the full-registry lint: every tool a prompt text names is registered, visible to the intent the text is for, and the
   tool lists / sets the prompt module assumes (the 19 lite tools, the kit-hidden tools) are the ones the registry applies;
@@ -23,8 +23,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import context, flow, models, params, prompt, providers, toolrun, tools  # noqa: E402
-from oscar.kit import spec as kit_spec  # noqa: E402
+from freecad.Oscar import context, flow, models, params, prompt, providers, toolrun, tools  # noqa: E402
+from freecad.Oscar.kit import spec as kit_spec  # noqa: E402
 from support.realflow import RealFlowCase  # noqa: E402
 from support.scripted_llm import Round, call, calls, say  # noqa: E402
 from support.server import ScriptedServer  # noqa: E402
@@ -230,7 +230,7 @@ class EnclosureSequenceTest(unittest.TestCase):
 
     def test_the_panel_menu_labels_every_template(self):
         try:
-            from oscar import panel
+            from freecad.Oscar import panel
         except ImportError:
             self.skipTest("the panel needs Qt")
         self.assertLessEqual(set(prompt.TEMPLATES), set(panel.OscarPanel._TEMPLATE_LABELS))

@@ -18,10 +18,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.agent_ctx import playbooks_for  # noqa: E402
-from oscar.flow import (Ledger, finish_gate, mesh_ambiguous,  # noqa: E402
+from freecad.Oscar.agent_ctx import playbooks_for  # noqa: E402
+from freecad.Oscar.flow import (Ledger, finish_gate, mesh_ambiguous,  # noqa: E402
                         mesh_operation, seed_template)
-from oscar.flow_intent import classify_intent  # noqa: E402
+from freecad.Oscar.flow_intent import classify_intent  # noqa: E402
 
 
 def ledger_for(text, mesh_intent=None):
@@ -238,7 +238,7 @@ class GateAndPlaybookTest(unittest.TestCase):
 
     @staticmethod
     def _state(**kw):
-        from oscar.flow import TurnState
+        from freecad.Oscar.flow import TurnState
 
         base = dict(is_work_turn=True, geometry_ok=1, deliver_ok=0, open_errors=[],
                     last_script_fail="", validation=None, last_geometry_step=1,
@@ -247,7 +247,7 @@ class GateAndPlaybookTest(unittest.TestCase):
         return TurnState(**base)
 
     def test_finish_gate_fires_on_mesh_intent_without_reconstruction_wording(self):
-        from oscar.flow import AgentConfig
+        from freecad.Oscar.flow import AgentConfig
 
         led = ledger_for("turn this stl into native freecad")     # no trigger words at all
         led.reference_status = "none"
@@ -256,7 +256,7 @@ class GateAndPlaybookTest(unittest.TestCase):
                       "a mesh reconstruction must not escape accuracy validation by wording")
 
     def test_finish_gate_clears_when_deviation_ran(self):
-        from oscar.flow import AgentConfig
+        from freecad.Oscar.flow import AgentConfig
 
         led = ledger_for("turn this stl into native freecad")
         led.reference_status = "none"
@@ -590,7 +590,7 @@ class AuthorizationSpecTest(unittest.TestCase):
         import FreeCAD as App
         import Mesh
         import Part
-        from oscar.recon import meshops
+        from freecad.Oscar.recon import meshops
 
         pts, facs = Part.makeBox(20, 20, 5).tessellate(2.0)
         mesh = Mesh.Mesh((list(pts), [tuple(f) for f in facs]))
@@ -634,7 +634,7 @@ class AuthorizationSpecTest(unittest.TestCase):
 
 
 def _newest_spec(ledger, sid):
-    from oscar.flow_mesh import _newest_identity
+    from freecad.Oscar.flow_mesh import _newest_identity
 
     ident = _newest_identity(ledger, sid)
     return list(ident.get("ops") or []) if ident else None
@@ -665,7 +665,7 @@ class UnitIdentityTest(unittest.TestCase):
         for sid in ("M5", "M6", "M7"):
             self.assertEqual(by[sid], "done", sid)
         ident = _newest_spec  # noqa: F841  (readability)
-        from oscar.flow_mesh import _newest_identity
+        from freecad.Oscar.flow_mesh import _newest_identity
         m7 = _newest_identity(led, "M7")
         self.assertEqual((m7["source"], m7["input"], m7["input_unit"], m7["converted"]),
                          ("d-src-inch", "d-mm", "mm", True))
@@ -676,7 +676,7 @@ class UnitIdentityTest(unittest.TestCase):
     def test_inch_source_converted_to_millimetres_records_both_identities(self):
         led = ledger_for("reconstruct this mesh")
         led.on_tool_result(self._parametric_outcome("d-src-inch", "d-mm", "d-mm-rep"))
-        from oscar.flow_mesh import _newest_identity
+        from freecad.Oscar.flow_mesh import _newest_identity
 
         m5 = _newest_identity(led, "M5")
         self.assertEqual(m5["source"], "d-src-inch")

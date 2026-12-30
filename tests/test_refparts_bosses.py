@@ -24,8 +24,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.refparts import measure, synthesize  # noqa: E402
-from oscar.plan import builder, schema  # noqa: E402
+from freecad.Oscar.refparts import measure, synthesize  # noqa: E402
+from freecad.Oscar.plan import builder, schema  # noqa: E402
 
 PLATE = 85.0 * 56.0 * 1.4
 

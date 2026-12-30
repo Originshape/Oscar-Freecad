@@ -1,4 +1,4 @@
-"""M4/M5 end-to-end: ``oscar.recon.reconstruct`` turns a tessellated bracket-family scan into a
+"""M4/M5 end-to-end: ``freecad.Oscar.recon.reconstruct`` turns a tessellated bracket-family scan into a
 native parametric model through the REAL builder — actual Sketcher geometry, PartDesign Pad and
 Hole features, one authoritative parameter sheet with scan_fit sources, and deviation rows
 against the source mesh. Unsupported classes come back honestly labelled.
@@ -20,8 +20,8 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import numpy as np  # noqa: E402
 
-from oscar.cad import health_eval  # noqa: E402
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.cad import health_eval  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 def bracket_scan(length=60.0, width=40.0, thick=10.0, radius=3.3):
@@ -140,7 +140,7 @@ class ScanQualityGateTest(unittest.TestCase):
     def test_a_degraded_scan_caps_the_outcome_at_partially_verified(self):
         from unittest import mock
 
-        from oscar.recon import quality
+        from freecad.Oscar.recon import quality
 
         doc = App.newDocument("G5Gate1")
         try:
@@ -795,7 +795,7 @@ class PlanMacroTest(unittest.TestCase):
     through the builder reproduces the model (the macro embeds the plan literal)."""
 
     def test_the_macro_rebuilds_the_same_model(self):
-        from oscar.plan import builder
+        from freecad.Oscar.plan import builder
 
         shape = Part.makeBox(30, 20, 8)
         mesh = Mesh.Mesh(shape.tessellate(0.3))

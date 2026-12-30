@@ -20,7 +20,7 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import netguard, tools  # noqa: E402
+from freecad.Oscar import netguard, tools  # noqa: E402
 
 # console tests must never see the allow override
 os.environ.pop("OSCAR_ALLOW_NET", None)
@@ -132,7 +132,7 @@ class OrientationTest(unittest.TestCase):
     the playbook instead of stalling."""
 
     def test_permission_decisions_logged(self):
-        from oscar import turnlog
+        from freecad.Oscar import turnlog
 
         netguard.reset_turn()  # don't inherit a cached decision
         netguard.gate_code("import requests", "execute_code")
@@ -156,14 +156,14 @@ class OrientationTest(unittest.TestCase):
             netguard.on_permission_wait = None
 
     def test_tool_calls_logged(self):
-        from oscar import turnlog
+        from freecad.Oscar import turnlog
 
         tools.run_tool("list_documents", {})
         self.assertTrue(any(e["kind"] == "tool" and e.get("name") ==
                             "list_documents" for e in turnlog.tail(20)))
 
     def test_agent_kows_the_sourcing_playbook(self):
-        from oscar import agent
+        from freecad.Oscar import agent
 
         self.assertIn("HOUSING/ENCLOSURE", agent.STRATEGY)
         self.assertIn("download_file", agent.STRATEGY)
@@ -1091,8 +1091,8 @@ class PermissionDialogTest(unittest.TestCase):
         from unittest import mock as _mock
 
         from PySide import QtWidgets
-        from oscar import params as _params
-        from oscar.cad import dispatch
+        from freecad.Oscar import params as _params
+        from freecad.Oscar.cad import dispatch
 
         netguard.reset_turn()
         self.FakeBox.instances = []

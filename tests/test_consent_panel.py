@@ -26,8 +26,8 @@ from test_account_panel import _IMPORT_ERROR, RecordingWorker, _own, _PanelCase 
 if _IMPORT_ERROR is None:
     from PySide import QtWidgets  # noqa: E402
 
-    from oscar import consent_gui, params, rating_gui, records  # noqa: E402
-    from oscar.auth import consent, session  # noqa: E402
+    from freecad.Oscar import consent_gui, params, rating_gui, records  # noqa: E402
+    from freecad.Oscar.auth import consent, session  # noqa: E402
 
 NOTICE = ("OriginShape keeps your chats, prompts, files and feedback to run and improve the service. They are never "
           "used to train AI models.")

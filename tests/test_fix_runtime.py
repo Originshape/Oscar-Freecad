@@ -29,8 +29,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.cad import headless, scripting  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.cad import headless, scripting  # noqa: E402
 
 
 class ScriptExitTest(unittest.TestCase):
@@ -593,7 +593,7 @@ class FocusCaptureTest(unittest.TestCase):
     (typically the sketch under a Pad) back to hidden afterwards."""
 
     def _capture(self, objects):
-        from oscar.cad import views
+        from freecad.Oscar.cad import views
 
         document = types.SimpleNamespace(
             Objects=objects,
@@ -680,7 +680,7 @@ class CommitTransactionTest(unittest.TestCase):
         self.fail("background job did not finish")
 
     def test_commit_writes_are_reverted_with_the_turn(self):
-        from oscar.cad import engine
+        from freecad.Oscar.cad import engine
 
         doc = FreeCAD.newDocument("CommitUndoDoc")
         self.addCleanup(FreeCAD.closeDocument, doc.Name)
@@ -693,7 +693,7 @@ class CommitTransactionTest(unittest.TestCase):
 
         # Other modules may have started a QApplication, which would queue
         # commit() for a GUI loop nobody pumps here: run the dispatch inline.
-        from oscar.cad import dispatch
+        from freecad.Oscar.cad import dispatch
 
         with mock.patch.object(
             scripting.dispatch, "dispatch", lambda fn, timeout=60.0, op="": dispatch._inline(fn)

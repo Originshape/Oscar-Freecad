@@ -1,4 +1,4 @@
-"""Tests for oscar.kit.params: the Params spreadsheet.
+"""Tests for freecad.Oscar.kit.params: the Params spreadsheet.
 
 The pure helpers (alias rules, unit inference, the DEFAULT_PARAMS table, STAGE_OF_PARAM) run anywhere; the sheet tests need
 FreeCAD (freecadcmd, as tests/run.py does) and are skipped otherwise. They pin the verified runtime facts the kit
@@ -17,7 +17,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import params, spec  # noqa: E402
+from freecad.Oscar.kit import params, spec  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402

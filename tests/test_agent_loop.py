@@ -1,4 +1,4 @@
-"""oscar.agent: the structured build loop, driven by a scripted provider and fakes (no network, no GUI).
+"""freecad.Oscar.agent: the structured build loop, driven by a scripted provider and fakes (no network, no GUI).
 
 Every test builds an ``AgentWorker`` with an injected provider / profile / project / validator and runs the turn
 synchronously (``run_turn`` / ``run``). ``tools.run_tool`` is replaced by ``FakeTools``, which behaves like the
@@ -21,11 +21,11 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, flow, loopcore, params, tools  # noqa: E402
-from oscar.flow import AgentConfig, Ledger, WatchdogConfig  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.providers import Message, StopRequested, ToolCall  # noqa: E402
-from oscar.toolctx import ToolContext, ToolOutcome, current_context  # noqa: E402
+from freecad.Oscar import agent, flow, loopcore, params, tools  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, Ledger, WatchdogConfig  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.providers import Message, StopRequested, ToolCall  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, ToolOutcome, current_context  # noqa: E402
 from support.fakes import fake_validation  # noqa: E402
 from support.scripted_llm import (Round, ScriptedProvider, bad_json, call, calls, empty, nameless,  # noqa: E402
                                   provider_error, say, think)
@@ -1520,7 +1520,7 @@ class ReviewRegressionTest(LoopCase):
 
     def test_the_telemetry_context_carries_the_chat_id_of_a_real_project(self):
         """Project has no ``chat_id`` attribute (the id lives in its manifest); the context must still get it."""
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         root = tempfile.mkdtemp(prefix="proj_", dir=isolation.sandbox_root())
         project = Project(root, chat_id="20261001-000000-abc123", title="Plate", create=False)

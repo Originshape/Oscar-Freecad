@@ -1,4 +1,4 @@
-"""Renaming and searching chats in the panel (oscar.panel_chats, the ⋯ menu):
+"""Renaming and searching chats in the panel (freecad.Oscar.panel_chats, the ⋯ menu):
 a real ``OscarPanel`` on an offscreen QApplication, as in test_panel_logic (nothing is shown to the user)."""
 
 import os
@@ -15,8 +15,8 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar import chats, panel_chats
-    from oscar.providers import Message
+    from freecad.Oscar import chats, panel_chats
+    from freecad.Oscar.providers import Message
     from test_panel_logic import FakeWorker, PanelTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)

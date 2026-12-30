@@ -44,8 +44,9 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD  # noqa: E402,F401
 
-from oscar import attachments, chats, params  # noqa: E402
-from oscar.params import Profile  # noqa: E402
+from freecad.Oscar import attachments, chats, params, provider_keys  # noqa: E402
+from freecad.Oscar.auth import keystore  # noqa: E402
+from freecad.Oscar.params import Profile  # noqa: E402
 
 try:
     from PySide import QtCore, QtGui, QtWidgets
@@ -98,7 +99,7 @@ class _DialogCase(_IsolatedSettings):
     def _dialog(self, profiles, active=None):
         params.save_profiles(profiles)
         params.set_active_profile(active or profiles[0].name)
-        from oscar.settings_ui import SettingsDialog
+        from freecad.Oscar.settings_ui import SettingsDialog
 
         dialog = SettingsDialog()
         self.addCleanup(self._close, dialog)
@@ -288,7 +289,7 @@ class TestConnectionErrorTest(_DialogCase):
         dialog = self._dialog([Profile(name="P", provider="openai_compat",
                                        base_url="http://localhost:1/v1",
                                        model="m")])
-        with mock.patch("oscar.providers.make_provider",
+        with mock.patch("freecad.Oscar.providers.make_provider",
                         lambda profile: _FakeProvider(events)):
             dialog._test()
             self._wait(dialog)
@@ -368,7 +369,7 @@ class AsyncDialogTest(_DialogCase):
                                        base_url="http://localhost:1/v1",
                                        model="m")])
         ticks = self._ticks()
-        with mock.patch("oscar.providers.make_provider", lambda p: Gated()):
+        with mock.patch("freecad.Oscar.providers.make_provider", lambda p: Gated()):
             began = time.time()
             dialog._test()
             self.assertLess(time.time() - began, 0.3)
@@ -392,7 +393,7 @@ class AsyncDialogTest(_DialogCase):
                                        base_url="http://localhost:1/v1",
                                        model="m1")])
         ticks = self._ticks()
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             began = time.time()
             dialog._load_models()
             self.assertLess(time.time() - began, 0.3)
@@ -416,7 +417,7 @@ class AsyncDialogTest(_DialogCase):
                     base_url="http://localhost:1/v1", model="m1"),
             Profile(name="Q", provider="openai_compat",
                     base_url="http://localhost:1/v1", model="q-model")])
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             dialog._load_models()
             self.assertTrue(self.started.wait(1.0))
             dialog.list.setCurrentRow(1)
@@ -435,7 +436,7 @@ class AsyncDialogTest(_DialogCase):
             self.release.wait(1.5)
             return ["m1"], ""
 
-        with mock.patch("oscar.providers.list_models", slow_models):
+        with mock.patch("freecad.Oscar.providers.list_models", slow_models):
             dialog._load_models()
             self.assertTrue(self.started.wait(1.0))
             self.assertFalse(dialog.test_btn.isEnabled())
@@ -551,9 +552,15 @@ class ChatsRobustnessTest(unittest.TestCase):
 
 
 class SettingsFileTest(_IsolatedSettings):
-    GOOD = {"profiles": [{"name": "Work", "provider": "anthropic",
-                          "api_key": "sk-REAL", "model": "m"}],
-            "active_profile": "Work", "prefs": {"BridgeAutoStart": True}}
+    REF = keystore.KEY_PREFIX + "5" * 32
+
+    @property
+    def GOOD(self):
+        """A settings file with one profile, and its key where it belongs: in the keychain."""
+        provider_keys.forget()
+        keystore.save_key(self.REF, "sk-REAL")
+        return {"profiles": [{"name": "Work", "provider": "anthropic", "key_ref": self.REF, "model": "m"}],
+                "active_profile": "Work", "prefs": {"BridgeAutoStart": True}}
 
     def _put(self, raw):
         with open(self.settings, "wb") as f:
@@ -584,21 +591,20 @@ class SettingsFileTest(_IsolatedSettings):
 
     def test_truncated_file_is_backed_up_before_the_defaults_replace_it(self):
         raw = self._put(json.dumps(self.GOOD).encode()[:-10])
-        profiles = params.load_profiles()
-        self.assertEqual([(p.name, p.provider) for p in profiles], [("OriginShape", "originshape")])   # the new-install seed
+        self.assertEqual(params.load_profiles(), [])
+        params.set_bool("PanelAutoOpen", True)
         backups = self._backups()
         self.assertEqual(len(backups), 1, backups)
         with open(backups[0], "rb") as f:
             self.assertEqual(f.read(), raw)
         # and the live file is valid again
-        self.assertEqual(params.load_profiles()[0].name, "OriginShape")
-        self.assertEqual(params.active_profile_name(), "OriginShape")
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertTrue(params.get_bool("PanelAutoOpen"))
         self.assertEqual(len(self._backups()), 1)
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits")
     def test_corrupt_backup_is_owner_only_like_the_live_file(self):
-        # the unparseable file still holds the API keys in clear text
-        self._put(json.dumps(self.GOOD).encode()[:-10])
+        raw = self._put(json.dumps(self.GOOD).encode()[:-10])
         previous = os.umask(0o022)      # the usual default: files come out 0644
         try:
             params.set_bool("PanelAutoOpen", False)
@@ -607,7 +613,7 @@ class SettingsFileTest(_IsolatedSettings):
         backups = self._backups()
         self.assertEqual(len(backups), 1, backups)
         with open(backups[0], "rb") as f:
-            self.assertIn(b"sk-REAL", f.read())
+            self.assertEqual(f.read(), raw)
         self.assertEqual(stat.S_IMODE(os.stat(backups[0]).st_mode) & 0o077, 0)
         self.assertEqual(stat.S_IMODE(os.stat(self.settings).st_mode) & 0o077, 0)
 
@@ -635,7 +641,7 @@ class SettingsFileTest(_IsolatedSettings):
                 params.get_string("x", "d")
                 params.active_profile_name()
                 params.active_profile()
-                self.assertGreaterEqual(len(params.load_profiles()), 1)
+                self.assertIsInstance(params.load_profiles(), list)
 
     def test_wrong_shaped_file_keeps_what_is_valid_and_is_backed_up(self):
         raw = self._put(json.dumps({"profiles": self.GOOD["profiles"],
@@ -662,8 +668,7 @@ class SettingsFileTest(_IsolatedSettings):
 
         with mock.patch.object(params, "open", flaky_open, create=True), \
                 mock.patch("time.sleep", lambda s: None):
-            profiles = params.load_profiles()
-            self.assertGreaterEqual(len(profiles), 1)  # an in-memory seed
+            self.assertEqual(params.load_profiles_checked(), ([], False))
             with self.assertRaises(OSError):
                 params.set_bool("PanelAutoOpen", False)
             self.assertFalse(params.get_bool("BridgeAutoStart", True))  # the addon default is off
@@ -704,6 +709,7 @@ class SettingsWipeRaceTest(_IsolatedSettings):
     the file. Writers read strictly; the dialog learns when its profiles did not come from the file; a profile change
     keeps the previous file as ``.bak``."""
 
+    REF = SettingsFileTest.REF
     GOOD, _put, _bytes, _backups = SettingsFileTest.GOOD, SettingsFileTest._put, SettingsFileTest._bytes, SettingsFileTest._backups
 
     def _flaky(self, failures, partial=False):
@@ -774,16 +780,12 @@ class SettingsWipeRaceTest(_IsolatedSettings):
                 mock.patch("time.sleep", lambda s: None):
             profiles, from_file = params.load_profiles_checked()
         self.assertFalse(from_file)
-        self.assertEqual([p.provider for p in profiles], ["originshape"])     # an in-memory starter only
+        self.assertEqual(profiles, [])
         self.assertEqual(params.load_profiles_checked(), (params.load_profiles(), True))
 
-    def test_a_missing_file_is_seeded_once_and_reads_as_from_file(self):
-        profiles, from_file = params.load_profiles_checked()
-        self.assertTrue(from_file)
-        self.assertEqual([(p.name, p.provider, p.base_url, p.api_key) for p in profiles],
-                         [("OriginShape", "originshape", "", "")])
-        self.assertTrue(os.path.exists(self.settings))
-        self.assertEqual(params.load_profiles_checked(), (profiles, True))
+    def test_a_missing_file_reads_as_no_profiles_and_can_be_saved(self):
+        self.assertEqual(params.load_profiles_checked(), ([], True))
+        self.assertFalse(os.path.exists(self.settings))
 
     def test_migration_runs_only_for_a_missing_file(self):
         raw = self._put(json.dumps(self.GOOD).encode())

@@ -1,4 +1,4 @@
-"""The verification tools (``oscar.tools_verify``): ``validate_model``, ``check_fit``,
+"""The verification tools (``freecad.Oscar.tools_verify``): ``validate_model``, ``check_fit``,
 ``run_validation`` and the ``feature_tree_status`` delegation, on REAL FreeCAD documents under ``freecadcmd`` (the
 dispatcher runs inline there).
 
@@ -23,12 +23,12 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 import verify_support as S  # noqa: E402
 
-import oscar  # noqa: E402
-from oscar import tools, tools_verify as TV  # noqa: E402
-from oscar.cad import dispatch, health, health_eval  # noqa: E402
-from oscar.cad.health_types import Finding, HealthReport  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad import Oscar as oscar  # noqa: E402
+from freecad.Oscar import tools, tools_verify as TV  # noqa: E402
+from freecad.Oscar.cad import dispatch, health, health_eval  # noqa: E402
+from freecad.Oscar.cad.health_types import Finding, HealthReport  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 class VerifyCase(unittest.TestCase):
@@ -554,7 +554,7 @@ class CheckFitTest(VerifyCase):
         project = S.FakeProject(spec={"board": "rpi4b", "lid": {"style": "snap_fit"}})
         fake = [{"id": "containment.ports", "kind": "containment", "a": "Shell", "b": "usb_c", "metric": "margin_mm",
                  "value": 0.4, "limit": ">= 0", "status": "PASS", "detail": ""}]
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         with mock.patch.object(kit_checks, "fit_rows", return_value=fake):
             text, _, is_error = self.run_tool("check_fit", ToolContext(project=project), doc_name=doc.Name)
@@ -694,7 +694,7 @@ class RunValidationTest(VerifyCase):
         self.assertIn("FAIL interference.shell_lid", result.text)
 
     def test_the_spec_adds_dfm_rows_and_the_kit_seam_rows(self):
-        from oscar.kit import spec as kit_spec
+        from freecad.Oscar.kit import spec as kit_spec
 
         doc = self.enclosure()
         project = S.FakeProject(spec=kit_spec.default_spec().to_dict())
@@ -780,7 +780,7 @@ class PartialRecordTest(VerifyCase):
                  ("containment", "containment.ports"): "fit.ports",
                  ("recon_deviation", "scan_to_model.max"): "recon.deviation",
                  ("coverage", "reference.status"): ""}
-        from oscar import project_validation
+        from freecad.Oscar import project_validation
 
         for (kind, rid), entry in cases.items():
             row = {"kind": kind, "id": rid}
@@ -788,7 +788,7 @@ class PartialRecordTest(VerifyCase):
             self.assertEqual(project_validation.group_of(row) or "", entry, rid)
 
     def test_the_catalog_is_the_projects(self):
-        from oscar import project_validation
+        from freecad.Oscar import project_validation
 
         self.assertEqual(TV._catalog(), project_validation.CATALOG)
 
@@ -1276,7 +1276,7 @@ class ProbeFailureHonestyTest(VerifyCase):
         self.assertEqual([e["code"] for e in errors], ["CUTTERS_UNCHECKED"], errors)
 
     def test_a_failed_dfm_scan_returns_its_reason_not_silence(self):
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         with mock.patch.object(kit_checks, "dfm_rows", side_effect=RuntimeError("kit scan broke")):
             rows, error = TV._dfm({"board": "rpi4b"})
@@ -1284,7 +1284,7 @@ class ProbeFailureHonestyTest(VerifyCase):
         self.assertIn("kit scan broke", error)
 
     def test_a_failed_dfm_scan_is_stated_in_the_validation_text(self):
-        from oscar.kit import checks as kit_checks, spec as kit_spec
+        from freecad.Oscar.kit import checks as kit_checks, spec as kit_spec
 
         doc = self.enclosure()
         project = S.FakeProject(spec=kit_spec.default_spec().to_dict())

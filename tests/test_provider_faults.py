@@ -28,7 +28,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar import models, params, provider_chat, provider_transport, providers  # noqa: E402
+from freecad.Oscar import models, params, provider_chat, provider_transport, providers  # noqa: E402
 from test_providers import anthropic_reply, forget_learned, openai_reply, sse  # noqa: E402
 
 _REAL_SLEEP = provider_chat.ChatLoop.__dict__["_sleep"]    # FaultCase replaces ChatLoop._sleep; some tests want the real one
@@ -1105,7 +1105,7 @@ class RealServerTest(unittest.TestCase):
 
 # -- review additions: line separators, null-valued fields, per-call output caps -------------------------------------
 
-from oscar import provider_stream  # noqa: E402
+from freecad.Oscar import provider_stream  # noqa: E402
 from test_providers import FakeResponse  # noqa: E402
 
 _ODD_SEPARATORS = "a b c\u0085d"

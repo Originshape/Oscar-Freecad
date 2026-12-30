@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""L-2: deviation localization + conservative feature attribution (oscar.recon.localize).
+"""L-2: deviation localization + conservative feature attribution (freecad.Oscar.recon.localize).
 Synthetic cluster/feed dicts exercise the region math and the attribution chain; no fixture
 is hardcoded to any benchmark part."""
 
@@ -13,7 +13,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar.recon import localize  # noqa: E402
+from freecad.Oscar.recon import localize  # noqa: E402
 
 
 def cluster(direction="s2m", kind="missing", points=None, dists=None, centroid=None, n=6):
@@ -274,7 +274,7 @@ class CoarseNoisyHoleWallTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
         import benchmark_recon as bench  # noqa: E402
 
-        from oscar.recon import recognize, meshops
+        from freecad.Oscar.recon import recognize, meshops
 
         case = next(c for c in bench._cases() if c[0] == "13-noisy-bracket")
         shape, dev = case[1]

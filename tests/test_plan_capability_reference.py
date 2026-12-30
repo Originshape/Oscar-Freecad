@@ -22,8 +22,8 @@ if "FreeCADGui" not in sys.modules:
     except Exception:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
-from oscar import prompt, tools  # noqa: E402
-from oscar.plan import schema  # noqa: E402
+from freecad.Oscar import prompt, tools  # noqa: E402
+from freecad.Oscar.plan import schema  # noqa: E402
 
 
 class OpReferenceTest(unittest.TestCase):

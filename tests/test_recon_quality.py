@@ -1,4 +1,4 @@
-"""Stage 1 / K1 + G5: ``oscar.recon.quality`` — noise sigma estimation, the derived,
+"""Stage 1 / K1 + G5: ``freecad.Oscar.recon.quality`` — noise sigma estimation, the derived,
 noise-adaptive recognition gates (plus their wiring into ``recognize.survey``), and the
 §2 scan-quality assessment (completeness / integrity / plausibility → readiness).
 
@@ -33,9 +33,9 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import numpy as np  # noqa: E402
 
-from oscar.recon import meshops  # noqa: E402
-from oscar.recon import quality  # noqa: E402
-from oscar.recon import recognize  # noqa: E402
+from freecad.Oscar.recon import meshops  # noqa: E402
+from freecad.Oscar.recon import quality  # noqa: E402
+from freecad.Oscar.recon import recognize  # noqa: E402
 
 
 def noisy_plane_mesh(sigma, size=40.0, n=41, seed=20261114):
@@ -390,7 +390,7 @@ class HundredKFacetTierTest(unittest.TestCase):
         self.assertGreater(int(mesh.CountFacets), 100_000,
                            f"fixture too small: {mesh.CountFacets}")
         t0 = time.monotonic()
-        from oscar.recon import meshops
+        from freecad.Oscar.recon import meshops
 
         diag = meshops.diagnose(mesh)
         sq = quality.scan_quality(mesh)

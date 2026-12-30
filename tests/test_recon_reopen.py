@@ -19,7 +19,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 
 def bracket_mesh():

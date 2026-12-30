@@ -1,12 +1,12 @@
-"""oscar.agent: the context wiring driven by a scripted provider.
+"""freecad.Oscar.agent: the context wiring driven by a scripted provider.
 
-Covers what ``oscar.agent_ctx`` adds to the loop: the static system prompt of a turn (``prompt.build_system_prompt`` with
+Covers what ``freecad.Oscar.agent_ctx`` adds to the loop: the static system prompt of a turn (``prompt.build_system_prompt`` with
 the turn-start intent's tool names, the lite switch and the playbooks), the per-round tool list (phase / intent /
 lite, visibility that only grows), the derived request view (history never mutated, governor lines only in the newest
 results message, the pinned memory only when rounds were dropped, calibration), the floor rule, the round-0 plan
 line, the model caps (cache-only in the constructor, metadata in ``run()``), the reasoning / forced tool-choice
 guard, the health baseline and the default validator. Fakes are the ones of ``test_agent_loop`` (``FakeTools``,
-``StubProject``, ``LoopCase``); the projects in ``ProjectWiringTest`` are REAL ``oscar.project.Project`` objects.
+``StubProject``, ``LoopCase``); the projects in ``ProjectWiringTest`` are REAL ``freecad.Oscar.project.Project`` objects.
 """
 
 import json
@@ -22,10 +22,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, task_spec, tools  # noqa: E402
-from oscar.flow import AgentConfig, Ledger  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.providers import Message, ToolResult  # noqa: E402
+from freecad.Oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, task_spec, tools  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, Ledger  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.providers import Message, ToolResult  # noqa: E402
 from support.fakes import fake_validation, temp_project  # noqa: E402
 from support.scripted_llm import Round, call, calls, say  # noqa: E402
 from test_agent_loop import (FakeTools, LoopCase, PI_PROMPT, StubProject, pi_script, pi_tools,  # noqa: E402
@@ -598,7 +598,7 @@ class BaselineTest(LoopCase):
             calls_.append(timeout)
             return snaps
 
-        from oscar.cad import health
+        from freecad.Oscar.cad import health
 
         patcher = mock.patch.object(health, "snapshot_all_via_dispatch", fake)
         patcher.start()
@@ -633,7 +633,7 @@ class BaselineTest(LoopCase):
         self.assertEqual(self.fake.ctxs[1].state["baseline"], {"Doc": [("X", "Y")]})
 
     def test_a_failing_snapshot_leaves_an_empty_baseline_and_the_turn_goes_on(self):
-        from oscar.cad import health
+        from freecad.Oscar.cad import health
 
         with mock.patch.object(health, "snapshot_all_via_dispatch", side_effect=RuntimeError("gui gone")):
             result = self.run_turn("make a plate", [calls(call("create_object")), say("Done.")])
@@ -648,9 +648,9 @@ class BaselineTest(LoopCase):
 
 class DefaultValidatorTest(LoopCase):
     def install(self, run):
-        module = types.ModuleType("oscar.tools_verify")
+        module = types.ModuleType("freecad.Oscar.tools_verify")
         module.run_validation = run
-        patcher = mock.patch.dict(sys.modules, {"oscar.tools_verify": module})   # import_module() consults sys.modules first
+        patcher = mock.patch.dict(sys.modules, {"freecad.Oscar.tools_verify": module})   # import_module() consults sys.modules first
         patcher.start()
         self.addCleanup(patcher.stop)
         return module
@@ -665,7 +665,7 @@ class DefaultValidatorTest(LoopCase):
         self.install(run_validation)
 
         def stamp(name, args):
-            from oscar.toolctx import current_context
+            from freecad.Oscar.toolctx import current_context
 
             current_context().state["last_doc"] = "PlateDoc"
 
@@ -691,7 +691,7 @@ class DefaultValidatorTest(LoopCase):
         self.install(lambda doc, **kw: self.fail("the real validator must not run"))
 
         def stamp(name, args):
-            from oscar.toolctx import current_context
+            from freecad.Oscar.toolctx import current_context
 
             current_context().state["last_doc"] = "PlateDoc"
 
@@ -710,7 +710,7 @@ class DefaultValidatorTest(LoopCase):
         self.assertEqual(result.outcome, "answered")
 
     def test_a_module_without_the_function_means_no_claim(self):
-        module = types.ModuleType("oscar.tools_verify")
+        module = types.ModuleType("freecad.Oscar.tools_verify")
         with mock.patch.object(agent_ctx.importlib, "import_module", lambda name: module):
             self.assertIsNone(agent_ctx.default_validator())
 
@@ -897,7 +897,7 @@ class RobustnessTest(LoopCase):
 
 class ModuleSizeTest(unittest.TestCase):
     def test_the_loop_modules_stay_under_1500_lines(self):
-        base = os.path.join(os.path.dirname(__file__), "..", "oscar")
+        base = os.path.join(os.path.dirname(__file__), "..", "freecad", "Oscar")
         for name in ("agent.py", "agent_ctx.py", "agent_legacy.py", "flow.py", "flow_guard.py", "flow_intent.py",
                      "flow_run.py", "loopcore.py", "tools_flow.py"):
             with open(os.path.join(base, name), encoding="utf-8") as f:
@@ -985,14 +985,14 @@ class SpecGuidanceTest(unittest.TestCase):
     CORE prompt stays within its token budget (unchanged)."""
 
     def test_a_fully_stated_request_carries_no_guidance(self):
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         spec = task_spec.build(
             "Create a rectangular mounting plate, 100 mm long, 80 mm wide and 10 mm thick, with four 8 mm holes.")
         self.assertEqual(agent_ctx._spec_guidance(spec), "")
 
     def test_unqualified_numbers_add_the_units_question_note(self):
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         spec = task_spec.build("Make a plate 5 thick and 120 long.")
         guidance = agent_ctx._spec_guidance(spec)
@@ -1001,7 +1001,7 @@ class SpecGuidanceTest(unittest.TestCase):
         self.assertIn("never reinterpreted", guidance)
 
     def test_plausibility_rows_add_the_confirmation_note(self):
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         spec = task_spec.build("Make the plate 1000 inches long.")
         guidance = agent_ctx._spec_guidance(spec)
@@ -1009,7 +1009,7 @@ class SpecGuidanceTest(unittest.TestCase):
         self.assertIn("built exactly as stated", guidance)
 
     def test_several_open_items_add_the_priority_order(self):
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         spec = task_spec.build("Make a plate 5 thick with a 150 mm hole.")
         guidance = agent_ctx._spec_guidance(spec)
@@ -1017,7 +1017,7 @@ class SpecGuidanceTest(unittest.TestCase):
         self.assertIn("missing critical dimensions", guidance)
 
     def test_the_guidance_is_injected_into_the_block_tail(self):
-        from oscar import agent_ctx
+        from freecad.Oscar import agent_ctx
 
         spec = task_spec.build("Make a plate 5 thick and 120 long.")
         text = agent_ctx.inject_task_spec("the request", spec)

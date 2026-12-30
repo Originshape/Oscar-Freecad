@@ -19,7 +19,7 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.recon import reconstruct  # noqa: E402
+from freecad.Oscar.recon import reconstruct  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -70,7 +70,7 @@ class GraderTest(unittest.TestCase):
         self.addCleanup(App.closeDocument, "GradeA")
         result = reconstruct.reconstruct(doc, mesh, warn_mm=0.5)
         self.assertTrue(result["build"]["success"], result["build"])
-        from oscar.recon import grader
+        from freecad.Oscar.recon import grader
 
         rows = grader.grade(doc, result["build"]["body"], mesh=mesh)
         by_id = {r["id"]: r for r in rows}

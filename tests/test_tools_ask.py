@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ask_user tool handler headless: validation errors, the wait/resume round trip through the
-live registry, wizard answers, Stop release and the conversation binding (oscar.tools_ask).
+live registry, wizard answers, Stop release and the conversation binding (freecad.Oscar.tools_ask).
 
 No Qt here — a stub surface stands in for the panel (a hook that displays nothing), and the
 registry handshake is exercised for real by resolving the request from a second thread while the
@@ -19,9 +19,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import askuser, tools_ask  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
-from oscar.tools import ToolError  # noqa: E402
+from freecad.Oscar import askuser, tools_ask  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.tools import ToolError  # noqa: E402
 
 
 def _resolve_when_open(registry, conversation_id, run_id, answer, timeout_s=5.0):
@@ -207,7 +207,7 @@ class RunToolPipelineTest(unittest.TestCase):
         tools_ask.surface = self._saved_surface
 
     def test_run_tool_blocks_then_returns_the_submitted_answer(self):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         results = []
 

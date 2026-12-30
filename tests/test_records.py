@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""FreeCAD chat records (oscar/records.py) against the fake OriginShape API: a turn record's fields and limits, every
+"""FreeCAD chat records (freecad/Oscar/records.py) against the fake OriginShape API: a turn record's fields and limits, every
 text redacted before it leaves (keys a script printed, remembered tokens, project paths), no record before consent,
 for another provider or for a workspace turn, the files of a turn (attachments and the STEP / STL / FCStd it wrote)
 sent once per account and only under the size limits, with a Content-Length; retries (network errors, 5xx, 429 with
@@ -22,10 +22,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import __version__, chats, context_guard, project_paths, rating, records  # noqa: E402
-from oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
-from oscar.providers import Message, ToolResult  # noqa: E402
+from freecad.Oscar import __version__, chats, context_guard, project_paths, rating, records  # noqa: E402
+from freecad.Oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar.providers import Message, ToolResult  # noqa: E402
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
 CHAT = "20261102-100000-a1b2c3"

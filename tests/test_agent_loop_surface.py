@@ -1,8 +1,8 @@
-"""oscar.agent compatibility surface and the plan tools (split out of test_agent_loop to keep each file under 1500 lines).
+"""freecad.Oscar.agent compatibility surface and the plan tools (split out of test_agent_loop to keep each file under 1500 lines).
 
-``LegacyCompatTest`` pins the legacy module-level names of ``oscar.agent``; ``PlanToolsTest`` drives the
+``LegacyCompatTest`` pins the legacy module-level names of ``freecad.Oscar.agent``; ``PlanToolsTest`` drives the
 two plan tools through the real ``tools.run_tool`` and cross-checks the pure ``flow`` tool-category table against the live
-registry (that check needs FreeCAD, ``tools`` imports ``oscar.cad``).
+registry (that check needs FreeCAD, ``tools`` imports ``freecad.Oscar.cad``).
 """
 
 import json
@@ -17,10 +17,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, flow, loopcore, params, tools  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.providers import Message  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import agent, flow, loopcore, params, tools  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from support.scripted_llm import ScriptedProvider, say  # noqa: E402
 
 

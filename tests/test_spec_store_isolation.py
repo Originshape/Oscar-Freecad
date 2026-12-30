@@ -15,8 +15,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import tools_kit_base as base  # noqa: E402
-from oscar.toolctx import ToolContext  # noqa: E402
+from freecad.Oscar import tools_kit_base as base  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext  # noqa: E402
 from support.fakes import temp_project  # noqa: E402
 
 

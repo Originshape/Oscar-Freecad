@@ -32,11 +32,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # a stand-in GUI thread,
 import FreeCAD as App  # noqa: E402
 from PySide import QtCore, QtGui, QtWidgets  # noqa: E402
 
-from oscar import flow  # noqa: E402
-from oscar.panel_blocks import LogBrowser  # noqa: E402
-from oscar.panel_render import (StepView, TurnView, outcome_badge, step_row_html)  # noqa: E402
-from oscar.plan import builder  # noqa: E402
-from oscar.tools_recon import _STAGE_PROGRESS_PCT  # noqa: E402
+from freecad.Oscar import flow  # noqa: E402
+from freecad.Oscar.panel_blocks import LogBrowser  # noqa: E402
+from freecad.Oscar.panel_render import (StepView, TurnView, outcome_badge, step_row_html)  # noqa: E402
+from freecad.Oscar.plan import builder  # noqa: E402
+from freecad.Oscar.tools_recon import _STAGE_PROGRESS_PCT  # noqa: E402
 
 
 def _param(value: float) -> dict:

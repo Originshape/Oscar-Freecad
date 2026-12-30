@@ -49,6 +49,8 @@ use() {
   export OSCAR_ALLOW_CODE=1
   # no daily "is there a newer Oscar?" request to the OriginShape server from a test run
   export OSCAR_UPDATE_CHECK=0
+  # API keys and sign-ins stay in the test process: never in the keychain of whoever runs the suite
+  export OSCAR_CREDENTIAL_STORE=memory
   # no AI model settings sync started by the panel or the dialog (its own tests run it against the fake server)
   export OSCAR_SETTINGS_SYNC=0
 }

@@ -1,4 +1,4 @@
-"""The sampled rating card in the real panel (oscar/rating_gui.py): a substantial turn that is sampled gets the card;
+"""The sampled rating card in the real panel (freecad/Oscar/rating_gui.py): a substantial turn that is sampled gets the card;
 only a card this panel offered acts on its links; the stars open the dialog and Send posts the turn (prompt, answer,
 tool steps; no reasoning rows) to /v1/feedback; Not now puts the card away; the cooldown, a signed-out account and a
 small turn get no card. Offscreen QApplication. Skipped when PySide / FreeCAD are unavailable.
@@ -20,8 +20,8 @@ isolation.isolate_process()
 _IMPORT_ERROR = ""
 try:
     from PySide import QtCore, QtWidgets
-    from oscar import params, rating, rating_gui
-    from oscar.panel import Block
+    from freecad.Oscar import params, rating, rating_gui
+    from freecad.Oscar.panel import Block
     from test_panel_flow import FlowTestCase
 except Exception as exc:   # pragma: no cover - plain interpreter without FreeCAD / Qt
     _IMPORT_ERROR = str(exc)
@@ -81,7 +81,7 @@ class RatingPanelTest(FlowTestCase):
         self.assertIn("How did Oscar do on this one?", card.html())
         posted = mock.Mock()
         posted.authorized_request.return_value = types.SimpleNamespace(status=201)
-        with mock.patch("oscar.auth.session.get_session", return_value=posted), self.dialog() as dialog_class:
+        with mock.patch("freecad.Oscar.auth.session.get_session", return_value=posted), self.dialog() as dialog_class:
             self.p._on_anchor_target(f"oscar://rate/{card.bid}/5")   # a block number, not the card's key
             self.p._on_anchor_target("oscar://rate/0123456789abcdef/5")   # not a card this panel offered
             dialog_class.assert_not_called()
@@ -104,7 +104,7 @@ class RatingPanelTest(FlowTestCase):
         (card,) = self.finish_turn()
         broken = mock.Mock()
         broken.authorized_request.return_value = types.SimpleNamespace(status=503)
-        with mock.patch("oscar.auth.session.get_session", return_value=broken), self.dialog():
+        with mock.patch("freecad.Oscar.auth.session.get_session", return_value=broken), self.dialog():
             self.p._on_anchor_target(f"oscar://rate/{card.key}/2")
             self.assertTrue(self.wait_for(lambda: card.detail == rating.FAILED))
         self.assertIn("couldn’t be sent", card.html())

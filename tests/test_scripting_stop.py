@@ -23,10 +23,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.cad import dispatch  # noqa: E402
-from oscar.cad.engine import CadEngine  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.cad import dispatch  # noqa: E402
+from freecad.Oscar.cad.engine import CadEngine  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 STOPPED = {"success": False, "error": "stopped", "stopped": True,
            "exec_state": "cancelled"}   # P0-d: the stop results carry the execution state
