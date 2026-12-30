@@ -109,7 +109,8 @@ freecad/Oscar/
 │                     line
 ├── panel_chats.py    rename and search the chats (⋯ menu); chatsearch.py: the matching rule
 ├── updates.py        is there a newer Oscar? (pure: GET /v1/plugin once a day; Oscar → Check for Updates…)
-├── records.py        chats on the OriginShape account (pure); consent_gui.py: the Terms prompt (auth/consent.py)
+├── records.py        the copy of the chats the user shares with OriginShape (pure); consent_gui.py: the Terms prompt
+│                     (auth/consent.py)
 └── chats.py  turnlog.py  attachments.py  bridge.py  commands.py  paths.py  fsretry.py
 tests/                unit and integration tests, scripted-model scenarios, gui_smoke.py
 scripts/              launch.sh, dev_install.py, test.sh
@@ -172,7 +173,8 @@ Most providers speak the OpenAI chat-completions protocol. For those, adding a *
 **Consent.** `make_provider`, the model list and the probes refuse a profile until the user allowed its service
 (`profile_gate.refusal`, code `data_consent`), so a new provider needs nothing for that as long as every request it makes
 comes after one of them. When Oscar starts to send a kind of data that `data_consent.KINDS` doesn't describe, add the kind
-there and to `PROVIDER_KINDS` or `ACCOUNT_KINDS`: everyone is then asked again. Requests to OriginShape go through
+there and to `PROVIDER_KINDS` or `ACCOUNT_KINDS`: everyone is then asked again. A kind the user may refuse on its own goes
+into `OPTIONAL` too: the question gets a box for it, and a no is stored under `declined`. Requests to OriginShape go through
 `auth.transport.request` / `download`, which refuse them the same way (`NotAllowed`).
 
 A provider with its own wire protocol needs a class next to `AnthropicProvider` and `OpenAICompatProvider` in
@@ -230,6 +232,9 @@ Oscar can use an OriginShape account instead of an API key of your own.
   "The OriginShape server has no AI model configured." and never retries.
 - **The Terms** (`auth/consent.py`, `consent_gui.py`): while the account hasn't accepted the current Terms, Oscar
   asks for them and holds back a chat on the account (never another provider).
+- **The copy of the chats** (`records.py`): a finished turn typed in FreeCAD is sent to `/v1/freecad` whichever AI answered
+  it, when the user shares their chats (`data_consent.shares_chats`), is signed in and accepted the current Terms
+  (`records.applies`). The `Recorder` asks `shares_chats` again before every request.
 - **Tests**: `tests/support/fake_originshape.py` and `tests/support/fake_workspace.py` stand in for the service on
   `127.0.0.1`.
 

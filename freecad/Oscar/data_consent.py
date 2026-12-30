@@ -7,6 +7,11 @@ models. The answer is per service (``Service.key``, the address) and for the kin
 later Oscar sends another kind, or a profile gets another address, the user is asked again. A service on this computer
 (a loopback address) needs no answer, except for the models Ollama runs in its cloud.
 
+One kind is the user's choice within a yes (``OPTIONAL``): the copy of each chat that OriginShape keeps (``SHARED_CHATS``,
+``records``). The question has a box for it, ticked to start (``SHARE_BY_DEFAULT``); a yes with the box unticked is a full
+yes to the rest, stored with the kind under ``declined``, so nobody has to share their chats to use the account.
+``shares_chats`` is what ``records`` asks before every request; no answer is no.
+
 Two places ask ``allowed``, so no caller can forget to: ``profile_gate.refusal``, in front of every request to an AI
 model, and ``auth.transport`` (``require_account``), which every other request to OriginShape goes through. An answer that
 can't be read counts as no.
@@ -37,15 +42,20 @@ KINDS: dict[str, str] = {
     "version": "The version of Oscar; like any website, the service also sees this computer's internet address",
     "system": "The version of FreeCAD and your operating system",
     "ai_settings": "Your AI model settings: the names, providers, addresses and models of your profiles, never an API key",
-    "records": "A copy of each chat on this account, with the files you attached and the STEP, STL and FreeCAD files Oscar "
-               "wrote. OriginShape keeps it",
+    "chat_copies": "A copy of each chat you have in FreeCAD while you are signed in, whichever AI answers it: OriginShape's "
+                   "models, your own provider or a model on this computer. It holds your messages, the answers, each step "
+                   "with its script and result, the files you attached and the STEP, STL and FreeCAD files Oscar wrote. "
+                   "OriginShape keeps it to run and improve its service, never to train AI models",
     "ratings": "A rating, with the message, the answer, the steps and a picture of the model, when you send one",
     "workspace": "While this computer is connected to the OriginShape workspace: whether it is online, and for the tasks "
                  "you start there each step and script, the feature tree and parameters, previews and exported files",
 }
 _WORK = ("messages", "model", "pictures", "files", "paths", "scripts", "web")
 PROVIDER_KINDS = (*_WORK, "key")
-ACCOUNT_KINDS = (*_WORK, "signin", "version", "system", "ai_settings", "records", "ratings")
+SHARED_CHATS = "chat_copies"
+OPTIONAL = (SHARED_CHATS,)   # the user can say no to these and yes to the rest
+SHARE_BY_DEFAULT = True      # how the box of an optional kind starts, the first time it is asked about
+ACCOUNT_KINDS = (*_WORK, "signin", "version", "system", "ai_settings", "ratings", SHARED_CHATS)
 WORKSPACE_KINDS = (*ACCOUNT_KINDS, "workspace")
 UPDATE_KINDS = ("version",)
 
@@ -139,13 +149,16 @@ def _answers() -> dict[str, dict]:
 
 
 def missing(service: Service) -> tuple[str, ...]:
-    """The kinds of data the user hasn't allowed ``service`` to get."""
-    allowed_kinds = (_answers().get(service.key) or {}).get("kinds") or ()
-    return tuple(kind for kind in service.kinds if kind not in allowed_kinds)
+    """The kinds of data the user still has to answer for: not allowed yet, and for an ``OPTIONAL`` one not declined."""
+    answer = _answers().get(service.key) or {}
+    allowed_kinds, declined = answer.get("kinds") or (), answer.get("declined") or ()
+    return tuple(kind for kind in service.kinds
+                 if kind not in allowed_kinds and not (kind in OPTIONAL and kind in declined))
 
 
 def allowed(service: Service | None) -> bool:
-    """Whether everything Oscar sends to ``service`` was allowed (None: a service on this computer)."""
+    """Whether the user allowed what Oscar sends to ``service``, and answered for its ``OPTIONAL`` kinds, yes or no
+    (None: a service on this computer)."""
     return service is None or not missing(service)
 
 
@@ -153,11 +166,38 @@ def asked_before(service: Service) -> bool:
     return service.key in _answers()
 
 
-def allow(service: Service) -> None:
-    """Store the user's yes. Raises ``OSError`` when the settings file can't be written."""
+def allow(service: Service, declined: tuple[str, ...] = ()) -> None:
+    """Store the user's yes, without the ``OPTIONAL`` kinds they ``declined``. Raises ``OSError`` when the settings file
+    can't be written."""
     from . import params
 
-    params.add_data_consent(service.key, service.name, service.kinds)
+    no = tuple(kind for kind in service.kinds if kind in declined and kind in OPTIONAL)
+    params.add_data_consent(service.key, service.name, [kind for kind in service.kinds if kind not in no], no)
+
+
+def shares_chats(url: str = "") -> bool:
+    """Whether the user lets OriginShape's server (at ``url``, else the configured one) keep a copy of their chats
+    (``SHARED_CHATS``). True for a server on this computer (development): nothing leaves it."""
+    service = account_service(url=url)
+    return service is None or SHARED_CHATS in ((_answers().get(service.key) or {}).get("kinds") or ())
+
+
+def share_chats(on: bool) -> None:
+    """The user's change of mind about ``SHARED_CHATS`` in the settings; the rest of the yes stays. Raises ``OSError``."""
+    from . import params
+
+    service = account_service()
+    if service is not None:
+        kinds = (SHARED_CHATS,)
+        params.add_data_consent(service.key, service.name, kinds if on else (), () if on else kinds)
+
+
+def box_starts_ticked(service: Service, kind: str) -> bool:
+    """How the box of an ``OPTIONAL`` kind starts: as the user last answered, else ``SHARE_BY_DEFAULT``."""
+    answer = _answers().get(service.key) or {}
+    if kind in (answer.get("declined") or ()):
+        return False
+    return kind in (answer.get("kinds") or ()) or SHARE_BY_DEFAULT
 
 
 def withdraw(key: str) -> bool:
@@ -174,6 +214,8 @@ def granted() -> list[dict]:
         label = answer.get("name") or key
         if set(answer.get("kinds") or ()) == set(UPDATE_KINDS):
             label += ", update check only"
+        elif SHARED_CHATS in (answer.get("declined") or ()):
+            label += ", without a copy of your chats"
         rows.append({"key": key, "label": f"{label}, since {answer.get('granted_at', '')[:10]}"})
     return rows
 

@@ -1137,30 +1137,38 @@ def remove_net_grant(tool: str, host: str) -> bool:
 
 def get_data_consents() -> dict[str, dict]:
     """The AI services the user allowed Oscar to send data to (``data_consent``), oldest first: ``{address: {"name",
-    "kinds", "granted_at"}}``. Malformed entries are dropped."""
+    "kinds", "declined", "granted_at"}}``. Malformed entries are dropped."""
     with _LOCK:
         raw = _read_state().get("data_consents")
     out: dict[str, dict] = {}
     for key, entry in raw.items() if isinstance(raw, dict) else ():
         if not isinstance(entry, dict) or not isinstance(entry.get("kinds"), list):
             continue
-        name, stamp = entry.get("name"), entry.get("granted_at")
+        name, stamp, declined = entry.get("name"), entry.get("granted_at"), entry.get("declined")
         out[key] = {"name": name if isinstance(name, str) else "",
                     "kinds": [k for k in entry["kinds"] if isinstance(k, str)],
+                    "declined": [k for k in declined if isinstance(k, str)] if isinstance(declined, list) else [],
                     "granted_at": stamp if isinstance(stamp, str) else ""}
     return out
 
 
-def add_data_consent(key: str, name: str, kinds) -> None:
-    """Remember that the user allowed the service ``key`` to get these ``kinds`` of data, besides those allowed before."""
+def add_data_consent(key: str, name: str, kinds, declined=()) -> None:
+    """Remember that the user allowed the service ``key`` to get these ``kinds`` of data and ``declined`` those, besides
+    what they answered before; the newest answer for a kind counts."""
     with _LOCK:
         state = _read_state(for_write=True)
         consents = state.get("data_consents")
         consents = dict(consents) if isinstance(consents, dict) else {}
         before = consents.get(key)
-        before = before.get("kinds") if isinstance(before, dict) else None
-        kept = [k for k in before if isinstance(k, str)] if isinstance(before, list) else []
-        consents[key] = {"name": name, "kinds": kept + [k for k in kinds if k not in kept],
+        before = before if isinstance(before, dict) else {}
+
+        def merged(field: str, new, other) -> list[str]:
+            old = before.get(field)
+            kept = [k for k in old if isinstance(k, str) and k not in other] if isinstance(old, list) else []
+            return kept + [k for k in new if k not in kept]
+
+        consents[key] = {"name": name, "kinds": merged("kinds", kinds, declined),
+                         "declined": merged("declined", declined, kinds),
                          "granted_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
         state["data_consents"] = consents
         _write_state(state)

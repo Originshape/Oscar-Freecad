@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""FreeCAD chat records: what OriginShape keeps of a chat that runs on the account (pure: no Qt, no FreeCAD).
+"""FreeCAD chat records: the copy OriginShape keeps of a chat, when the user shares it (pure: no Qt, no FreeCAD).
 
-A turn is recorded when it ran on the OriginShape account, was typed in FreeCAD (a workspace turn is already the
-workspace's own record) and the account accepted the current Terms (``consent.recorded``): ``applies``. Then, once
-the turn has ended (answered, failed or stopped), ``record_turn`` hands it to the ``Recorder``, which sends:
+A turn is recorded when the user shares their chats (``data_consent.shares_chats``: a box in the question Oscar asks
+before it contacts OriginShape, and a switch in the settings), is signed in to an account that accepted the current Terms
+(``consent.recorded``) and typed the turn in FreeCAD (a workspace turn is already the workspace's own record):
+``applies``. Which AI answered makes no difference: the account's models, the user's own provider or a local model. Then,
+once the turn has ended (answered, failed or stopped), ``record_turn`` hands it to the ``Recorder``, which sends:
 
 * the turn: ``PUT /v1/freecad/chats/{chat_id}/turns/{turn}`` (``turn_body``): the prompt as the user typed it,
-  Oscar's reply, the steps (tool, title, ok, the script of a step that ran code, the result or error text), the model
-  alias, the start and end times, the project folder's and the chat's names and ``client``
+  Oscar's reply, the steps (tool, title, ok, the script of a step that ran code, the result or error text), the model's
+  name (never the provider's address or key), the start and end times, the project folder's and the chat's names and ``client``
   (``oscar-freecad/<version>``). ``chat_id`` is the chat's own id (``chats``), ``turn`` its index in the chat (``chats.next_turn``). The server
   replaces a record it already has, so sending one again is safe.
 * the files: ``PUT /v1/freecad/chats/{chat_id}/files?name=&kind=&turn=``, the raw bytes with their
@@ -18,7 +20,11 @@ the turn has ended (answered, failed or stopped), ``record_turn`` hands it to th
 Every text is cleaned before it leaves (``clean``): the credentials this process handled and the usual key and token
 shapes are redacted (``context_guard.redact``, the same rule as for the model, so a script that printed a settings file
 uploads ``[redacted credential]``), then project folders read "Oscar project" and the home folder ``~``
-(``project_paths.redact``), and only then is the text cut to the server's limits.
+(``project_paths.redact``), and only then is the text cut to the server's limits. The error a failed turn ended with can
+quote pieces of a provider's key, so it also goes through ``keyguard`` (``error_text``). Files are sent as they are.
+
+The user can stop sharing at any time: the ``Recorder`` asks ``shares_chats`` again before every request, retries
+included, and drops what is queued once the answer is no.
 
 The ``Recorder`` sends on ONE daemon thread, from a queue of at most ``QUEUE_JOBS`` turns and ``QUEUE_CHARS``
 characters: a long offline session drops its oldest records instead of growing. It never reaches the chat: network
@@ -44,7 +50,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 from urllib.parse import quote, urlencode
 
-from . import __version__, context_guard, project_paths
+from . import __version__, context_guard, data_consent, keyguard, project_paths
 from .auth import consent as _consent
 from .auth.transport import AuthError, AuthUnavailable, SignedOut, error_details, is_unavailable
 from .provider_transport import retry_after_seconds
@@ -123,6 +129,12 @@ def clean(text: Any, limit: int) -> str:
     except Exception:  # noqa: BLE001 - an odd home folder: the credentials are gone already
         pass
     return out[:limit]
+
+
+def error_text(text: Any, secrets: Any = ()) -> str:
+    """The error a failed turn ended with, without keys or pieces of keys (``keyguard``): a provider may echo part of the
+    key it refused ("Incorrect API key provided: sk-...4f2a"). ``secrets``: the keys held on this computer."""
+    return keyguard.scrub(text, [s for s in secrets if isinstance(s, str)]) if isinstance(text, str) else ""
 
 
 def iso_time(epoch: Any) -> str | None:
@@ -341,6 +353,9 @@ def _log(event: str, **fields: Any) -> None:
     log_event("records", event=event, **fields)
 
 
+_TURN_ENDS = ("terms", "signed_out", "unshared", "closed")   # outcomes after which nothing more of a turn is sent
+
+
 @dataclass
 class _Job:
     record: TurnRecord
@@ -361,14 +376,17 @@ def _default_terms_required(api_url: str) -> None:
 
 class Recorder:
     """The queue and the thread that send turn records (see the module docstring). ``session_for(api_url)`` gives
-    the ``AuthSession``; ``wait(seconds)`` waits before a retry and returns True when the recorder is closing;
+    the ``AuthSession``; ``shares(api_url)`` says whether the user still shares their chats, asked before every request;
+    ``wait(seconds)`` waits before a retry and returns True when the recorder is closing;
     ``autostart=False`` keeps the thread from starting until ``start()`` (tests). ``stats`` counts what happened."""
 
     def __init__(self, *, session_for: Callable[[str], Any] | None = None, sent: SentFiles | None = None,
                  on_terms_required: Callable[[str], Any] | None = None, retry_s: tuple[float, ...] = RETRY_S,
                  max_wait_s: float = MAX_WAIT_S, queue_jobs: int = QUEUE_JOBS, queue_chars: int = QUEUE_CHARS,
-                 wait: Callable[[float], bool] | None = None, autostart: bool = True):
+                 wait: Callable[[float], bool] | None = None, autostart: bool = True,
+                 shares: Callable[[str], bool] | None = None):
         self._session_for = session_for or _default_session
+        self._shares = shares or (lambda api_url: data_consent.shares_chats(api_url))
         self.sent = sent if sent is not None else SentFiles()
         self._on_terms = on_terms_required or _default_terms_required
         self._retry_s = tuple(retry_s)
@@ -471,11 +489,11 @@ class Recorder:
         record = job.record
         base = f"{CHATS_PATH}/{quote(record.chat_id, safe=':')}"
         body = turn_body(record)
-        outcome = self._send(lambda: session.authorized_request("PUT", f"{base}/turns/{record.turn}", json_body=body,
-                                                                timeout=TURN_TIMEOUT))
+        outcome = self._send(job.api_url, lambda: session.authorized_request(
+            "PUT", f"{base}/turns/{record.turn}", json_body=body, timeout=TURN_TIMEOUT))
         self.stats[f"turn_{outcome}"] += 1
         _log("turn", outcome=outcome, steps=len(body["steps"]))
-        if outcome in ("terms", "signed_out", "closed"):
+        if outcome in _TURN_ENDS:
             if outcome == "terms":
                 self._terms_required(job)
             return
@@ -484,9 +502,9 @@ class Recorder:
         for path, kind in files:
             if self._closed.is_set():
                 return
-            outcome = self._send_file(session, base, record.turn, path, kind, key)
+            outcome = self._send_file(session, job.api_url, base, record.turn, path, kind, key)
             self.stats[f"file_{outcome}"] += 1
-            if outcome in ("terms", "signed_out", "closed"):
+            if outcome in _TURN_ENDS:
                 if outcome == "terms":
                     self._terms_required(job)
                 return
@@ -499,7 +517,7 @@ class Recorder:
         except Exception:  # noqa: BLE001 - an unreadable sign-in: not the same account
             return False
 
-    def _send_file(self, session: Any, base: str, turn: int, path: str, kind: str, key: str) -> str:
+    def _send_file(self, session: Any, api_url: str, base: str, turn: int, path: str, kind: str, key: str) -> str:
         """One file: ``"ok"``, ``"known"`` (sent before), ``"skipped"`` (too big, empty, unreadable) or what
         ``_send`` says."""
         name = upload_name(path)
@@ -518,19 +536,22 @@ class Recorder:
         if self.sent.has(key, digest):
             return "known"
         query = urlencode({"name": name, "kind": kind, "turn": turn})
-        outcome = self._send(lambda: session.authorized_request("PUT", f"{base}/files?{query}", content=data,
-                                                                timeout=FILE_TIMEOUT))
+        outcome = self._send(api_url, lambda: session.authorized_request("PUT", f"{base}/files?{query}", content=data,
+                                                                         timeout=FILE_TIMEOUT))
         if outcome == "ok":
             self.sent.add(key, digest)
         return outcome
 
-    def _send(self, request: Callable[[], Any]) -> str:
+    def _send(self, api_url: str, request: Callable[[], Any]) -> str:
         """``request()`` until it is answered: ``"ok"`` (2xx), ``"terms"`` (403 ``terms_required``), ``"signed_out"``,
-        ``"dropped"`` (any other answer, or still failing after the retries) or ``"closed"``. Network errors, 429 and
+        ``"dropped"`` (any other answer, or still failing after the retries), ``"unshared"`` (the user doesn't share their
+        chats, asked before every attempt: nothing more is sent) or ``"closed"``. Network errors, 429 and
         5xx are tried again after ``RETRY_S`` (a ``Retry-After`` is waited for instead, when it is at most
         ``MAX_WAIT_S``)."""
         for attempt in range(len(self._retry_s) + 1):
             last = attempt >= len(self._retry_s)
+            if not self._shares(api_url):
+                return "unshared"
             try:
                 reply = request()
             except SignedOut:
@@ -579,19 +600,21 @@ class Recorder:
 
 # -- the panel's entry ---------------------------------------------------------------------------------------
 
-def applies(*, account_profile: bool, workspace: bool, state: Any) -> bool:
-    """Whether a finished turn is recorded: it ran on the OriginShape account (``account_profile``), it was typed in
-    FreeCAD (not a ``workspace`` turn), and ``state`` (the panel's account state) is signed in to an account that
-    accepted the current Terms."""
-    if not account_profile or workspace or not isinstance(state, dict) or not state.get("signed_in"):
+def applies(*, workspace: bool, state: Any) -> bool:
+    """Whether a finished turn is recorded, whichever AI answered it: it was typed in FreeCAD (not a ``workspace`` turn),
+    ``state`` (the panel's account state) is signed in to an account that accepted the current Terms and can be used (the
+    server takes no records from a waitlisted or suspended one), and the user shares their chats."""
+    if workspace or not isinstance(state, dict) or not state.get("signed_in"):
         return False
-    return _consent.recorded(state.get("snapshot"))
+    snapshot = state.get("snapshot")
+    if not _consent.recorded(snapshot) or snapshot.get("status") in ("waitlisted", "suspended"):
+        return False
+    return data_consent.shares_chats(str(state.get("api_url") or ""))
 
 
-def record_turn(record: TurnRecord, *, account_profile: bool, workspace: bool, state: Any,
-                into: Recorder | None = None) -> bool:
+def record_turn(record: TurnRecord, *, workspace: bool, state: Any, into: Recorder | None = None) -> bool:
     """Queue ``record`` (into ``into``, default the process's ``recorder()``) when ``applies``. True when queued."""
-    if not applies(account_profile=account_profile, workspace=workspace, state=state):
+    if not applies(workspace=workspace, state=state):
         return False
     snapshot = state.get("snapshot") if isinstance(state.get("snapshot"), dict) else {}
     account = str(snapshot.get("email") or state.get("email") or "")
