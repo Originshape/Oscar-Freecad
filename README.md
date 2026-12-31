@@ -146,13 +146,10 @@ built here, in your FreeCAD:
    removed.
 
 Oscar never takes a workspace task while it is busy with one of yours; the task waits. Everything a workspace task
-does stays behind the same approvals as your own chats: scripts and network access ask **here**, at this computer.
-**Approve scripts and network access from the workspace** is on by default once you connect: the website then
-offers the same question, with the whole script to read first, and an answer there is clicked in this dialog (which
-stays answerable here; *Always allow*, and a script too long for the website to show in full, are only ever answered
-here). With it on, anyone signed in to your OriginShape account
-can run code on this computer through Oscar, so turn it off if others use your account or you want to answer only
-at this computer. Turn **Connect to the OriginShape workspace** off to stop taking tasks.
+does stays behind the same approvals as your own chats: scripts and network access ask **here**, at this computer,
+and only here. The website shows each question as a step ("Waiting for your approval in FreeCAD", then the outcome)
+but can't answer it, so nobody who holds your OriginShape session can run code on this computer. Turn **Connect to
+the OriginShape workspace** off to stop taking tasks.
 
 **Revert from the workspace.** In the workspace, a prompt's **Revert** (or ⌘Z / Ctrl+Z for the latest one) takes the
 task back to just before that prompt. Oscar undoes those turns here, newest first, the way **revert changes** on a

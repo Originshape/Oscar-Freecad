@@ -2313,7 +2313,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         blocks.append(block)
         return block
 
-    def _question_surface(self, info, choices, remaining_s, cancelled, take_remote, by_remote):
+    def _question_surface(self, info, choices, remaining_s, cancelled):
         """``netguard.panel_surface``: render the question as a card and wait. Returns the clicked
         ``Choice.key``, ``""`` (settled unanswered) or ``None`` (cannot show → modal dialog)."""
         if self._current_session() is None:
@@ -2362,11 +2362,6 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
         def _poll() -> None:
             if cancelled():
                 settle("")
-                return
-            remote_choice = take_remote()
-            if remote_choice is not None:
-                by_remote.append(True)
-                settle(remote_choice.key)
 
         poller = _qc.QTimer()
         poller.timeout.connect(_poll)

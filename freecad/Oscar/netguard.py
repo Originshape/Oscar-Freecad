@@ -185,53 +185,30 @@ MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 # waiting=True on show, False on answer).
 on_permission_wait = None
 
-# Hook for a remote view of the turn (connect mode shows approvals in the browser): called with
-# ``{"id", "op", "title", "text", "detailed", "choices", "state"}`` once when a question is put to the human
-# (``state`` "waiting") and once when it is settled ("approved", "declined" or "no_answer", with ``by``:
-# "freecad" or "browser"). ``choices`` are the answers a remote view may give (``[{"key", "label", "role"}]``,
-# ``Choice.remote``). Questions nobody can be asked (console) are not reported. A failing hook is ignored.
+# Hook for a listener (connect mode shows each approval in the browser as a step): called with
+# ``{"id", "op", "title", "text", "detailed", "state"}`` once when a question is put to the human (``state``
+# "waiting") and once when it is settled ("approved", "declined" or "no_answer", with ``by``: "freecad"). It hears
+# and can't answer: scripts and network access are approved at this computer only (until 2026-12-31 the browser
+# could answer through the server). Questions nobody can be asked (console) are not reported. A failing hook is
+# ignored.
 on_approval = None
 _APPROVAL_IDS = itertools.count(1)
 # In-chat question surface (UI redesign): the Oscar panel sets this to a callable that renders the
 # question as a card in the chat instead of the modal dialog. Signature:
-#   surface(info, choices, remaining_s, cancelled, take_remote, by_remote) -> str | "" | None
-#   info       the same dict on_approval receives ("id", "op", "title", "text", "detailed", "choices")
+#   surface(info, choices, remaining_s, cancelled) -> str | "" | None
+#   info       the same dict on_approval receives ("id", "op", "title", "text", "detailed")
 #   choices    ALL Choice objects (the card may offer every one — a local click is a local answer)
 #   remaining_s seconds until the deny-default deadline (the card flips to its timeout state itself)
 #   cancelled  () -> bool  — True when the turn was stopped (settle as unanswered)
-#   take_remote() -> Choice | None — drain a browser answer, exactly like the dialog's poller
-#   by_remote   list — append True when the answer came through take_remote (provenance bookkeeping)
 # Return: a Choice.key the human clicked (``on_click`` is run by ask_user, as for the dialog),
 #   "" when the question settled unanswered (timeout/stop → NO_ANSWER), or None when the card
-#   could not be shown → the modal dialog takes over, unchanged. Every deny-default, deadline and
-#   remote-answer rule stays in ask_user; the surface only paints and waits.
+#   could not be shown → the modal dialog takes over, unchanged. Every deny-default and deadline
+#   rule stays in ask_user; the surface only paints and waits.
 panel_surface = None
 
-# Answers from a remote view (``answer_remote``), by approval id. A question accepts one while its dialog is open
-# (or about to open); the dialog then clicks that button itself, so the answer goes exactly the way a click does
-# (``Choice.on_click`` included) and the dialog closes.
-REMOTE_POLL_MS = 200
-_REMOTE_LOCK = threading.Lock()
-_REMOTE_OPEN: dict[int, frozenset[str]] = {}
-_REMOTE_ANSWERS: dict[int, str] = {}
-
-
-def answer_remote(approval_id: int, key: str) -> bool:
-    """Answer an open question from a remote view with one of its remote ``Choice`` keys (any thread). Returns
-    whether it was taken: False when the question is no longer open, the key isn't offered remotely, or another
-    answer came first. Whoever may answer remotely is the caller's decision (connect mode: a setting)."""
-    with _REMOTE_LOCK:
-        allowed = _REMOTE_OPEN.get(approval_id)
-        if allowed is None or key not in allowed or approval_id in _REMOTE_ANSWERS:
-            return False
-        _REMOTE_ANSWERS[approval_id] = key
-        return True
-
-
-def _take_remote(approval_id: int) -> str | None:
-    with _REMOTE_LOCK:
-        return _REMOTE_ANSWERS.pop(approval_id, None)
-
+# The dialog and the panel's card look for a Stop this often (``cancel_open_questions``).
+STOP_POLL_MS = 200
+_CANCEL_LOCK = threading.Lock()
 
 _CANCELLED = [0]   # bumped by cancel_open_questions; an open question that sees it change closes unanswered
 
@@ -239,12 +216,12 @@ _CANCELLED = [0]   # bumped by cancel_open_questions; an open question that sees
 def cancel_open_questions() -> None:
     """Close every open question as unanswered (``NO_ANSWER``, a refusal): the turn that asked was stopped, so Stop
     takes effect now instead of after ``DENY_TIMEOUT_S`` (audit 2026-10-28). Any thread."""
-    with _REMOTE_LOCK:
+    with _CANCEL_LOCK:
         _CANCELLED[0] += 1
 
 
 def _cancel_count() -> int:
-    with _REMOTE_LOCK:
+    with _CANCEL_LOCK:
         return _CANCELLED[0]
 
 # Turn-scoped decision cache: one human decision per turn covers the whole
@@ -487,7 +464,6 @@ class Choice:
     label: str
     role: str = "AcceptRole"                      # a QMessageBox button role name: YesRole, AcceptRole, NoRole, RejectRole ...
     on_click: Callable[[], None] | None = None    # runs inside the GUI task right after the click, so a late click still counts
-    remote: bool = True                           # a remote view may give this answer (``answer_remote``); False: only here
 
 
 def _human_can_answer(QtWidgets) -> bool:
@@ -517,8 +493,7 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
     The panel shows "Waiting for your approval" meanwhile (``on_permission_wait``). The dialog is dispatched with
     ``reentrant=True``: it holds no transaction, so other GUI tasks keep running while it waits.
 
-    A remote view (``on_approval``) may answer with a ``remote`` choice through ``answer_remote`` while the
-    question is open: the dialog clicks that button (or, if it isn't showing yet, the answer is taken at once)."""
+    A listener (``on_approval``) hears the question and its answer; nothing outside this computer can answer it."""
     try:
         from PySide import QtCore, QtWidgets
     except ImportError:
@@ -534,30 +509,16 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
     # question the agent has already given up on.
     deadline = time.monotonic() + limit
     asked_at = _cancel_count()   # a Stop after this closes the question
-    remote = [choice for choice in choices if choice.remote]
-    info = {"id": next(_APPROVAL_IDS), "op": op, "title": title, "text": text, "detailed": detailed,
-            "choices": [{"key": choice.key, "label": choice.label, "role": choice.role} for choice in remote]}
-    by_remote: list[bool] = []
-
-    def take_remote() -> Choice | None:
-        key = _take_remote(info["id"])
-        return next((choice for choice in remote if choice.key == key), None) if key is not None else None
+    info = {"id": next(_APPROVAL_IDS), "op": op, "title": title, "text": text, "detailed": detailed}
 
     def ask() -> str:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or _cancel_count() != asked_at:
             return NO_ANSWER
-        early = take_remote()   # answered from the browser before the busy GUI thread got here
-        if early is not None:
-            by_remote.append(True)
-            if early.on_click is not None:
-                early.on_click()
-            return early.key
         # The panel's question card gets the first chance (same rules; None falls through to the dialog)
         if panel_surface is not None and not detailed:
             try:
-                key = panel_surface(info, choices, max(0.0, remaining),
-                                    lambda: _cancel_count() != asked_at, take_remote, by_remote)
+                key = panel_surface(info, choices, max(0.0, remaining), lambda: _cancel_count() != asked_at)
             except Exception:   # noqa: BLE001 - a UI bug must never strand the question
                 key = None
             if key == "":
@@ -617,18 +578,13 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
         timer.timeout.connect(expire)
         timer.start(max(1, int(remaining * 1000)))
 
-        def poll_remote() -> None:
+        def poll_stop() -> None:
             if _cancel_count() != asked_at:   # the turn was stopped: nobody waits for this answer any more
                 expire()
-                return
-            choice = take_remote()
-            if choice is not None and choice.key in buttons:
-                by_remote.append(True)
-                buttons[choice.key].click()   # the same path as a click here: clickedButton, on_click, close
 
         poller = QtCore.QTimer()
-        poller.timeout.connect(poll_remote)
-        poller.start(REMOTE_POLL_MS)
+        poller.timeout.connect(poll_stop)
+        poller.start(STOP_POLL_MS)
         _announce_wait(True)
         try:
             box.exec()
@@ -646,8 +602,6 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
                 return choice.key
         return NO_ANSWER
 
-    with _REMOTE_LOCK:
-        _REMOTE_OPEN[info["id"]] = frozenset(choice.key for choice in remote)
     _announce_approval(info, "waiting")
     _announce_wait(True)  # in case the dialog never becomes visible
     answer = FAILED
@@ -655,11 +609,8 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
         result, failed = dispatch.dispatch(ask, timeout=limit + 30.0, op=op, reentrant=True)
         answer = FAILED if failed else (result if isinstance(result, str) else NO_ANSWER)
     finally:
-        with _REMOTE_LOCK:
-            _REMOTE_OPEN.pop(info["id"], None)
-            _REMOTE_ANSWERS.pop(info["id"], None)
         _announce_wait(False)
-        _announce_approval({**info, "by": "browser" if by_remote else "freecad"}, _approval_state(answer, choices))
+        _announce_approval({**info, "by": "freecad"}, _approval_state(answer, choices))
     return answer
 
 
@@ -706,9 +657,8 @@ def request_permission(summary: str, detail: str = "", *, tool: str = "", host: 
     answer = ask_user(
         "Oscar — network access", summary, informative=detail,
         choices=(Choice("allow", "Allow once", "YesRole"),
-                 # A lasting grant on this computer is only ever given here, never from the browser.
                  Choice("always", f"Always allow {g_host} for {g_tool}" if scoped else "Always allow", "AcceptRole",
-                        remember_always, remote=False),
+                        remember_always),
                  Choice("deny", "Deny", "NoRole")),
         default="deny", object_name="oscarPermission", op="net_permission")
     if answer == NO_QT:

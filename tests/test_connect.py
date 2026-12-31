@@ -515,52 +515,29 @@ class StepReportTests(ConnectCase):
             event = connect.approval_event(4, state, "Run a script")
             self.assertEqual((event["title"], event["ok"], event["key"]), (title, ok, "approval-4"))
 
-    def test_an_approval_offered_to_the_browser_carries_its_answers_and_script(self):
-        choices = [{"key": "run", "label": "Run", "role": "YesRole"},
-                   {"key": "always", "label": "Always", "role": "AcceptRole"},
-                   {"key": "deny", "label": "Don't run", "role": "RejectRole"}]
-        waiting = connect.approval_event(4, "waiting", "Run a script", choices=choices, script="x" * connect.SCRIPT_LIMIT)
-        self.assertEqual(waiting["title"], "Waiting for your approval")
-        self.assertEqual([(c["key"], c["tone"]) for c in waiting["choices"]],
-                         [("run", "approve"), ("always", "approve"), ("deny", "decline")])
-        self.assertEqual(waiting["script"], "x" * connect.SCRIPT_LIMIT)
-        too_long = connect.approval_event(4, "waiting", "Run a script", choices=choices,
-                                          script="x" * (connect.SCRIPT_LIMIT + 1))   # never approved half seen
-        self.assertEqual(too_long["title"], "Waiting for your approval in FreeCAD")
-        self.assertNotIn("choices", too_long)
-        self.assertNotIn("script", too_long)
-        approved = connect.approval_event(4, "approved", "Run a script", choices=choices, script="x", by="browser")
-        self.assertEqual((approved["title"], approved["by"], approved["ok"]), ("Approved in the browser", "browser", True))
-        self.assertNotIn("choices", approved)
-        self.assertNotIn("script", approved)
-        self.assertEqual(connect.approval_event(4, "declined", "x", by="freecad")["title"], "Declined in FreeCAD")
-        no_answer = connect.approval_event(4, "no_answer", "x", by="browser")
-        self.assertEqual(no_answer["title"], "No answer in FreeCAD")
+    def test_an_approval_never_carries_answers_for_the_browser(self):
+        waiting = connect.approval_event(4, "waiting", "Run a script", by="")
+        self.assertNotIn("choices", waiting)
+        self.assertNotIn("script", waiting)
+        self.assertEqual(connect.approval_event(4, "approved", "x", by="freecad")["title"], "Approved in FreeCAD")
+        self.assertEqual(connect.approval_event(4, "declined", "x", by="freecad")["by"], "freecad")
+        self.assertNotIn("by", connect.approval_event(4, "no_answer", "x", by="browser"))   # nothing settles there
 
-    def test_the_browsers_answers_reach_a_turn_waiting_for_one(self):
-        class AskingTurn(FakeTurn):
+    def test_answers_in_the_servers_reply_are_ignored(self):
+        class ListeningTurn(FakeTurn):
             def __init__(self, job):
-                super().__init__(job, hold=True)
+                super().__init__(job)
                 self.answers: list[tuple[str, str]] = []
-                self.waiting = True
 
-            def awaiting_answer(self):
-                return self.waiting
-
-            def answer(self, key, choice):
+            def answer(self, key, choice):   # the hook an older Oscar had; a server may still send answers
                 self.answers.append((key, choice))
-                self.waiting = False
-                self.release()
 
         self.fake.add_job("A flange", task_id="t1")
-        self.fake.answers["t1"] = [{"key": "approval-3", "choice": "run"}, {"key": 5}, "junk"]
-        with mock.patch.object(connect, "KEEPALIVE_S", 60.0), mock.patch.object(connect, "ANSWER_POLL_S", 0.01):
-            loop = self.loop(turn=AskingTurn)
-            loop.start()
-            self.assertTrue(wait_until(lambda: "t1" in self.fake.finished))
-        answers = self.turns[0].answers
-        self.assertTrue(answers)
-        self.assertEqual(set(answers), {("approval-3", "run")})   # malformed answers never reach the turn
+        self.fake.answers["t1"] = [{"key": "approval-3", "choice": "run"}]
+        loop = self.loop(turn=ListeningTurn)
+        loop.start()
+        self.assertTrue(wait_until(lambda: "t1" in self.fake.finished))
+        self.assertEqual(self.turns[0].answers, [])
 
     def test_the_batch_posts_the_extra_fields(self):
         batch = connect.EventBatch()

@@ -320,44 +320,22 @@ class ConnectPanelTest(FlowTestCase):
         netguard.on_approval({**info, "id": 10, "state": "waiting"})   # a finished turn hears nothing more
         self.assertEqual(turn.events.drain(), [])
 
-    def test_a_question_is_offered_to_the_browser_only_with_the_setting_on(self):
+    def test_a_question_is_never_offered_to_the_browser(self):
         from freecad.Oscar import netguard
 
         turn = connect_gui.GuiTurn(connect.Job.parse({"task_id": "t1", "message": {"id": "m1", "text": "x"}}))
         self.p._workspace._turn = turn
         info = {"id": 21, "op": "code_permission", "title": "Oscar — run a script?", "text": "Run a Python script.",
-                "detailed": "print('hi')", "choices": [{"key": "run", "label": "Run", "role": "YesRole"},
-                                                      {"key": "deny", "label": "Don't run", "role": "RejectRole"}]}
-        self.addCleanup(params.set_bool, connect.REMOTE_PREF, False)
-        params.set_bool(connect.REMOTE_PREF, False)
+                "detailed": "print('hi')"}
         netguard.on_approval({**info, "state": "waiting"})
-        (off,) = (event["data"] for event in turn.events.drain())
-        self.assertEqual(off["title"], "Waiting for your approval in FreeCAD")
-        self.assertNotIn("choices", off)
-        self.assertFalse(turn.awaiting_answer())
-        with mock.patch.object(netguard, "answer_remote") as answer_remote:
-            turn.answer("approval-21", "run")
-        answer_remote.assert_not_called()
-
-        params.set_bool(connect.REMOTE_PREF, True)
-        netguard.on_approval({**info, "id": 22, "state": "waiting"})
-        (on,) = (event["data"] for event in turn.events.drain())
-        self.assertEqual((on["title"], on["script"]), ("Waiting for your approval", "print('hi')"))
-        self.assertEqual([(c["key"], c["tone"]) for c in on["choices"]], [("run", "approve"), ("deny", "decline")])
-        self.assertTrue(turn.awaiting_answer())
-        long = "x = 1\n" * connect.SCRIPT_LIMIT      # more than the browser shows: answered in FreeCAD only
-        netguard.on_approval({**info, "id": 23, "detailed": long, "state": "waiting"})
-        (whole,) = (event["data"] for event in turn.events.drain())
-        self.assertNotIn("choices", whole)
-        with mock.patch.object(netguard, "answer_remote", return_value=True) as answer_remote:
-            turn.answer("approval-23", "run")
-            turn.answer("approval-21", "run")     # not offered to the browser
-            turn.answer("approval-22", "run")
-        answer_remote.assert_called_once_with(22, "run")
-        netguard.on_approval({**info, "id": 22, "state": "approved", "by": "browser"})
+        (waiting,) = (event["data"] for event in turn.events.drain())
+        self.assertEqual(waiting["title"], "Waiting for your approval in FreeCAD")
+        self.assertNotIn("choices", waiting)
+        self.assertNotIn("script", waiting)
+        self.assertFalse(hasattr(turn, "answer"))   # nothing in the server's reply can answer it
+        netguard.on_approval({**info, "state": "approved", "by": "freecad"})
         (done,) = (event["data"] for event in turn.events.drain())
-        self.assertEqual((done["title"], done["by"]), ("Approved in the browser", "browser"))
-        self.assertFalse(turn.awaiting_answer())
+        self.assertEqual((done["title"], done["by"], done["ok"]), ("Approved in FreeCAD", "freecad", True))
 
     def test_the_feature_tree_mirrors_the_document(self):
         import FreeCAD as App

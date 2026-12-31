@@ -180,6 +180,12 @@ The OriginShape account:
   another chat is on screen: the message returns to that chat's input (it used to stay in its history
   unanswered), and the same now holds for an undelivered steered message.
 - A queued message that is still waiting when its chat is opened later asks before it is sent.
+### Security
+- **Scripts and network access are approved at this computer only.** The workspace website no longer offers the
+  dialog's answers or shows the script, and Oscar ignores any answer a server sends: the *Approve scripts and
+  network access from the workspace* setting (`ConnectApprovals`) is gone. Someone who holds your OriginShape
+  session can watch a task's steps, but can't run code on this computer through Oscar any more.
+
 
 ## [0.2.1] - 2026-10-28
 

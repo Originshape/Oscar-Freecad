@@ -661,7 +661,7 @@ class QuestionCardTest(PanelTestCase):
         info = {"id": 9, "op": "test", "title": "Run this script?", "text": "writes a file", "detailed": ""}
         choices = [_FakeChoice("allow", "Allow", "AcceptRole"), _FakeChoice("deny", "Deny", "RejectRole")]
         QtCore.QTimer.singleShot(80, lambda: self.p._on_question_answer("9/allow"))
-        key = self.p._question_surface(info, choices, 2.0, lambda: False, lambda: None, [])
+        key = self.p._question_surface(info, choices, 2.0, lambda: False)
         self.assertEqual(key, "allow")
         block = next(b for b in self.p.blocks if b.kind == Block.QUESTION)
         self.assertEqual(block.detail, "approved")
