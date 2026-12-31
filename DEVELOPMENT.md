@@ -288,14 +288,13 @@ Oscar runs tasks started in the OriginShape workspace on the website (`/studio` 
   the turns the website closed without an answer from the outbox or the task's chat
   (`WorkspaceConnector._recover`). Outgoing text goes through `project_paths.redact` ("Oscar project", never the
   project folder); the panel shows the same paths as an "Oscar project" link (`project_paths.install`).
-- **Approvals stay here**: a workspace turn has exactly the panel's permissions. Scripts need codeguard's approval
-  (off by default), a file at a path the model chose needs `fileguard`'s and network access its own, all answered at this
-  computer. `netguard.ask_user` reports each
-  question to `netguard.on_approval` (wrapped by the connector) when it is asked and when it is answered; the browser
-  shows one step that changes in place: waiting, then approved, declined or no answer (`connect.approval_event`).
-  The step carries neither the script nor the dialog's answers, and `post_events` ignores any `answers` an older
-  server sends: the browser watches and can't answer (since 2026-12-31; the `ConnectApprovals` setting and
-  `netguard.answer_remote` are gone).
+- **Approvals stay here**: a workspace turn has exactly the panel's permissions. Scripts need codeguard's approval (off
+  by default), a file at a path the model chose needs `fileguard`'s and network access its own, all answered at this
+  computer. `netguard.ask_user` reports each question to `netguard.on_approval` (wrapped by the connector) when it is
+  asked and when it is answered; the browser shows one step that changes in place: waiting, then approved, declined or
+  no answer (`connect.approval_event`). The step carries neither the script nor the dialog's answers, and `post_events`
+  ignores any `answers` an older server sends: the browser watches and can't answer (since 2026-12-31; the
+  `ConnectApprovals` setting and `netguard.answer_remote` are gone).
 - **The turn report**: `connect.step_event` decides what the browser sees of a step: plan
   bookkeeping is hidden, untitled tools get readable titles, a failed `check_fit` / `validate_model` becomes "N
   problems found" with each failure in plain words (`issue: design`), other failures say `tool` or `permission`.

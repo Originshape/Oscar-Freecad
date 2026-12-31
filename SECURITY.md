@@ -11,20 +11,21 @@ not in public issues. We reply within five working days.
 What Oscar can do on your machine, and how it is limited:
 
 - **Python scripts written by the model are off by default.** `execute_code`, `execute_code_async` and
-  `execute_code_headless` run scripts the model writes, with your user rights, and file access from those scripts is
-  not restricted. They are not offered to the model until you turn on *Let Oscar run Python scripts it writes* in
-  Settings > Scripts. Even then Oscar shows you every script in full before it runs and asks about each one (*Run* or
-  *Don't run*), at this computer only: the OriginShape website can't answer. No answer covers the scripts that follow. Characters you can't see on screen, which could disguise what a
-  script does, are written out. Nobody can answer that dialog in a console session, so scripts are refused there. Read a
-  script before you run it, and keep backups of important files. `OSCAR_ALLOW_CODE=1` runs scripts without asking in a
-  console session only (tests and unattended runs); with FreeCAD's window open it does nothing.
+  `execute_code_headless` run scripts the model writes, with your user rights, and file access from those scripts is not
+  restricted. They are not offered to the model until you turn on *Let Oscar run Python scripts it writes* in Settings >
+  Scripts. Even then Oscar shows you every script in full before it runs and asks about each one (*Run* or *Don't run*),
+  at this computer only: the OriginShape website can't answer. No answer covers the scripts that follow. Characters you
+  can't see on screen, which could disguise what a script does, are written out. Nobody can answer that dialog in a
+  console session, so scripts are refused there. Read a script before you run it, and keep backups of important files.
+  `OSCAR_ALLOW_CODE=1` runs scripts without asking in a console session only (tests and unattended runs); with FreeCAD's
+  window open it does nothing.
 - **Files the model picks are asked about.** `import_file`, `import_reference_part`, `save_document` and `export_model` show
   you the full path (links followed, characters you can't see written out) and wait for your yes before they touch a file
   whose path the model chose. So do `create_object` and `edit_object` when a property names a file or folder, because
   FreeCAD reads or writes it (for example the file of a STEP import or a mesh export object); an expression can't set such a
   property. A yes covers that path, for that use, until the turn ends. There is no question for files you attached to the
   chat, files in the chat's own project folder, and downloads you allowed, nor when you replay a project's recorded steps.
-  Without a window nobody can answer, so the file is refused (`OSCAR_ALLOW_CODE=1`, below, allows it in a console session).
+  Without a window nobody can answer, so the file is refused (`OSCAR_ALLOW_CODE=1`, above, allows it in a console session).
   Scripts are not limited this way: they are approved as a whole.
 - **Network access is asked for.** Oscar's download and web tools, and scripts it runs, may reach the network only
   after you allow it (once for the turn, or always for one tool and host). Saved permissions can be removed in

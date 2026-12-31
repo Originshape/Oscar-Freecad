@@ -116,13 +116,14 @@ Create an account at [app.originshape.design](https://app.originshape.design), t
 4. Oscar then asks you to accept OriginShape's **Terms** and **Privacy Policy** (tick the box, then click
    **Continue**). Until you accept, the OriginShape account can't be used for chat; your own providers keep working.
 
-**Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that question
-has a box, **Share a copy of my chats with OriginShape**. It starts unticked: tick it only
-if you want to share. Your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each chat you have
-in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the copy **only to
-understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It never uses it to
-train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in **⚙ → Tools &
-permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are kept either way.
+**Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that
+question has a box, **Share a copy of my chats with OriginShape**. It starts unticked: tick it only if you want to
+share. Your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each
+chat you have in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the
+copy **only to understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It
+never uses it to train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in
+**⚙ → Tools & permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are
+kept either way.
 
 With an OriginShape account every request goes to OriginShape's server, which forwards it to the
 AI model and counts the credits it costs. A new
