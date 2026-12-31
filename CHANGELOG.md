@@ -29,6 +29,9 @@ question, with its box unticked. If you had turned sharing off, it stays off and
 
 - **A question in the panel shows all of its text.** The card left out the line under the question, such as why a tool
   needs the network.
+- **A correct rebuild from a scan is no longer reported as unverified now and then.** The check measured some points inside
+  the curved model instead of on its surface, so the same part could pass one time and fail the next. A real error
+  still fails.
 
 ### Security
 

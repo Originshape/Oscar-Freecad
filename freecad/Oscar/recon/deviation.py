@@ -1180,12 +1180,12 @@ def _drop_phantom_max(model_pts, dists, shape, pause=None):
     sample lies in mid-air — no material within a small probe on ANY side —
     while every real boundary point has material on one side. Only the worst
     offenders are probed (they are what drives the max); returns
-    (dists, dropped_count). ``pause`` (a cooperative GUI task's
+    (model_pts, dists, dropped_count). ``pause`` (a cooperative GUI task's
     ``cad.dispatch.breathe``) is called before each probed point."""
     import FreeCAD as App
 
     if dists is None or not len(dists):
-        return dists, 0
+        return model_pts, dists, 0
     worst = sorted(range(len(dists)),
                    key=lambda k: (-round(float(dists[k]), 6),
                                  tuple(round(float(c), 4) for c in model_pts[k])))[:32]
@@ -1205,8 +1205,43 @@ def _drop_phantom_max(model_pts, dists, shape, pause=None):
         except Exception:  # noqa: BLE001 - an undecidable point is kept
             continue
     if not drop:
-        return dists, 0
-    return [d for k, d in enumerate(dists) if k not in drop], len(drop)
+        return model_pts, dists, 0
+    kept = [k for k in range(len(dists)) if k not in drop]
+    return [model_pts[k] for k in kept], [dists[k] for k in kept], len(drop)
+
+
+def _worst_on_surface(model_pts, dists, shape, mesh, limit, pause=None, batch=32, rounds=10):
+    """Measure the model samples that exceed ``limit`` from the model's REAL surface; returns ``(dists, measured_count)``.
+
+    A sample inside a triangle of the model's tessellation lies off the surface by up to the deflection, 0.3 mm: as much
+    as the usual limit. Its distance to the scan is then the model's error plus the triangle's, and which samples exist
+    depends on the tessellation, which FreeCAD does not reproduce from build to build: the same square-to-circle loft,
+    0.10 mm off its scan, read 0.41 mm in about one build of twenty. So the worst samples are moved to the nearest point
+    of the boundary and measured again, until one of those exceeds the limit too (a real error: the verdict stands) or
+    none is left. Distances within the limit are never touched."""
+    import FreeCAD as App
+    import Part
+
+    dists = [float(x) for x in dists]
+    left = sorted((k for k, d in enumerate(dists) if d > limit),
+                  key=lambda k: (-round(dists[k], 6), tuple(round(float(c), 4) for c in model_pts[k])))
+    done = 0
+    boundary = Part.Compound(shape.Faces) if left else None
+    for start in range(0, min(len(left), batch * rounds), batch):
+        chosen = left[start:start + batch]
+        moved = []
+        for k in chosen:
+            if pause is not None:
+                pause()
+            pairs = Part.Vertex(App.Vector(*(float(c) for c in model_pts[k]))).distToShape(boundary)[1]
+            moved.append(tuple(pairs[0][1]))
+        exact = [float(x) for x in _points_to_mesh_exact(moved, mesh, pause=pause)]
+        for k, d in zip(chosen, exact):
+            dists[k] = d
+        done += len(chosen)
+        if max(exact) > limit:
+            break
+    return dists, done
 
 
 def _importance_sample(scan_pts, model_pts, cap_fn, seed_top=64):
@@ -1270,7 +1305,7 @@ def _stride_subset(points, max_points):
 
 
 def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
-                         max_points=1600, max_sew_facets=200_000, pause=None):
+                         max_points=1600, max_sew_facets=200_000, pause=None, warn_mm=None):
     """EXACT point-to-surface distances on a deterministic subset; sampled nearest-neighbour
     only where the exact method is unavailable for a GEOMETRIC reason.
 
@@ -1298,7 +1333,8 @@ def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
     kernel serves the whole cloud (`_model_to_scan`): the model cloud's order is
     the tessellation's vertex order, which FreeCAD does not reproduce from build
     to build, so a subset picked by index from it gave different rows for the
-    same solid."""
+    same solid. The samples beyond ``warn_mm`` are measured from the model's own
+    surface (``_worst_on_surface``)."""
     d_scan = d_model = None
     eng_scan = eng_model = "sampled-NN"
 
@@ -1332,11 +1368,18 @@ def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
         if int(getattr(mesh, "CountFacets", 10 ** 9)) <= max_sew_facets:
             exact, used, eng_model = _model_to_scan(model_pts, mesh, max_points, pause=pause)
             if exact is not None and np.all(np.isfinite(exact)):
-                exact, dropped = _drop_phantom_max(used, [float(x) for x in exact],
-                                                   shape, pause=pause)
+                used, exact, dropped = _drop_phantom_max(used, [float(x) for x in exact],
+                                                         shape, pause=pause)
                 d_model = list(exact)
                 if dropped:
                     eng_model += f"; {dropped} tessellation-phantom sample(s) excluded"
+                if warn_mm is not None:
+                    try:
+                        d_model, moved = _worst_on_surface(used, d_model, shape, mesh, float(warn_mm), pause=pause)
+                    except Exception:  # noqa: BLE001 - a kernel refusal keeps the samples as they are
+                        moved = 0
+                    if moved:
+                        eng_model += f"; the {moved} worst measured from the model's surface"
     except Exception:  # noqa: BLE001
         d_model = None
     if d_model is None:
@@ -1344,7 +1387,7 @@ def _exact_raw_distances(mesh, shape, scan_pts, model_pts, budget_s=15.0,
         eng_model += (" (fallback: the scan has more than "
                       f"{max_sew_facets:,} facets)" if int(getattr(mesh, "CountFacets", 0)) > max_sew_facets
                       else " (fallback: the exact pass was refused)")
-        d_model, dropped = _drop_phantom_max(model_pts, d_model, shape, pause=pause)
+        _pts, d_model, dropped = _drop_phantom_max(model_pts, d_model, shape, pause=pause)
         if dropped:
             eng_model += f"; {dropped} tessellation-phantom sample(s) excluded"
     return d_scan, eng_scan, d_model, eng_model
@@ -1382,7 +1425,7 @@ def deviation_rows(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budget_s=20
                                               excluded_scan=len(excl))
     rows = _build_rows(scan_pts, model_pts, a=a, b=b, warn_mm=warn_mm,
                        distances=_exact_raw_distances(mesh, shape, scan_pts, model_pts,
-                                                      pause=pause, budget_s=budget_s))
+                                                      pause=pause, budget_s=budget_s, warn_mm=warn_mm))
     if masked is not None:
         rows.append(_measured_only_row(masked, a, b))
     return rows
@@ -1414,7 +1457,7 @@ def registered_deviation(mesh, shape, *, a="scan", b="model", warn_mm=0.3, budge
     model_pts = _shape_points(shape)
     scan_pts, model_pts, masked = _apply_mask(scan_pts, model_pts, mask,
                                               excluded_scan=len(excl))
-    distances = _exact_raw_distances(mesh, shape, scan_pts, model_pts, pause=pause)
+    distances = _exact_raw_distances(mesh, shape, scan_pts, model_pts, pause=pause, warn_mm=warn_mm)
     methods = _methods(distances, scan_pts, model_pts)
     raw = _build_rows(scan_pts, model_pts, a=a, b=b, warn_mm=warn_mm, distances=distances)
     if masked is not None:
