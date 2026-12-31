@@ -30,7 +30,7 @@ scripts/test.sh fast              # quick tests (about a minute)
 panel (chat)  ──>  agent loop (QThread)  ──>  provider (any LLM)
                         │  ▲
                         ▼  │ tool results, screenshots
-                   tool registry (43 tools)  ──>  CAD engine (GUI thread, undo transactions)
+                   tool registry (47 tools)  ──>  CAD engine (GUI thread, undo transactions)
                         │                              │
                         ▼                              ▼
                  Build Flow ledger              FreeCAD document  ──>  Project folder

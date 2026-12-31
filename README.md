@@ -9,7 +9,7 @@ Oscar: plans the part → creates a parameter spreadsheet → sketches → pads 
        → checks the model → saves the project and shows you what it validated
 ```
 
-> **Version 0.2.1** for FreeCAD 1.1. See [CHANGELOG.md](CHANGELOG.md), and read [Safety](#safety) before using it on
+> **Version 0.3.0** for FreeCAD 1.1. See [CHANGELOG.md](CHANGELOG.md), and read [Safety](#safety) before using it on
 > real work.
 
 **Contents:** [What Oscar does](#what-oscar-does) · [Install](#install) · [Connect an AI model](#connect-an-ai-model) ·
@@ -27,8 +27,6 @@ Oscar: plans the part → creates a parameter spreadsheet → sketches → pads 
   says what was checked and what was not.
 - **Lets you stay in control.** Pause, steer (type while it works), stop, revert a whole turn, or rewind to any
   earlier step.
-- **Lets you point.** The pen ✏️ next to the paperclip lets you draw on the 3D view where Oscar should change the
-  model; the picture and a line naming the part, side and region go with your message.
 - **Keeps your chats findable.** Rename a chat or search all of them (titles, your prompts, Oscar's answers) from
   the panel's ⋯ menu.
 - **Checks the result.** It runs a model health check after every change, and validation and fit checks before
@@ -42,8 +40,8 @@ Oscar: plans the part → creates a parameter spreadsheet → sketches → pads 
   OpenRouter, Mistral, DeepSeek, Groq, xAI and more, or a model on your own computer through Ollama or LM Studio,
   with no API key and no data leaving your machine (unless you are signed in and [share your chats](#safety)).
 
-Oscar has 43 tools in all, covering documents and objects, sketches and features, structured parts, enclosures
-and parameters, reference parts, validation, FEM, web lookup, saving and export.
+Oscar has 47 tools in all, covering documents and objects, sketches and features, structured parts, enclosures
+and parameters, reference parts, rebuilding meshes as parametric parts, validation, FEM, web lookup, saving and export.
 
 ## Install
 
