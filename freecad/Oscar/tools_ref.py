@@ -20,6 +20,7 @@ work and the result says nothing was recorded). Handlers talk to ``run_tool`` th
 import os
 import re
 
+from . import fileguard
 from . import netguard
 from . import turnlog as _turnlog
 from .project import ProjectError
@@ -297,6 +298,8 @@ def _source_reference_part(reason: str, id: str = "", url: str = "", allow_downl
 
     result = fetch.fetch(entry, ref_id=(entry or {}).get("id", ""), url=link, allow_download=bool(allow_download), allow_heavy=bool(allow_heavy), confirm=_confirm_scoped,
                          reason=why, should_stop=ctx.should_stop, turn_id=ctx.turn_id, dest_dir=netguard.default_download_dir())
+    if result.path:
+        fileguard.remember_download(result.path)
     if result.cached and result.provenance:
         entry_id, record_note = result.provenance, ""                  # the first answer of this turn was recorded already
     else:
@@ -482,7 +485,7 @@ def _resolve_import_source(project, ref_id: str, path: str) -> tuple[str, str, b
     {"type": "object", "properties": {
         "doc_name": {"type": "string"},
         "id": {"type": "string", "description": "Catalog id whose file was obtained by source_reference_part"},
-        "path": {"type": "string", "description": "Alternative: absolute path of an attached STEP/STL file"},
+        "path": {"type": "string", "description": "Alternative: absolute path of an attached STEP/STL file (the user is asked about any other)"},
         "name": {"type": "string", "description": "Object name; default Ref_<ID in upper case>"}},
      "required": ["doc_name"]},
     category="source", mutating=True, geometry=True, phases=("SOURCE",),
@@ -503,6 +506,10 @@ def _import_reference_part(doc_name: str, id: str = "", path: str = "", name: st
     if label and not fetch.valid_object_name(label):
         raise ToolError(f"import_reference_part: invalid object name {label!r}; use letters, digits and underscores, starting with a letter "
                         "(for example 'Ref_PI4').")
+    if target and os.path.isfile(target):                                # before anything of the file is read
+        refusal = fileguard.gate(target, fileguard.READ, "import_reference_part")
+        if refusal:
+            raise ToolError(refusal)
     ref_id, file_path, attached, sha_known = _resolve_import_source(project, ref_id, target)    # pure checks first, then the document
     kind, facts, error = fetch.check_importable(file_path)
     if error:

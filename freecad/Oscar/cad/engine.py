@@ -27,7 +27,7 @@ import FreeCAD as App
 from . import dispatch, imported, scripting, views
 from .. import paths
 from .headless import run as run_headless
-from .properties import apply_properties, apply_properties_report, restore_properties
+from .properties import FileAccessNeeded, apply_properties, apply_properties_report, restore_properties
 from .serialize import collect_objects, object_to_dict
 
 ENGINE_VERSION = "0.1.0"
@@ -123,7 +123,7 @@ def _draft_points(points) -> list:
     return vertices
 
 
-def _make_draft(doc, type_name: str, name: str, properties: dict):
+def _make_draft(doc, type_name: str, name: str, properties: dict, allowed_files=None):
     """Build the parametric primitives the Draft workbench implements."""
     draft = _draft_module()
     if type_name == "Draft::Circle":
@@ -165,7 +165,7 @@ def _make_draft(doc, type_name: str, name: str, properties: dict):
     consumed = {"Radius", "Length", "Height", "Points", "Closed", "FacesNumber"}
     rest = {k: v for k, v in properties.items() if k not in consumed}
     if rest:
-        apply_properties(obj, rest)
+        apply_properties(obj, rest, allowed_files=allowed_files)
     return obj
 
 
@@ -178,7 +178,7 @@ def _is_gmsh(type_name: str) -> bool:
     return type_name.split("::")[-1] in _GMSH_TYPES
 
 
-def _make_fem(doc, type_name: str, name: str, properties: dict, analysis):
+def _make_fem(doc, type_name: str, name: str, properties: dict, analysis, allowed_files=None):
     """Build FEM objects through the FEM workbench factories."""
     import ObjectsFem
 
@@ -206,7 +206,7 @@ def _make_fem(doc, type_name: str, name: str, properties: dict, analysis):
     if gmsh and "Part" in properties and "Part" not in obj.PropertiesList:
         # the geometry link is 'Shape'; older FreeCAD called it 'Part'
         properties = {("Shape" if k == "Part" else k): v for k, v in properties.items()}
-    apply_properties(obj, properties)
+    apply_properties(obj, properties, allowed_files=allowed_files)
 
     if gmsh:
         if getattr(obj, "Shape", None) is None:
@@ -853,11 +853,13 @@ class CadEngine:
 
     # --------------------------------------------------------------- objects
 
-    def create_object(self, doc_name: str, spec: dict[str, Any]) -> dict[str, Any]:
+    def create_object(self, doc_name: str, spec: dict[str, Any],
+                      allowed_files: "frozenset[str] | None" = None) -> dict[str, Any]:
         """Create one object from ``spec`` (``Type``, ``Name``, ``Properties``, optional ``Analysis`` / ``Body``) in one undo transaction.
 
         A failure rolls the whole attempt back (no stray object, visibility restored) and returns
-        ``{"success": False, "error": ...}``; success returns ``object_name``, ``document_name`` and ``body``.
+        ``{"success": False, "error": ...}``; success returns ``object_name``, ``document_name`` and ``body``. A property that
+        names a file outside ``allowed_files`` (None: any file) fails it too, with ``needs_files`` (``[(path, what)]``).
         """
         def task():
             doc = _resolve_doc(doc_name)
@@ -899,13 +901,13 @@ class CadEngine:
 
             try:
                 if type_name.startswith("Draft::"):
-                    obj = _make_draft(doc, type_name, name, properties)
+                    obj = _make_draft(doc, type_name, name, properties, allowed_files)
                     if obj is None:
                         return fail(
                             f"{type_name} needs Points/Radius/etc.; use execute_code for exotic shapes"
                         )
                 elif type_name.startswith("Fem::"):
-                    obj = _make_fem(doc, type_name, name, properties, analysis)
+                    obj = _make_fem(doc, type_name, name, properties, analysis, allowed_files)
                 else:
                     try:
                         obj = doc.addObject(type_name, name)
@@ -918,7 +920,7 @@ class CadEngine:
                         )
                     if obj is None:
                         return fail(f"cannot create '{type_name}'")
-                    apply_properties(obj, properties)
+                    apply_properties(obj, properties, allowed_files=allowed_files)
                     try:
                         target_body = _target_body(doc, type_name, requested_body, obj,
                                                    self._new_bodies.get(str(doc.Uid)))
@@ -931,6 +933,8 @@ class CadEngine:
                             target_body.addObject(obj)
                         except Exception as e:  # noqa: BLE001
                             return fail(f"cannot add '{obj.Name}' to body '{target_body.Name}': {e}")
+            except FileAccessNeeded as e:
+                return {**fail(str(e)), "needs_files": e.files}
             except Exception as e:
                 return fail(f"{type(e).__name__}: {e}")
 
@@ -968,12 +972,14 @@ class CadEngine:
         )
         return result if isinstance(result, dict) else {"success": False, "error": str(result)}
 
-    def edit_object(self, doc_name: str, obj_name: str, properties: dict[str, Any]) -> dict[str, Any]:
+    def edit_object(self, doc_name: str, obj_name: str, properties: dict[str, Any],
+                    allowed_files: "frozenset[str] | None" = None) -> dict[str, Any]:
         """Apply ``properties`` to one object atomically (see ``properties.apply_properties_report``) and recompute, in one undo transaction.
 
         Returns ``{"success": True, "object_name", "applied", "notes"}`` or ``{"success": False, "error"}``
         with nothing changed. An edit whose recompute leaves a VALID object invalid is rolled back and fails
-        (``"... rolled back"``); an object that was already invalid and still is succeeds with a ``warning``.
+        (``"... rolled back"``); an object that was already invalid and still is succeeds with a ``warning``. A property
+        that names a file outside ``allowed_files`` (None: any file) fails it with ``needs_files`` (``[(path, what)]``).
         """
         def task():
             doc = _resolve_doc(doc_name)
@@ -988,8 +994,10 @@ class CadEngine:
             # record of what to put back.
             log: list = []
             try:
-                report = apply_properties_report(obj, properties, undo_log=log)
+                report = apply_properties_report(obj, properties, undo_log=log, allowed_files=allowed_files)
                 doc.recompute()
+            except FileAccessNeeded as e:     # nothing was changed
+                return {"success": False, "error": str(e), "needs_files": e.files}
             except Exception as e:
                 restore_properties(log)
                 try:

@@ -176,7 +176,7 @@ class ExportModelArgumentsTest(unittest.TestCase):
     def call(self, **args):
         from freecad.Oscar import tools
 
-        return tools.run_tool("export_model", {"doc_name": "NoSuchDoc", "directory": os.path.join(os.sep, "tmp"), **args})
+        return tools.run_tool("export_model", {"doc_name": "NoSuchDoc", "directory": os.path.abspath(os.path.join(os.sep, "tmp")), **args})
 
     def test_a_non_numeric_tolerance_is_reported_with_the_accepted_range(self):
         for bad in ("fast", [1], "nan"):

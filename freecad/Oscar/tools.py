@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable
 from . import cad as _cad
 from .cad import imported as _imported
 from . import codeguard
+from . import fileguard
 from . import netguard
 from .plan import schema as _plan_schema  # pure (no FreeCAD import): the generated op reference
 from . import toolpipe
@@ -296,7 +297,7 @@ def _create_object(doc_name: str, obj_type: str, obj_name: str, analysis_name: s
     }
     if body:
         obj_data["Body"] = body
-    res = _engine().create_object(doc_name, obj_data)
+    res = fileguard.with_files("create_object", lambda files: _engine().create_object(doc_name, obj_data, files))
     if not res.get("success"):
         raise ToolError(f"Failed to create object: {res.get('error')}")
     text = f"Object '{res['object_name']}' created in '{res.get('document_name', doc_name)}'."
@@ -329,7 +330,7 @@ def _create_object(doc_name: str, obj_type: str, obj_name: str, analysis_name: s
 )
 def _edit_object(doc_name: str, obj_name: str, obj_properties: dict,
                  include_screenshot: bool = True, view_name: str = "Isometric"):
-    res = _engine().edit_object(doc_name, obj_name, obj_properties)
+    res = fileguard.with_files("edit_object", lambda files: _engine().edit_object(doc_name, obj_name, obj_properties, files))
     if not res.get("success"):
         raise ToolError(f"Failed to edit object: {res.get('error')}")
     text = f"Object '{res['object_name']}' edited."
@@ -677,7 +678,8 @@ def _reload_document(doc_name: str, discard_unsaved: bool = False):
     "Import a file into a document: STEP/IGES/BREP (solids), STL/OBJ/3MF/PLY "
     "(meshes), DXF/SVG (drawings), or open an FCStd document. Files the user "
     "attaches to the chat arrive in the prompt with their absolute paths — "
-    "pass such a path here unchanged. Returns the document name and each "
+    "pass such a path here unchanged; the user is asked first about any other "
+    "file. Returns the document name and each "
     "created object's kind, size and position. A mesh can be looked at and "
     "measured but not cut, filleted or fused: set as_solid when the design "
     "must change the part or build on it.",
@@ -708,6 +710,10 @@ def _import_file(path: str, doc_name: str | None = None, include_screenshot: boo
         raise ToolError("import_file takes a LOCAL path. For a URL, ask the user "
                         "via download_file (it requests permission and saves to "
                         "~/Downloads/Oscar), then import the returned path.")
+    if os.path.isfile(fileguard.real_path(path)):      # else the engine says that there is no such file
+        refusal = fileguard.gate(path, fileguard.READ, "import_file")
+        if refusal:
+            raise ToolError(refusal)
     res = _engine().import_file(path, doc_name or "", as_solid=bool(as_solid))
     if not res.get("success"):
         raise ToolError(f"Failed to import file: {res.get('error')}")
@@ -1082,6 +1088,7 @@ def _download_file(url: str, reason: str, filename: str = ""):
     path, error = netguard.download(url, dest, filename)
     if error:
         raise ToolError(strike(f"download_file failed: {error}"))
+    fileguard.remember_download(path)      # the user allowed it: importing it asks nothing more
     size_kb = os.path.getsize(path) // 1024
     return f"Downloaded {url} → {path} ({size_kb} KB). " \
            f"Import it with import_file.", None

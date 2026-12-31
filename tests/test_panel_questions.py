@@ -50,6 +50,11 @@ class QuestionsBarTest(unittest.TestCase):
         self.assertTrue(bar.is_locked())
         self.assertEqual(bar.recorded(), "Inches")
 
+    def test_markup_in_a_question_is_shown_not_rendered(self):
+        bar = QuestionsBar({"text": "Open it?\n/tmp/<span style='font-size:0'>hidden</span>.step", "options": ["Yes", "No"]})
+        self.addCleanup(bar.deleteLater)
+        self.assertEqual(bar.label.textFormat(), QtCore.Qt.PlainText)
+
     def test_custom_answer_submit_emits_once_and_locks_the_bar(self):
         bar = QuestionsBar({"text": "Which unit should I use?", "allow_custom": True})
         self.addCleanup(bar.deleteLater)

@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import fileguard
 from . import project_gui as gui
 
 _TEXT_LIMIT = 1500
@@ -216,7 +217,8 @@ def replay_steps(steps: list, *, project_root: str, doc_name: str = "", override
                     result.doc_name = result.doc_name or actual
                 row(step, not is_error, text)
             else:
-                text, _img, is_error = run_tool(step.tool, args)
+                with fileguard.recorded_steps():      # its files were allowed when the step was made
+                    text, _img, is_error = run_tool(step.tool, args)
                 row(step, not is_error, text)
         else:
             ok, text = _run_script_step(step, project_root, result.name_map)

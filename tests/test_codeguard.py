@@ -417,47 +417,31 @@ class DialogTest(unittest.TestCase):
         self.assertTrue(all(item["op"] == "code_permission" for item in heard))
         self.assertIn("Python script", heard[0]["text"])
 
-    def test_a_remote_view_can_answer_the_open_question(self):
-        heard: list = []
-        hook = mock.patch.object(netguard, "on_approval", heard.append)
-        hook.start()
-        self.addCleanup(hook.stop)
-        valve = self._safety_valve(15000)
-        taken: list = []
-
-        def answer_from_the_browser():
-            approval = heard[-1]
-            taken.append(netguard.answer_remote(approval["id"], "nope"))   # not one of its answers
-            taken.append(netguard.answer_remote(approval["id"], "turn"))   # gone: no answer covers more than one script
-            taken.append(netguard.answer_remote(approval["id"], "run"))
-            taken.append(netguard.answer_remote(approval["id"], "deny"))   # the first answer wins
-
-        self._after(150, answer_from_the_browser)
-        state: dict = {}
-        self.assertEqual(self.gate(SCRIPT, state), (True, ""))
-        self.assertEqual(taken, [False, False, True, False])
-        self.assertEqual(valve, [], "the browser's answer closed the dialog")
-        self.assertEqual(self._boxes(), [])
-        self.assertEqual([item["state"] for item in heard], ["waiting", "approved"])
-        self.assertEqual(heard[1]["by"], "browser")
-        self.assertEqual([choice["key"] for choice in heard[0]["choices"]], ["run", "deny"])
-        self.assertEqual(heard[0]["detailed"], SCRIPT)
-        self.assertFalse(netguard.answer_remote(heard[0]["id"], "run"))   # settled: closed to answers
-
-    def test_always_allow_is_never_offered_to_a_remote_view(self):
+    def test_a_listener_hears_but_cannot_answer(self):
         heard: list = []
         hook = mock.patch.object(netguard, "on_approval", heard.append)
         hook.start()
         self.addCleanup(hook.stop)
         self._safety_valve(15000)
-        taken: list = []
-        self._after(150, lambda: taken.extend(
-            [netguard.answer_remote(heard[-1]["id"], "always"), netguard.answer_remote(heard[-1]["id"], "deny")]))
+        self._after(150, lambda: self._click("Run"))
+        self.assertEqual(self.gate(SCRIPT, {}), (True, ""))
+        self.assertFalse(hasattr(netguard, "answer_remote"))   # nothing outside this computer can answer
+        self.assertNotIn("choices", heard[0])
+        self.assertEqual(heard[0]["detailed"], SCRIPT)
+        self.assertEqual([(item["state"], item.get("by")) for item in heard],
+                         [("waiting", None), ("approved", "freecad")])
+
+    def test_a_network_question_is_answered_here_only(self):
+        heard: list = []
+        hook = mock.patch.object(netguard, "on_approval", heard.append)
+        hook.start()
+        self.addCleanup(hook.stop)
+        self._safety_valve(15000)
+        self._after(150, lambda: self._click("Deny"))
         with mock.patch.dict(os.environ, {"OSCAR_ALLOW_NET": ""}):
             self.assertEqual(netguard.request_permission("Download a file from example.com"), "deny")
-        self.assertEqual(taken, [False, True])
-        self.assertEqual([choice["key"] for choice in heard[0]["choices"]], ["allow", "deny"])
-        self.assertEqual((heard[1]["state"], heard[1]["by"]), ("declined", "browser"))
+        self.assertNotIn("choices", heard[0])
+        self.assertEqual((heard[1]["state"], heard[1]["by"]), ("declined", "freecad"))
 
     def test_the_dialog_does_not_block_other_gui_tasks(self):
         calls = []

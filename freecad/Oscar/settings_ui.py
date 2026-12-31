@@ -7,8 +7,7 @@ an OriginShape API key* (``oscarAccountUseKey``); signed in it shows the email, 
 (``oscarAccountEmail`` / ``oscarAccountPlan`` / ``oscarAccountCredits``), what a waitlisted, suspended or empty
 account means (``oscarAccountWaitlist`` / ``oscarAccountNotice``), *Manage account*, *Buy credits*
 (``oscarAccountBilling``) and *Sign out*, and the *Connect to the OriginShape workspace* switch
-(``oscarConnectWorkspace`` / ``oscarConnectStatus``, freecad.Oscar.connect) with, under it, *Approve scripts and network
-access from the workspace* (``oscarConnectApprovals``, ``connect.REMOTE_PREF``, on by default). ``oscarAccountStatus``
+(``oscarConnectWorkspace`` / ``oscarConnectStatus``, freecad.Oscar.connect). ``oscarAccountStatus``
 says what is going on. A
 collapsed *Developer: server address* section (``oscarAccountDeveloper``) holds the *Use a custom server* switch
 (``oscarAccountServerCustom``, the ``OriginShapeCustomServer`` preference, off by default) and the Server field
@@ -842,10 +841,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self.share_check.setChecked(service is not None and _data_consent.allowed(service) and _data_consent.shares_chats())
 
     def _share_clicked(self, on: bool) -> None:
-        """Share the chats, or stop, at once. Without a yes to OriginShape yet, turning it on asks the whole question."""
+        """Share the chats, or stop, at once. Without a yes to OriginShape yet, turning it on asks the whole question,
+        with the box as the user just ticked it."""
         try:
             if on and not _data_consent.allowed(_data_consent.account_service()):
-                _data_consent_gui.ask_account(self)
+                _data_consent_gui.ask_account(self, ticked=(_data_consent.SHARED_CHATS,))
             else:
                 _data_consent.share_chats(on)
         except OSError as e:
@@ -1150,18 +1150,6 @@ class SettingsDialog(QtWidgets.QDialog):
         in_layout.addWidget(self.connect_check)
         self.connect_status = self._hint("", "oscarConnectStatus", plain=True)
         in_layout.addWidget(self.connect_status)
-        # The browser may answer this computer's script and network questions (connect.REMOTE_PREF, on by default).
-        self.remote_check = QtWidgets.QCheckBox("Approve scripts and network access from the workspace")
-        self.remote_check.setObjectName("oscarConnectApprovals")
-        self.remote_check.setToolTip(
-            "Questions Oscar asks here can also be answered in the browser, where you see the script first. "
-            "Anyone signed in to your OriginShape account can then run code on this computer through Oscar. "
-            "'Always allow' is only ever offered here.")
-        self.remote_check.setChecked(_params.get_bool(_connect.REMOTE_PREF, _connect.REMOTE_DEFAULT))
-        self.remote_check.setEnabled(self.connect_check.isChecked())
-        self.remote_check.toggled.connect(lambda on: _params.set_bool(_connect.REMOTE_PREF, bool(on)))
-        self.connect_check.toggled.connect(self.remote_check.setEnabled)
-        in_layout.addWidget(self.remote_check)
         self._watch_connect_state()
         self.account_stack.addWidget(signed_in)
 

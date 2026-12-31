@@ -1551,7 +1551,11 @@ class PlanViewTest(unittest.TestCase):
 
 
 class TurnMetaTest(unittest.TestCase):
-    def views(self, count=2, root="/p"):
+    # absolute on every system (with a drive on Windows, where Python 3.13 calls "/p" relative)
+    ROOT = os.path.abspath("/p")
+    ELSEWHERE = os.path.abspath("/elsewhere")
+
+    def views(self, count=2, root=ROOT):
         out = []
         for i in range(count):
             v = StepView(title=f"Step {i}", ok=i != 1, dur_s=1.26, snapshot_path=f"{root}/snapshots/{i:03d}_x.png" if i != 1 else "")
@@ -1560,7 +1564,7 @@ class TurnMetaTest(unittest.TestCase):
         return out
 
     def test_record_is_compact_json_safe_and_relative(self):
-        meta = pr.make_turn_meta("  Build   a\nhousing  ", "validated", "✻ Ran 2 steps · ✓ validated", self.views(), root="/p")
+        meta = pr.make_turn_meta("  Build   a\nhousing  ", "validated", "✻ Ran 2 steps · ✓ validated", self.views(), root=self.ROOT)
         self.assertEqual(json.loads(json.dumps(meta)), meta)
         self.assertEqual(meta["request"], "Build a housing")
         self.assertEqual(meta["outcome"], "validated")
@@ -1570,15 +1574,15 @@ class TurnMetaTest(unittest.TestCase):
         self.assertEqual(meta["steps"][1]["snapshot"], "")
 
     def test_paths_outside_the_project_stay_absolute_and_long_input_is_cut(self):
-        views = self.views(1, root="/elsewhere")
-        meta = pr.make_turn_meta("x" * 500, "failed", "h", views, root="/p")
-        self.assertEqual(meta["steps"][0]["snapshot"], "/elsewhere/snapshots/000_x.png")
+        views = self.views(1, root=self.ELSEWHERE)
+        meta = pr.make_turn_meta("x" * 500, "failed", "h", views, root=self.ROOT)
+        self.assertEqual(meta["steps"][0]["snapshot"], f"{self.ELSEWHERE}/snapshots/000_x.png")
         self.assertLessEqual(len(meta["request"]), 162)
         self.assertEqual(pr.make_turn_meta("r", "o", "h", views, root="")["steps"][0]["snapshot"],
-                         "/elsewhere/snapshots/000_x.png")
+                         f"{self.ELSEWHERE}/snapshots/000_x.png")
 
     def test_step_count_is_bounded(self):
-        meta = pr.make_turn_meta("r", "validated", "h", self.views(75), root="/p")
+        meta = pr.make_turn_meta("r", "validated", "h", self.views(75), root=self.ROOT)
         self.assertEqual(len(meta["steps"]), 60)
         self.assertEqual(meta["more"], 15)
 
@@ -1590,18 +1594,18 @@ class TurnMetaTest(unittest.TestCase):
             self.assertEqual(pr.trim_turn_metas(bad), [])
 
     def test_restore_thumbs_pick_the_newest_turn_with_snapshots(self):
-        older = pr.make_turn_meta("a", "validated", "h", self.views(3), root="/p")
-        newer = pr.make_turn_meta("b", "validated", "h", [StepView(title="no snapshot")], root="/p")
+        older = pr.make_turn_meta("a", "validated", "h", self.views(3), root=self.ROOT)
+        newer = pr.make_turn_meta("b", "validated", "h", [StepView(title="no snapshot")], root=self.ROOT)
         thumbs = pr.restore_thumbs([older, newer], "k7")
         self.assertEqual([t[1] for t in thumbs], ["snapshots/000_x.png", "snapshots/002_x.png"])
         self.assertEqual([t[0] for t in thumbs], ["restore.k7.0", "restore.k7.1"])
         self.assertEqual(pr.restore_thumbs([], "k"), [])
-        many = pr.make_turn_meta("c", "validated", "h", [StepView(title=str(i), snapshot_path=f"/p/s/{i}.png") for i in range(9)], root="/p")
+        many = pr.make_turn_meta("c", "validated", "h", [StepView(title=str(i), snapshot_path=f"{self.ROOT}/s/{i}.png") for i in range(9)], root=self.ROOT)
         self.assertEqual(len(pr.restore_thumbs([many], "k", limit=4)), 4)
         self.assertEqual(pr.restore_thumbs([many], "k", limit=4)[-1][1], "s/8.png")
 
     def test_restore_card_html(self):
-        meta = pr.make_turn_meta("Build <b>x</b>", "validated", "✻ Ran 2 steps · ✓ validated", self.views(), root="/p")
+        meta = pr.make_turn_meta("Build <b>x</b>", "validated", "✻ Ran 2 steps · ✓ validated", self.views(), root=self.ROOT)
         markup = pr.restore_card_html("My <chat>", 12, [meta], notice="Interrupted <now>", thumbs={"restore.r.0"})
         self.assertIn("↩ Restored “My &lt;chat&gt;” — 12 messages of task context. Continue where you left off.", markup)
         self.assertIn("⚠ Interrupted &lt;now&gt;", markup)
@@ -1614,7 +1618,7 @@ class TurnMetaTest(unittest.TestCase):
         self.assertTrue(balanced(markup))
 
     def test_restore_card_limits_turns_steps_and_thumbnails(self):
-        metas = [pr.make_turn_meta(f"turn {i}", "validated", "h", self.views(12), root="/p") for i in range(6)]
+        metas = [pr.make_turn_meta(f"turn {i}", "validated", "h", self.views(12), root=self.ROOT) for i in range(6)]
         markup = pr.restore_card_html("t", 3, metas, max_turns=2)
         self.assertNotIn("turn 3", markup)
         self.assertIn("turn 4", markup)

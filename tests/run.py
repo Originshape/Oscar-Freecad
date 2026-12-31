@@ -67,7 +67,8 @@ PURE_MODULES = (
     "test_askuser",
     # the OriginShape account: the sign-in core, the P0 script and network gates, the OriginShape provider
     "test_auth_basics", "test_auth_device", "test_auth_fake", "test_auth_keystore", "test_auth_loopback",
-    "test_auth_redaction", "test_auth_session", "test_netguard_threads", "test_codeguard", "test_provider_originshape",
+    "test_auth_redaction", "test_auth_session", "test_netguard_threads", "test_codeguard", "test_fileguard",
+    "test_provider_originshape",
     # the workspace: connect mode's protocol client and loop
     "test_connect",
     # what the model may see: credentials redacted, untrusted content labelled
@@ -350,10 +351,12 @@ def main(argv=None, environ=None, tests_dir=None, file_hint=None, stream=None):
                  "installed (symlinked) checkout instead of this one. Use scripts/test.sh, or set "
                  "OSCAR_TEST_ALLOW_REAL_HOME=1 to override.")
             return EXIT_REFUSED
+        own = dict(globals())
         names, list_only = select_names(tests_dir, argv, environ)
         suite = build_suite(tests_dir, names)
         count = suite.countTestCases()
         _say(_version_banner())
+        globals().update(own)   # FreeCAD 26.3, imported by a plain Python, deletes `time` and others from the main script
         scope = ", ".join(names) if names else "all test_*.py"
         _say("OSCAR_TESTS: %d tests selected (%s) in %s" % (count, scope, tests_dir))
         if count == 0:

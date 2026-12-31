@@ -50,10 +50,13 @@ def _hull_2d(P):
     if len(P) < 3:
         return P
 
+    def turn(a, b, c) -> float:   # np.cross takes only 3D vectors in the NumPy of FreeCAD 26.3
+        return float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+
     def half(pts):
         out = []
         for p in pts:
-            while len(out) >= 2 and np.cross(out[-1] - out[-2], p - out[-2]) <= 1e-12:
+            while len(out) >= 2 and turn(out[-2], out[-1], p) <= 1e-12:
                 out.pop()
             out.append(p)
         return out

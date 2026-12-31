@@ -21,6 +21,7 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
 import FreeCAD as App  # noqa: E402
+from support.undo import UNDO_OFF  # noqa: E402
 
 from freecad.Oscar import tools  # noqa: E402
 from freecad.Oscar.plan import _buildcore, _featurebuild, builder, schema
@@ -1250,8 +1251,9 @@ class ReplaceOnlyWhatWeBuiltTest(_DocCase):
     def test_a_failed_reapply_without_an_undo_stack_keeps_the_previous_build(self):
         # the parameters are dry-run before the previous build is removed: a
         # console document cannot take the removal back
+        # (FreeCAD 26.3 always keeps an undo stack; the result has to be the same)
         doc, _ = self._build(_example("plate_4holes"))
-        self.assertEqual(doc.UndoMode, 0)
+        self.assertEqual(doc.UndoMode, UNDO_OFF)
         bad = _example("plate_4holes")
         bad["parameters"]["A1"] = bad["parameters"].pop("hole_dia")
         for feat in bad["features"]:

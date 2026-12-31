@@ -21,7 +21,9 @@ server that issued it — and is delivered through a user-only file the
 caller names (``freecad.Oscar.bridge.token_file_path``: the settings folder, or
 ``OSCAR_BRIDGE_TOKEN_FILE``), the same OS-level protection the credential
 keystore's file fallback uses. There is no way to turn the token off: a
-server without one refuses every request. Binding to anything wider than localhost
+server without one refuses every request. A body with an XML document type
+declaration is refused before it is parsed as a call: entity-expansion
+attacks need one and XML-RPC never has one. Binding to anything wider than localhost
 stays a decision for a future version with real remote authentication —
 not silently here.
 """
@@ -35,9 +37,10 @@ import socket
 import socketserver
 import tempfile
 import threading
-import xmlrpc.client
+import xmlrpc.client  # nosec B411 - only authenticated bodies without a document type get this far (_has_doctype)
 from urllib.parse import urlsplit
-from xmlrpc.server import SimpleXMLRPCRequestHandler, SimpleXMLRPCServer
+from xml.parsers import expat  # nosec B407 - used to find and refuse a document type declaration
+from xmlrpc.server import SimpleXMLRPCRequestHandler, SimpleXMLRPCServer  # nosec B411 - see above
 
 DEFAULT_PORT = 9876   # freecad.Oscar.bridge.configured_port() applies OSCAR_BRIDGE_PORT on top of this
 TOKEN_HEADER = "X-Oscar-Token"            # the header every request must carry
@@ -96,6 +99,27 @@ def _remove_quietly(path: str) -> None:
             os.unlink(path)
         except OSError:
             pass
+
+
+class _Doctype(Exception):
+    """The body declares a document type."""
+
+
+def _has_doctype(data: bytes) -> bool:
+    """Whether the XML ``data`` declares a document type, in whatever encoding. The parser stops at the declaration,
+    before any entity in it is read."""
+    def found(*_args) -> None:
+        raise _Doctype
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = found
+    try:
+        parser.Parse(data, True)
+    except _Doctype:
+        return True
+    except (expat.ExpatError, ValueError, LookupError):   # not XML: the XML-RPC parser answers that with a fault
+        return False
+    return False
 
 
 class _Handler(SimpleXMLRPCRequestHandler):
@@ -164,6 +188,13 @@ class _ThreadingXMLRPCServer(socketserver.ThreadingMixIn, SimpleXMLRPCServer):
     # On Windows SO_REUSEADDR lets a second process bind a port that is
     # still listening; on POSIX it only skips TIME_WAIT.
     allow_reuse_address = os.name != "nt"
+
+    def _marshaled_dispatch(self, data, dispatch_method=None, path=None):
+        if _has_doctype(data if isinstance(data, bytes) else data.encode("utf-8")):
+            fault = xmlrpc.client.Fault(1, "a document type declaration is not accepted")
+            return xmlrpc.client.dumps(fault, allow_none=self.allow_none, encoding=self.encoding).encode(
+                self.encoding, "xmlcharrefreplace")
+        return super()._marshaled_dispatch(data, dispatch_method, path)
 
     def _dispatch(self, method, params):
         try:

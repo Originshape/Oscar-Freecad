@@ -78,6 +78,54 @@ class DeviationTest(unittest.TestCase):
         self.assertIn("numpy-forced", np_rows["samples"]["detail"])
 
 
+class WorstOnSurfaceTest(unittest.TestCase):
+    """A model sample in the middle of a tessellation triangle lies up to 0.3 mm inside a curved part, and which samples
+    exist changes from build to build. The verdict must come from the part's surface, not from that shortcut."""
+
+    def setUp(self):
+        self.shape = Part.makeCylinder(20, 10)
+        self.mesh = Mesh.Mesh(self.shape.tessellate(0.005))
+        # halfway along a chord of the wall: 0.38 mm inside the material, and as far from the scan
+        half = math.radians(11.2)
+        self.on_wall = [(20 * math.cos(t), 20 * math.sin(t), 5.0) for t in (0.0, 2 * half)]
+        self.chord = tuple((a + b) / 2 for a, b in zip(*self.on_wall))
+
+    def rows(self, shape, samples):
+        with mock.patch.object(deviation, "_shape_points", return_value=list(samples)):
+            return rows_by_id(deviation.deviation_rows(self.mesh, shape, warn_mm=0.3))
+
+    def test_a_sample_on_a_chord_does_not_fail_an_exact_part(self):
+        inside = 20 - math.hypot(*self.chord[:2])
+        self.assertGreater(inside, 0.3)                 # the sample alone would fail the gate
+        rows = self.rows(self.shape, [*self.on_wall, self.chord])
+        self.assertEqual(rows["model_to_scan.max"]["status"], "PASS", rows["model_to_scan.max"])
+        self.assertLess(rows["model_to_scan.max"]["value"], 0.02)
+
+    def test_a_real_error_still_fails(self):
+        big = Part.makeCylinder(20.5, 10)
+        rows = self.rows(big, [tuple(c * 20.5 / 20 for c in p[:2]) + (5.0,) for p in (*self.on_wall, self.chord)])
+        self.assertEqual(rows["model_to_scan.max"]["status"], "WARN", rows["model_to_scan.max"])
+        self.assertAlmostEqual(rows["model_to_scan.max"]["value"], 0.5, delta=0.02)
+
+    def test_an_error_hidden_behind_many_chord_samples_is_found(self):
+        # more chord samples than one round measures, all worse than the one real error: a boss of 0.35 mm
+        boss = self.shape.fuse(Part.makeCylinder(3, 0.35, App.Vector(0, 0, 10)))
+        rows = self.rows(boss, [self.chord] * 40 + [(0.0, 0.0, 10.35)])
+        self.assertEqual(rows["model_to_scan.max"]["status"], "WARN", rows["model_to_scan.max"])
+        self.assertAlmostEqual(rows["model_to_scan.max"]["value"], 0.35, delta=0.02)
+
+    def test_samples_within_the_limit_are_left_alone(self):
+        pts = [self.chord, self.on_wall[0]]
+        got, measured = deviation._worst_on_surface(pts, [0.25, 0.1], self.shape, self.mesh, 0.3)
+        self.assertEqual((got, measured), ([0.25, 0.1], 0))
+
+    def test_samples_past_the_last_round_keep_their_distance(self):
+        got, measured = deviation._worst_on_surface([self.chord] * 5, [0.384] * 5, self.shape, self.mesh, 0.3,
+                                                    batch=2, rounds=2)
+        self.assertEqual(measured, 4)
+        self.assertEqual(max(got), 0.384)               # not measured, so not waved through
+
+
 class MeasuredMaskTest(unittest.TestCase):
     """G6: the measured-only mask — deviation covers MEASURED regions only. Scan vertices
     on synthetic (repair-created) facets are excluded, model samples inside recorded

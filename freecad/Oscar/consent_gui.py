@@ -13,7 +13,7 @@
   unticked sends nothing: the card says the account can't be used for chat until the Terms are accepted, and the
   user's own providers keep working. Closing the dialog leaves the card.
 * ``ConsentDialog``: ``consent.NOTICE`` word for word, what the user chose about the copy of their FreeCAD chats
-  (``sharing_note``; the choice itself is ``data_consent``'s), the box (ticked by default) whose "Terms" and "Privacy
+  (``sharing_note``; the choice itself is ``data_consent``'s), the box (not ticked to start) whose "Terms" and "Privacy
   Policy" open the account's pages, and Continue.
 """
 
@@ -242,7 +242,7 @@ def sharing_note() -> str:
 
 
 class ConsentDialog(QtWidgets.QDialog):
-    """What OriginShape keeps, the box (ticked by default) and Continue."""
+    """What OriginShape keeps, the box (not ticked to start) and Continue."""
 
     def __init__(self, parent: Any, prompt: consent.Prompt) -> None:
         super().__init__(parent)

@@ -603,6 +603,11 @@ def _bind_expression(doc_name: str, object: str, property: str, expression: str)
             close = difflib.get_close_matches(top, props, n=4, cutoff=0.5)
             return {"error": f"'{obj.Name}' has no property '{top}'" + (f" (similar: {', '.join(close)})" if close else "")
                     + f"; it has {', '.join(props[:12])}{' ...' if len(props) > 12 else ''}"}
+        from .cad.properties import is_file_property
+
+        if is_file_property(obj, top):      # an expression could name any file, and nobody would have been asked about it
+            return {"error": f"'{obj.Name}.{top}' names a file, which can't be bound to an expression; set the path itself "
+                             "with edit_object"}
         # bare names take the sheet of the first one that is a parameter (a FeaturePlan part: its Parameters sheet)
         sheet_name = next(filter(None, (_sheet_holding(doc, w) for w in _BARE_NAME.findall(expr))), None) or _sheet_in(doc)
         try:

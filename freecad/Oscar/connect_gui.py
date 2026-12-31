@@ -29,9 +29,7 @@ go back.
 
 Nothing here changes what a turn may do: scripts and network access keep their approvals. Each question is one
 step in the workspace that changes in place: "Waiting for your approval in FreeCAD", then approved, declined or no
-answer (``netguard.on_approval``). With *Approve from the workspace* on (``connect.REMOTE_PREF``, on by default once connected),
-the step offers the dialog's answers in the browser too, and an answer from there clicks that button in the dialog
-(``netguard.answer_remote``); the dialog in FreeCAD stays open and answerable meanwhile.
+answer (``netguard.on_approval``). The browser can't answer it: approvals are given at this computer only.
 """
 
 from __future__ import annotations
@@ -406,7 +404,6 @@ class GuiTurn:
         self._geometry = False
         self._tree_due = False
         self._tree_final = False
-        self._offered: set[int] = set()   # approvals offered to the browser that are still waiting
         self.on_end: Any = None   # called on the GUI thread when the turn ends (the panel's model label goes back)
 
     # GUI thread ---------------------------------------------------------------------------------------------------
@@ -457,25 +454,10 @@ class GuiTurn:
                 self._tree_due = True
 
     def on_approval(self, info: dict) -> None:
-        """A question asked at this computer (``netguard.on_approval``; any thread). Offered to the browser too
-        when the setting allows it and the browser can show everything there is to read first."""
-        from .review_dialog import visible
-
-        state = str(info.get("state") or "")
-        script = visible(str(info.get("detailed") or ""))   # what the dialog in FreeCAD shows
-        remote = (state == "waiting" and remote_approvals() and bool(info.get("choices"))
-                  and connect.fits_browser(script))
-        approval_id = info.get("id")
-        with self._lock:
-            if remote and isinstance(approval_id, int):
-                self._offered.add(approval_id)
-            elif state != "waiting":
-                self._offered.discard(approval_id)
+        """A question asked at this computer (``netguard.on_approval``; any thread): the browser watches it as one
+        step, and never gets the script or the answers to give."""
         self.events.step(connect.approval_event(
-            approval_id, state, _approval_what(info),
-            choices=info.get("choices") if remote else (),
-            script=script if remote else "",
-            by=str(info.get("by") or "")))
+            info.get("id"), str(info.get("state") or ""), _approval_what(info), by=str(info.get("by") or "")))
 
     def _on_account_problem(self, payload: str) -> None:
         try:
@@ -502,26 +484,6 @@ class GuiTurn:
 
     def wait(self, timeout: float) -> bool:
         return self._done.wait(timeout)
-
-    def awaiting_answer(self) -> bool:
-        """A question offered to the browser is waiting for its answer."""
-        with self._lock:
-            return bool(self._offered)
-
-    def answer(self, key: str, choice: str) -> None:
-        """The browser answered approval ``key`` ("approval-<id>"): give that answer to the open dialog. Ignored
-        unless this turn offered that question and the setting still allows it."""
-        match = re.fullmatch(r"approval-(\d+)", key or "")
-        if match is None or not remote_approvals():
-            return
-        approval_id = int(match.group(1))
-        with self._lock:
-            if approval_id not in self._offered:
-                return
-        from . import netguard
-
-        taken = netguard.answer_remote(approval_id, choice)
-        _log("connect_remote_answer", task=self.job.task_id, approval=approval_id, choice=choice[:40], taken=taken)
 
     def stop(self) -> None:
         worker = self._worker
@@ -594,11 +556,6 @@ class GuiTurn:
             assembly = [(f"{doc}-assembly.stl", fmt, data) for _name, fmt, data in _export(doc, ("stl",), 0.05)]
         fcstd = _fcstd(doc)
         return parts + assembly + ([fcstd] if fcstd else [])
-
-
-def remote_approvals() -> bool:
-    """The person at this computer lets the workspace answer its approvals (``connect.REMOTE_PREF``)."""
-    return _params.get_bool(connect.REMOTE_PREF, connect.REMOTE_DEFAULT)
 
 
 def _approval_what(info: dict) -> str:

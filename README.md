@@ -9,7 +9,7 @@ Oscar: plans the part → creates a parameter spreadsheet → sketches → pads 
        → checks the model → saves the project and shows you what it validated
 ```
 
-> **Version 0.3.0** for FreeCAD 1.1. See [CHANGELOG.md](CHANGELOG.md), and read [Safety](#safety) before using it on
+> **Version 0.3.1** for FreeCAD 26.3 and 1.1. See [CHANGELOG.md](CHANGELOG.md), and read [Safety](#safety) before using it on
 > real work.
 
 **Contents:** [What Oscar does](#what-oscar-does) · [Install](#install) · [Connect an AI model](#connect-an-ai-model) ·
@@ -45,7 +45,8 @@ and parameters, reference parts, rebuilding meshes as parametric parts, validati
 
 ## Install
 
-You need **FreeCAD 1.1 or newer**, the official build from [freecad.org](https://www.freecad.org/downloads.php).
+You need **FreeCAD 1.1 or newer**, the official build from [freecad.org](https://www.freecad.org/downloads.php). Oscar is
+tested on 26.3, 1.1.4 and 1.1.3.
 Nothing else is required: Oscar is pure Python and uses only what FreeCAD already ships.
 
 ### Option A: from FreeCAD's Addon Manager
@@ -64,14 +65,15 @@ Nothing else is required: Oscar is pure Python and uses only what FreeCAD alread
 2. Rename the folder to `Oscar`. It must directly contain `package.xml` and the `freecad` folder.
 3. Move the `Oscar` folder into FreeCAD's `Mod` folder:
 
-   | System | `Mod` folder |
+   | System | `Mod` folder for FreeCAD 26.3 |
    |---|---|
-   | macOS | `~/Library/Application Support/FreeCAD/v1-1/Mod/` |
-   | Windows | `%APPDATA%\FreeCAD\v1-1\Mod\` |
-   | Linux | `~/.local/share/FreeCAD/v1-1/Mod/` |
+   | macOS | `~/Library/Application Support/FreeCAD/v26-3/Mod/` |
+   | Windows | `%APPDATA%\FreeCAD\v26-3\Mod\` |
+   | Linux | `~/.local/share/FreeCAD/v26-3/Mod/` |
 
-   Create the `Mod` folder if it does not exist. FreeCAD can tell you the exact location: in its Python console
-   type `FreeCAD.getUserAppDataDir()`.
+   For FreeCAD 1.1 it is `v1-1` instead of `v26-3`. FreeCAD 26.3 also goes on using `v1-1` if you kept your 1.1 settings
+   without migrating them. To be sure, type `FreeCAD.getUserAppDataDir()` in FreeCAD's Python console: the `Mod` folder
+   belongs in the folder it prints. Create `Mod` if it does not exist.
 4. Restart FreeCAD.
 
 ### Option C: for development (a live link to your checkout)
@@ -111,16 +113,17 @@ Create an account at [app.originshape.design](https://app.originshape.design), t
    model in Settings → AI model, from the models your account offers (such as **Claude Sonnet 5.5**, recommended
    for most work, and **Claude Opus 5.5**, the most capable model for CAD work), each with a line on what it is
    for.
-4. Oscar then asks you to accept OriginShape's **Terms** and **Privacy Policy** (the box is ticked; **Continue**
-   accepts). Until you accept, the OriginShape account can't be used for chat; your own providers keep working.
+4. Oscar then asks you to accept OriginShape's **Terms** and **Privacy Policy** (tick the box, then click
+   **Continue**). Until you accept, the OriginShape account can't be used for chat; your own providers keep working.
 
-**Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that question
-has a box, **Share a copy of my chats with OriginShape**. It starts ticked; nothing is sent until you click **Allow**, and
-your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each chat you have
-in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the copy **only to
-understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It never uses it to
-train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in **⚙ → Tools &
-permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are kept either way.
+**Sharing your chats is your choice.** Before Oscar first contacts OriginShape it asks you to allow it, and that
+question has a box, **Share a copy of my chats with OriginShape**. It starts unticked: tick it only if you want to
+share. Your account works the same without it. While it is on and you are signed in, OriginShape keeps a copy of each
+chat you have in FreeCAD, **whichever AI answers it: its own models, your own provider or a local model**. It uses the
+copy **only to understand what people ask Oscar and how it answers**, so that it can support you and improve Oscar. **It
+never uses it to train or fine-tune AI models.** [Safety](#safety) lists what is in it. Change your mind at any time in
+**⚙ → Tools & permissions → AI services**. Tasks you start in the workspace on the website, and ratings you send, are
+kept either way.
 
 With an OriginShape account every request goes to OriginShape's server, which forwards it to the
 AI model and counts the credits it costs. A new
@@ -146,13 +149,10 @@ built here, in your FreeCAD:
    removed.
 
 Oscar never takes a workspace task while it is busy with one of yours; the task waits. Everything a workspace task
-does stays behind the same approvals as your own chats: scripts and network access ask **here**, at this computer.
-**Approve scripts and network access from the workspace** is on by default once you connect: the website then
-offers the same question, with the whole script to read first, and an answer there is clicked in this dialog (which
-stays answerable here; *Always allow*, and a script too long for the website to show in full, are only ever answered
-here). With it on, anyone signed in to your OriginShape account
-can run code on this computer through Oscar, so turn it off if others use your account or you want to answer only
-at this computer. Turn **Connect to the OriginShape workspace** off to stop taking tasks.
+does stays behind the same approvals as your own chats: scripts, files and network access ask **here**, at this computer,
+and only here. The website shows each question as a step ("Waiting for your approval in FreeCAD", then the outcome)
+but can't answer it, so nobody who holds your OriginShape session can run code on this computer. Turn **Connect to
+the OriginShape workspace** off to stop taking tasks.
 
 **Revert from the workspace.** In the workspace, a prompt's **Revert** (or ⌘Z / Ctrl+Z for the latest one) takes the
 task back to just before that prompt. Oscar undoes those turns here, newest first, the way **revert changes** on a
@@ -292,6 +292,8 @@ with an **Update Oscar** card until you update; your own AI providers keep worki
   is sent only to its provider: signed in, the rest of your AI model settings syncs with your OriginShape account
   ([above](#your-ai-model-settings-on-the-website)), never the keys or any part of them. **Sign out** revokes this
   computer's sign-in (a personal OriginShape API key is only removed from this computer: revoke it on the website).
+- **Files:** Oscar asks before it opens, saves or exports a file at a place the AI model picked, and shows you the full path.
+  It doesn't ask about files you attached, the chat's own project folder, or downloads you allowed.
 - **Network access** (downloading a board's STEP model, reading a datasheet) is asked for first, once per turn or
   always for one tool and site. Saved permissions can be removed in **⚙ → Network permissions**.
 - **The daily update check** asks the OriginShape server for the latest version number, with nothing about you
@@ -312,6 +314,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 | A waitlist or "no credits left" card | The account is waiting for approval, or has spent its credits: **Check again**, or **Choose a plan** / **Buy credits** on the card (credit packs are for subscribers). Your own provider works meanwhile |
 | "This chat is too long for the credits left" | Each request sets credits aside for the whole chat first. Start a new chat, or add credits |
 | A local model is slow or stops early | Use a bigger model if your computer allows it, or simplify the request. Check that Ollama or LM Studio is running |
+| Oscar asks to open or save a file | The AI model named a file you didn't attach, or a place outside the project folder. Allow it if you expected it; otherwise say no and it continues without |
 | Oscar asks for network access | It wants to download a reference file or read a web page. Allow it once, or deny it and it continues without |
 | Something went wrong in a turn | Click **↩ revert changes** on the turn's card. The full log is `Oscar/logs/agent.log` in your FreeCAD user folder |
 

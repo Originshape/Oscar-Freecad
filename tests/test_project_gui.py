@@ -19,6 +19,7 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import FreeCAD as App  # noqa: E402
+from support.undo import UNDO_OFF  # noqa: E402
 
 import project_support as S  # noqa: E402
 from freecad.Oscar import project as P  # noqa: E402
@@ -282,7 +283,7 @@ class RestoreTest(RealDocTestCase):
         self.doc.UndoMode = 0
         self.mutate()
         self.assertTrue(self.proj.restore(self.name, "001").ok)
-        self.assertEqual(self.doc.UndoMode, 0)
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)
 
     def test_a_numeric_id_and_the_turn_checkpoint_id(self):
         self.proj.begin_turn("T20261001-000001-0a1b", "x", work=True)

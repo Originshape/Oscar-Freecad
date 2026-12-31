@@ -1,7 +1,7 @@
 # Developing Oscar
 
 Oscar is a pure-Python FreeCAD addon: `package.xml` and the `freecad.Oscar` package (`freecad/Oscar/`), running inside
-the official FreeCAD 1.1.x builds. Nothing is compiled. Its job: turn a chat request into an editable parametric
+the official FreeCAD 1.1.x and 26.3 builds. Nothing is compiled. Its job: turn a chat request into an editable parametric
 FreeCAD model, with every step recorded and checked, through any LLM provider.
 
 **Contents:** [Get set up](#get-set-up) · [How a request becomes a part](#how-a-request-becomes-a-part) ·
@@ -95,7 +95,8 @@ freecad/Oscar/
 │                     (measured; meshes made solids on import_file's as_solid)
 ├── project*.py       the per-chat project folder: checkpoints, docs (NOTES.md, rebuild.py), export, replay, rewind
 ├── netguard.py       network permission gate and the audit hook for model-written scripts; codeguard.py: the
-│                     approval of model-written scripts (off by default); review_dialog.py: the window that shows one
+│                     approval of model-written scripts (off by default); review_dialog.py: the window that shows one;
+│                     fileguard.py: the approval of files at paths the model chose
 ├── params.py         settings file, profiles (each with a stable id) and provider presets; provider_keys.py: their API
 │                     keys, in the keychain; profile_gate.py: whether a profile may be used now; settings_model.py /
 │                     settings_ui.py: the dialog and the AccountHub (the account state the panel and the dialog share)
@@ -145,6 +146,8 @@ one feature) and `feature_tree_status`.
    revertible) and `geometry=True` when it changes geometry (a snapshot and a model health check follow). Do the
    document work on the GUI thread inside an undo transaction, as the engine does: `cad.dispatch.dispatch(...)`
    with `cad.engine.txn_task(task, "Oscar: <tool>", doc_name)`. Then a failed call rolls back and revert works.
+   A tool that opens or writes a file at a path from its arguments calls `fileguard.gate(path, mode, tool)` first and
+   returns its refusal as the error. A file the tool downloaded with permission is passed to `fileguard.remember_download`.
 2. **Register a new module** in `_TOOL_MODULES` in `freecad/Oscar/tools.py`. Existing modules need nothing.
 3. **Give it a category** in `_TOOL_CATEGORY` in `freecad/Oscar/flow.py`. The plan ledger reads it to decide which step
    the call counts for; a tool missing there never ticks a plan step.
@@ -285,10 +288,13 @@ Oscar runs tasks started in the OriginShape workspace on the website (`/studio` 
   the turns the website closed without an answer from the outbox or the task's chat
   (`WorkspaceConnector._recover`). Outgoing text goes through `project_paths.redact` ("Oscar project", never the
   project folder); the panel shows the same paths as an "Oscar project" link (`project_paths.install`).
-- **Approvals stay here**: a workspace turn has exactly the panel's permissions. Scripts need codeguard's approval
-  (off by default) and network access its own, both answered at this computer. `netguard.ask_user` reports each
-  question to `netguard.on_approval` (wrapped by the connector) when it is asked and when it is answered; the browser
-  shows one step that changes in place: waiting, then approved, declined or no answer (`connect.approval_event`).
+- **Approvals stay here**: a workspace turn has exactly the panel's permissions. Scripts need codeguard's approval (off
+  by default), a file at a path the model chose needs `fileguard`'s and network access its own, all answered at this
+  computer. `netguard.ask_user` reports each question to `netguard.on_approval` (wrapped by the connector) when it is
+  asked and when it is answered; the browser shows one step that changes in place: waiting, then approved, declined or
+  no answer (`connect.approval_event`). The step carries neither the script nor the dialog's answers, and `post_events`
+  ignores any `answers` an older server sends: the browser watches and can't answer (since 2026-12-31; the
+  `ConnectApprovals` setting and `netguard.answer_remote` are gone).
 - **The turn report**: `connect.step_event` decides what the browser sees of a step: plan
   bookkeeping is hidden, untitled tools get readable titles, a failed `check_fit` / `validate_model` becomes "N
   problems found" with each failure in plain words (`issue: design`), other failures say `tool` or `permission`.
@@ -448,7 +454,7 @@ drops profile fields it doesn't know when it saves (ids are then found again by 
 | `OSCAR_CACHE_DIR` | cache root (`scripts/`, `headless/`, `reload/`) | `~/.cache/oscar` |
 | `OSCAR_DOWNLOAD_DIR` | where downloads are saved | `~/Downloads/Oscar` |
 | `OSCAR_ALLOW_NET` | `1` allows network access without the permission dialog (unattended runs) | unset |
-| `OSCAR_ALLOW_CODE` | `1` runs model-written scripts without the approval dialog in a console session (tests, unattended runs); ignored while FreeCAD's window is open | unset |
+| `OSCAR_ALLOW_CODE` | `1` runs model-written scripts, and opens files at paths the model chose, without the approval dialog in a console session (tests, unattended runs); ignored while FreeCAD's window is open | unset |
 | `OSCAR_API_URL` | the OriginShape server (wins over the account settings' Use a custom server switch and Server field, `OriginShapeCustomServer` / `OriginShapeServer`); plain `http://` only for loopback hosts. The app serves the API's paths too, so this is the app's address | `https://app.originshape.design` |
 | `OSCAR_UPDATE_CHECK` | `0` turns off the daily check for a newer Oscar (`updates.py`; also the `CheckForUpdates` setting, Settings → Tools & permissions → Updates) | on |
 | `OSCAR_SETTINGS_SYNC` | `0` keeps the AI model settings on this computer: no sync with the OriginShape account, and no Test in FreeCAD from the website (`settings_sync.py`) | on |
@@ -531,6 +537,13 @@ cannot see; a module that passes without FreeCAD belongs in `PURE_MODULES` in `t
 - `test_fix_plan_core` intermittently crashes FreeCAD 1.1.3 with SIGSEGV inside `App::Document::undo` while its
   undo and revert cases run (about one run in four on macOS arm64). The crash is in FreeCAD's undo, not in the test.
 
+**FreeCAD 26.3 differs from 1.1** in ways the code and the tests allow for:
+- `ReverseEngineering.approxSurface` fails on every mesh (OpenCASCADE 8) and crashes FreeCAD on an empty one. The probe in
+  `recon/caps.py` finds that out and turns the fitted-surface route off; its tests are skipped there, and only there.
+- `Document.UndoMode` is always 1, also in `freecadcmd` (`tests/support/undo.py`).
+- It has Python 3.13 and NumPy 2.5: `np.cross` takes only 3D vectors.
+- Its user folder is `v26-3`, or still `v1-1` when the user didn't migrate their settings.
+
 ## Release
 
 1. Set the version in `package.xml` (with its `<date>`) and `freecad/Oscar/__init__.py` (`__version__`), following
@@ -548,5 +561,8 @@ cannot see; a module that passes without FreeCAD belongs in `PURE_MODULES` in `t
 
 CI (`.github/workflows/ci.yml`) runs on every push:
 1. the pure suite;
-2. the full suite on the official FreeCAD 1.1.3 builds for Linux, macOS and Windows;
-3. the GUI smoke test on Linux and macOS.
+2. the full suite on the official FreeCAD 1.1.3 and 26.3 builds for Linux, macOS and Windows (`scripts/test.ps1`), and on
+   1.1.4 for Windows, one job each (two on Windows, which is slower: each runs half of the modules);
+3. the GUI smoke test on Linux and macOS, on both versions.
+
+To add a FreeCAD version, add its file name and SHA-256 to each job's `matrix` (GitHub shows the digest on the release).

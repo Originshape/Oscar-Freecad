@@ -25,11 +25,9 @@ is reported to the browser and the turn goes on without it.
 
 Everything Oscar does in a workspace turn stays behind the same approvals as in FreeCAD: scripts need the codeguard
 approval and network access its own. The browser sees each approval as one step that changes in place
-(``approval_event``: waiting, then approved, declined or no answer). With ``REMOTE_PREF`` on (the default once the
-person at this computer turned connect mode on; they can switch it off to answer here only), the step also offers
-the dialog's answers in the browser, with the script it is about, and the browser's answer
-(``Client.post_events_reply``) clicks that button in the open dialog. A lasting grant ("Always allow") is never
-offered there.
+(``approval_event``: waiting, then approved, declined or no answer), and can't answer it: every approval is given
+at this computer. Until 2026-12-31 the browser could answer through the server; the server no longer relays answers,
+and Oscar ignores any it gets.
 
 What the browser shows of a step is decided here (``step_event``): plan bookkeeping is left out, a failed check is
 summarised in plain words with the kind of problem it is (``issue``: ``design`` = the geometry needs a change,
@@ -93,7 +91,6 @@ NEXT_WAIT_S = 25.0                 # the server holds /next at most 25 s
 HEARTBEAT_S = 20.0                 # hello while busy, so the device stays online (the server's window is 60 s)
 FLUSH_S = 0.5                      # how often a turn's events are posted
 KEEPALIVE_S = 10.0                 # an empty events post: keeps the device online and asks about Stop
-ANSWER_POLL_S = 1.0                # while a question waits for the browser: ask for its answer this often
 PREVIEW_INTERVAL_S = 3.0           # at most one preview upload every 3 s
 BACKOFF_S = (1.0, 2.0, 5.0, 10.0, 30.0)
 BLOCKED_RETRY_S = 60.0             # waitlisted / suspended: ask again in a minute
@@ -104,9 +101,6 @@ OUTBOX_KEPT_S = 7 * 86400          # an answer the server never took is dropped 
 NO_ANSWER_TEXT = ("Oscar in FreeCAD has no answer for this message (the turn ended before it finished). "
                   "Send the message again to retry.")
 TITLE_LIMIT, DETAIL_LIMIT, MESSAGE_LIMIT, REPLY_LIMIT = 300, 2000, 2000, 100_000
-SCRIPT_LIMIT = 20_000              # the script an approval shows in the browser (the server's limit)
-REMOTE_PREF = "ConnectApprovals"   # params boolean: the browser may answer approvals (on by default in connect mode)
-REMOTE_DEFAULT = True
 MAX_ATTACHMENTS = 50               # files in one job (10 per message, a PDF brings up to 4 pages)
 DOWNLOAD_ATTEMPTS = 3
 UPLOAD_RETRY_S = (5.0, 15.0, 30.0)  # an export the server was too busy for (503, 429: 60 uploads a minute) is sent again
@@ -132,9 +126,6 @@ APPROVAL_TITLES = {
     "declined": "Declined in FreeCAD",
     "no_answer": "No answer in FreeCAD",
 }
-APPROVAL_REMOTE_WAIT_TEXT = "Waiting for your approval"   # answerable in the browser and in FreeCAD
-APPROVAL_BROWSER_TITLES = {"approved": "Approved in the browser", "declined": "Declined in the browser"}
-APPROVE_ROLES = frozenset({"YesRole", "AcceptRole"})
 
 
 # --- errors ---------------------------------------------------------------------------------------------------
@@ -377,19 +368,11 @@ class Client:
         return Job.parse(data["job"])
 
     def post_events(self, task_id: str, events: list[dict[str, Any]]) -> bool:
-        """Post ``events`` (possibly none: the keep-alive); returns whether the browser asked the turn to stop."""
-        return self.post_events_reply(task_id, events)[0]
-
-    def post_events_reply(self, task_id: str, events: list[dict[str, Any]]) -> tuple[bool, list[tuple[str, str]]]:
-        """``post_events``, with the browser's answers to approvals as well: ``(cancel, [(key, choice), ...])``. An
-        answer comes with every reply until the approval's outcome is posted."""
+        """Post ``events`` (possibly none: the keep-alive); returns whether the browser asked the turn to stop. The
+        rest of the reply is ignored, an older server's ``answers`` to approvals included: approvals are given here."""
         reply = self._call("POST", f"/v1/connect/tasks/{task_id}/events", json_body={"events": self._out(events)})
         data = reply.json()
-        if not isinstance(data, dict):
-            return False, []
-        answers = [(str(item["key"]), str(item["choice"])) for item in data.get("answers") or ()
-                   if isinstance(item, dict) and isinstance(item.get("key"), str) and isinstance(item.get("choice"), str)]
-        return bool(data.get("cancel")), answers
+        return isinstance(data, dict) and bool(data.get("cancel"))
 
     def upload(self, task_id: str, *, kind: str, fmt: str, name: str, version: int, data: bytes) -> None:
         query = urlencode({"kind": kind, "format": fmt, "name": name, "version": max(0, int(version))})
@@ -736,38 +719,15 @@ def step_event(payload: dict[str, Any]) -> dict[str, Any] | None:
     return event
 
 
-def fits_browser(script: str) -> bool:
-    """Whether the browser can show all of ``script``. Nobody approves a script they have seen only a part of."""
-    return len(script) <= SCRIPT_LIMIT
-
-
-def approval_event(approval_id: Any, state: str, what: str, *, choices: Any = (), script: str = "",
-                   by: str = "") -> dict[str, Any]:
+def approval_event(approval_id: Any, state: str, what: str, *, by: str = "") -> dict[str, Any]:
     """One approval asked at this computer, as a step the browser updates in place (same ``key``): ``state`` is
-    ``waiting``, ``approved``, ``declined`` or ``no_answer``; ``what`` says what was asked.
-
-    ``choices`` (``[{"key", "label", "role"}]``, given only when the browser may answer) offer the question in the
-    browser too, with the ``script`` it is about (what the person has to read first); one that doesn't fit there whole
-    (``fits_browser``) is answered in FreeCAD. ``by`` ("browser" or "freecad") says who settled it."""
+    ``waiting``, ``approved``, ``declined`` or ``no_answer``; ``what`` says what was asked and ``by`` ("freecad")
+    who settled it. The step never carries the dialog's answers or the script: the browser only watches."""
     state = state if state in APPROVAL_TITLES else "no_answer"
-    offered = [{"key": str(item["key"]), "label": _clip(item.get("label") or item["key"], 120),
-                "tone": "approve" if item.get("role") in APPROVE_ROLES else "decline"}
-               for item in choices or () if isinstance(item, dict) and item.get("key")][:4]
-    remote = state == "waiting" and bool(offered) and fits_browser(script)
-    if remote:
-        title = APPROVAL_REMOTE_WAIT_TEXT
-    elif by == "browser" and state in APPROVAL_BROWSER_TITLES:
-        title = APPROVAL_BROWSER_TITLES[state]
-    else:
-        title = APPROVAL_TITLES[state]
-    event: dict[str, Any] = {"title": title, "detail": _clip(what, DETAIL_LIMIT), "kind": "approval",
+    event: dict[str, Any] = {"title": APPROVAL_TITLES[state], "detail": _clip(what, DETAIL_LIMIT), "kind": "approval",
                              "key": f"approval-{approval_id}", "state": state,
                              **({} if state == "waiting" else {"ok": state == "approved"})}
-    if remote:
-        event["choices"] = offered
-        if script:
-            event["script"] = script
-    if state != "waiting" and by in ("browser", "freecad"):
+    if state != "waiting" and by == "freecad":
         event["by"] = by
     return event
 
@@ -810,8 +770,6 @@ class Turn(Protocol):
 
     # Optional: ``take_tree() -> dict | None``, the document's feature tree when it changed since the last call
     # (``{"document", "objects": [...]}``).
-    # Optional: ``awaiting_answer() -> bool``, a question offered to the browser is waiting (the loop then asks for
-    # answers every ``ANSWER_POLL_S``), and ``answer(key, choice)``, the browser's answer to it.
 
 
 # --- the preview mesh -------------------------------------------------------------------------------------------
@@ -1378,8 +1336,6 @@ class Loop:
         version = 0
         cancelled = False
         manifest: list[dict[str, Any]] = []   # issue #7: what this turn uploaded, verifiable
-        awaiting = getattr(turn, "awaiting_answer", None)
-        answer = getattr(turn, "answer", None)
 
         def keep_alive() -> None:
             client.post_events(job.task_id, [])
@@ -1388,17 +1344,13 @@ class Loop:
             done = turn.wait(FLUSH_S)
             now = time.monotonic()
             events = turn.events.drain()
-            polling = awaiting is not None and now - last_post >= ANSWER_POLL_S and bool(
-                self._guarded(job, "awaiting_answer", awaiting))
-            if events or polling or now - last_post >= KEEPALIVE_S:
+            if events or now - last_post >= KEEPALIVE_S:
                 try:
-                    stop, answers = client.post_events_reply(job.task_id, events)
+                    stop = client.post_events(job.task_id, events)
                     if stop and not cancelled:
                         cancelled = True
                         turn.stop()
                     last_post = now
-                    for key, choice in answers if answer is not None else ():
-                        self._guarded(job, "answer", lambda k=key, c=choice: answer(k, c))
                 except AuthUnavailable:
                     turn.events.requeue(events)
                 except (TurnGone, SignedOut):

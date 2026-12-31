@@ -119,5 +119,5 @@ def project_dirname(chat_id: str, title: str) -> str:
     chat_id = str(chat_id or "")
     tail = chat_id.rsplit("-", 1)[-1]
     if not re.fullmatch(r"[0-9a-f]{6}", tail):
-        tail = hashlib.sha1(chat_id.encode("utf-8")).hexdigest()[:6]
+        tail = hashlib.sha1(chat_id.encode("utf-8"), usedforsecurity=False).hexdigest()[:6]
     return f"{slugify(title)}-{tail}"

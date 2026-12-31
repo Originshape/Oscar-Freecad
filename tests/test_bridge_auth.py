@@ -99,6 +99,39 @@ class TokenTest(unittest.TestCase):
             self.assertEqual(json.load(f)["port"], server.port())
 
 
+class DocumentTypeTest(unittest.TestCase):
+    """XML entities need a document type declaration; no client sends one, so a body with one never reaches the parser."""
+    BOMB = ("<!DOCTYPE x [<!ENTITY a 'aaaaaaaaaa'><!ENTITY b '&a;&a;&a;&a;'>]>" + CALL.partition("?>")[2].replace(
+        "<string>x</string>", "<string>&b;</string>"))
+
+    def setUp(self):
+        self.engine = Engine()
+        self.assertIn("listening", bridge_client.start(self.engine))
+        self.addCleanup(server.stop)
+
+    def post(self, body: bytes) -> bytes:
+        conn = http.client.HTTPConnection("127.0.0.1", server.port(), timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/", body, {"Content-Type": "text/xml", server.TOKEN_HEADER: bridge_client.token()})
+        return conn.getresponse().read()
+
+    def test_a_document_type_is_refused_in_any_encoding(self):
+        for encoding in ("utf-8", "utf-16"):
+            with self.subTest(encoding=encoding):
+                body = (f"<?xml version='1.0' encoding='{encoding}'?>" + self.BOMB).encode(encoding)
+                with self.assertRaisesRegex(xmlrpc.client.Fault, "document type"):
+                    xmlrpc.client.loads(self.post(body))
+        self.assertEqual(self.engine.calls, [])
+
+    def test_the_word_in_a_script_is_fine(self):
+        self.assertTrue(bridge_client.proxy().execute_code("print('<!DOCTYPE html>')")["success"])
+        self.assertEqual(self.engine.calls, ["print('<!DOCTYPE html>')"])
+
+    def test_a_body_that_is_not_xml_gets_a_fault(self):
+        with self.assertRaises(xmlrpc.client.Fault):
+            xmlrpc.client.loads(self.post(b"not xml"))
+
+
 class NoTokenFileTest(unittest.TestCase):
     def test_the_bridge_does_not_start_without_a_place_for_the_token(self):
         self.addCleanup(server.stop)

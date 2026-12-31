@@ -270,7 +270,7 @@ def args_hash(name: str, args: dict) -> str:
         blob = json.dumps(args, sort_keys=True, default=str)[:20000]
     except (TypeError, ValueError):
         blob = repr(args)[:20000]
-    return hashlib.sha1(f"{name}\x00{blob}".encode("utf-8", "replace")).hexdigest()[:12]
+    return hashlib.sha1(f"{name}\x00{blob}".encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:12]
 
 
 def clip(text: str, limit: int = 12000, head: float = 0.67) -> str:

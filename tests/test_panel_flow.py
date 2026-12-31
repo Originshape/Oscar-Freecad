@@ -533,7 +533,8 @@ class ThumbnailTest(FlowTestCase):
         # Windows: QUrl-style forward slashes vs os.path.join backslashes — compare normalized
         self.assertEqual(os.path.normpath(p._abs_snapshot("snapshots/001_a.png")),
                          os.path.normpath(os.path.join(root, "snapshots", "001_a.png")))
-        self.assertEqual(p._abs_snapshot("/abs/x.png"), "/abs/x.png")
+        absolute = os.path.abspath("/abs/x.png")
+        self.assertEqual(p._abs_snapshot(absolute), absolute)
         self.begin_turn()
         self.rich_step(snapshot_path="snapshots/001_a.png")
         self.open_log()                                     # the Logs page follows the journal (a mock project here)

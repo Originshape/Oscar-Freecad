@@ -100,14 +100,19 @@ class WriteLocationTest(unittest.TestCase):
         self.assertIn("folder", self.problem(S.sandbox_dir()))
 
 
+# a system directory of this machine; "/etc" is no absolute path on Windows with Python 3.13
+SYSTEM_DIR = os.environ.get("SystemRoot", r"C:\Windows") if os.name == "nt" else "/etc"
+
+
 class ToolGuardTest(ToolCase):
     def test_save_document_refuses_system_and_foreign_files(self):
         doc = self.solid_doc()
-        text, _, is_error = self.call("save_document", doc_name=doc.Name, path="/etc/model.FCStd")
+        target = os.path.join(SYSTEM_DIR, "model.FCStd")
+        text, _, is_error = self.call("save_document", doc_name=doc.Name, path=target)
         self.assertTrue(is_error)
         self.assertIn("system directory", text)
         self.assertIn("nothing was written", text)
-        self.assertFalse(os.path.exists("/etc/model.FCStd"))
+        self.assertFalse(os.path.exists(target))
         victim = os.path.join(S.sandbox_dir(), "victim.FCStd")
         with open(victim, "w", encoding="utf-8") as fh:
             fh.write("not a zip")
@@ -126,10 +131,11 @@ class ToolGuardTest(ToolCase):
 
     def test_export_model_refuses_a_system_directory(self):
         doc = self.solid_doc()
-        text, _, is_error = self.call("export_model", doc_name=doc.Name, directory="/usr/local/oscar_out", formats=["stl"])
+        target = os.path.join(SYSTEM_DIR if os.name == "nt" else "/usr/local", "oscar_out")
+        text, _, is_error = self.call("export_model", doc_name=doc.Name, directory=target, formats=["stl"])
         self.assertTrue(is_error)
         self.assertIn("system directory", text)
-        self.assertFalse(os.path.exists("/usr/local/oscar_out"))
+        self.assertFalse(os.path.exists(target))
 
 
 if __name__ == "__main__":

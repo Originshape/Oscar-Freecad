@@ -9,8 +9,8 @@ recorded (``needed`` and ``recorded`` are both False).
 * ``needed(snapshot)``: the account has not accepted the current Terms. Until it does, it can't be used for chat
   (``blocks_chat``); the user's own providers (an API key, Ollama ...) keep working.
 * ``recorded(snapshot)``: the account accepted the current Terms, so its FreeCAD chats are kept (``freecad.Oscar.records``).
-* ``Prompt``: what the consent prompt shows (``NOTICE``, word for word) and what its Continue does. The box is ticked
-  by default; ticked, ``submit`` sends ``POST /v1/me/consent`` (``accept_body``: ``accept_terms`` true, the current
+* ``Prompt``: what the consent prompt shows (``NOTICE``, word for word) and what its Continue does. The box is not
+  ticked to start (agreeing is the user's own act); ticked, ``submit`` sends ``POST /v1/me/consent`` (``accept_body``: ``accept_terms`` true, the current
   ``legal.terms_version``, ``marketing_emails`` null, which leaves that choice as it was); unticked it sends nothing
   and the account stays blocked (``BLOCKED``).
 * ``accept(session, version)``: the request. 200 puts the answer's ``consent`` into the session's snapshot
@@ -83,13 +83,13 @@ def accept_body(version: str) -> dict[str, Any]:
 
 @dataclass
 class Prompt:
-    """The consent prompt for one version of the Terms. ``checked`` is the box (ticked by default); ``updated`` says
+    """The consent prompt for one version of the Terms. ``checked`` is the box (not ticked to start); ``updated`` says
     the prompt is shown again because the Terms changed meanwhile (a 409)."""
 
     version: str
     terms_url: str = ""
     privacy_url: str = ""
-    checked: bool = True
+    checked: bool = False
     updated: bool = False
 
     @classmethod

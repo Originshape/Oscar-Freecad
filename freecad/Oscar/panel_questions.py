@@ -104,6 +104,7 @@ class QuestionsBar(QtWidgets.QWidget):
 
         self.label = QtWidgets.QLabel(self._text or "Oscar needs your decision")
         self.label.setObjectName("oscarQuestionText")
+        self.label.setTextFormat(QtCore.Qt.PlainText)   # a file name or the model's words are data, never markup
         self.label.setWordWrap(True)
         outer.addWidget(self.label)
 

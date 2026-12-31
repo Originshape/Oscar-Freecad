@@ -6,6 +6,45 @@ and versions follow [Semantic Versioning](https://semver.org/): the version is i
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+You approve everything at your own computer, and nothing is shared unless you tick it. Oscar now runs on FreeCAD 26.3 too.
+
+**After updating**, Oscar asks once more about OriginShape if you use an account: whether to share your chats is a new
+question, with its box unticked. If you had turned sharing off, it stays off and you aren't asked.
+
+### Added
+
+- **FreeCAD 26.3**: Oscar's whole test suite now runs on it, next to FreeCAD 1.1. One thing doesn't work there: free-form
+  regions of a scan can't be rebuilt as fitted surfaces, because FreeCAD 26.3's own surface fitter fails. Oscar tells you
+  so, and the rest of the rebuild works.
+
+### Changed
+
+- **Sharing your chats starts unticked.** The box *Share a copy of my chats with OriginShape* was ticked when the question
+  came up. Now you tick it, or nothing is shared. A yes given while the box started ticked no longer counts.
+- **The box for OriginShape's Terms and Privacy Policy starts unticked too.**
+
+### Fixed
+
+- **A question in the panel shows all of its text.** The card left out the line under the question, such as why a tool
+  needs the network.
+- **A correct rebuild from a scan is no longer reported as unverified now and then.** The check measured some points inside
+  the curved model instead of on its surface, so the same part could pass one time and fail the next. A real error
+  still fails.
+
+### Security
+
+- **Oscar asks before it opens or saves a file you didn't choose.** When the AI model names a file for `import_file`,
+  `import_reference_part`, `save_document` or `export_model`, or for a property that reads or writes a file (such as the
+  file of a STEP import object), Oscar shows you the full path and waits for your yes. Files you attached, files in the
+  chat's project folder and downloads you allowed need no question. An expression can no longer set such a property.
+- **Scripts, files and network access are approved at this computer only.** The workspace website no longer offers the
+  dialog's answers or shows the script, and Oscar ignores any answer a server sends: the *Approve scripts and
+  network access from the workspace* setting (`ConnectApprovals`) is gone. Someone who holds your OriginShape
+  session can watch a task's steps, but can't run code on this computer through Oscar any more.
+- **The MCP bridge refuses XML with a document type declaration**, so a client can't exhaust memory with nested entities.
+
 ## [0.3.0] - 2026-12-31
 
 Oscar turns meshes and scans into editable parametric parts, the panel is redesigned, and you decide what Oscar sends and
@@ -263,7 +302,8 @@ An internal release. Everything it added is in the first public release, 0.2.1.
 - **Safety**: model-written Python scripts off by default and approved one by one; network access asked for; the
   OriginShape sign-in kept in the system keychain; an MCP bridge for other AI apps, off by default.
 
-[Unreleased]: https://github.com/Originshape/Oscar-Freecad/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Originshape/Oscar-Freecad/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Originshape/Oscar-Freecad/releases/tag/v0.3.1
 [0.3.0]: https://github.com/Originshape/Oscar-Freecad/releases/tag/v0.3.0
 [0.2.1]: https://github.com/Originshape/Oscar-Freecad/releases/tag/0.2.1
 [0.2.0]: https://github.com/Originshape/Oscar-Freecad/commit/135f40f

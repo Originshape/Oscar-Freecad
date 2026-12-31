@@ -17,6 +17,7 @@ import time
 import zipfile
 from typing import Any
 
+from . import fileguard
 from . import project_gui as gui
 from .project import NOTE_KINDS, Project, ProjectError
 from .project_export import AS_MODELED, FORMATS, export_tips
@@ -164,7 +165,7 @@ def _record_note(kind: str, text: str, refs: list | None = None):
     "save_document",
     "Save a document to disk as an .FCStd file. Without path it saves to the project folder (model.FCStd) so "
     "the work can be reopened. The app also autosaves after every successful geometry step; use this for an "
-    "explicit save-as. 'path' must not be in a system or hidden/protected folder, and an existing file there is "
+    "explicit save-as, which the user is asked about first when it is outside the project folder. 'path' must not be in a system or hidden/protected folder, and an existing file there is "
     "only replaced when it already is an .FCStd document inside your home or the project.",
     {"type": "object", "properties": {
         "doc_name": {"type": "string"},
@@ -191,6 +192,9 @@ def _save_document(doc_name: str, path: str = ""):
         if problems:
             raise ToolError(f"save_document: {'; '.join(problems)}; for example "
                             f"'{os.path.join(os.path.expanduser('~'), 'Documents', doc_name + '.FCStd')}'.")
+        refusal = fileguard.gate(target, fileguard.SAVE, "save_document")
+        if refusal:
+            raise ToolError(refusal)
 
         def task() -> dict:
             doc = gui.resolve_doc(doc_name)
@@ -240,7 +244,7 @@ def _save_document(doc_name: str, path: str = ""):
                                              "using the spec."},
         "stl_tolerance": {"type": "number", "default": 0.05, "minimum": 0.001,
                           "description": "Mesh deviation in mm."},
-        "directory": {"type": "string", "description": "Override the output folder (absolute). Never a system "
+        "directory": {"type": "string", "description": "Override the output folder (absolute); the user is asked first. Never a system "
                                                                 "or hidden/protected folder; existing files are not overwritten."}},
      "required": ["doc_name"]},
     category="deliver", mutating=True, phases=_VERIFY_TO_DELIVER,
@@ -277,6 +281,10 @@ def _export_model(doc_name: str, objects: list | None = None, formats: list | No
         problems.append(f"'stl_tolerance' {tolerance:g} is outside 0.001..5 mm; use 0.05")
     if problems:
         raise ToolError(f"export_model: {'; '.join(problems)}.")
+    if directory:
+        refusal = fileguard.gate(directory, fileguard.EXPORT, "export_model")
+        if refusal:
+            raise ToolError(refusal)
     try:
         result = export_tips(project, doc_name, objects=[str(o) for o in objects] if objects else None,
                              formats=wanted, per_part=bool(per_part), print_orientation=bool(print_orientation),

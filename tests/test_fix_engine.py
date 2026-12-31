@@ -559,9 +559,9 @@ class RevertUndoCapTest(_DocTestCase):
         snap = self.engine.begin_turn_snapshot()
         self._turn("TruncHealed", 25)
         self.assertFalse(self.engine.revert_turn(snap)["success"])
-        doc.UndoMode = 0  # history cleared, so the tidying below leaves no step
         for name in [n for n in self.names(doc) if n.startswith("Turn")]:
             doc.removeObject(name)  # the user tidied the leftovers by hand
+        doc.clearUndos()  # and no step of that is left (FreeCAD 26.3 ignores UndoMode = 0)
         res = self.engine.revert_turn(snap)
         self.assertTrue(res["success"], res)
 
