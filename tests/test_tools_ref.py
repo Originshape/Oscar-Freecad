@@ -797,7 +797,7 @@ class ImportErrorsTest(ImportBase):
     def test_bad_paths(self):
         doc = self.new_doc()
         self.fails("import_reference_part", "must be absolute", doc_name=doc.Name, path="pi4.step")
-        self.fails("import_reference_part", "file not found", doc_name=doc.Name, path="/no/such/pi4.step")
+        self.fails("import_reference_part", "file not found", doc_name=doc.Name, path=os.path.abspath("/no/such/pi4.step"))
         folder = isolation.fresh_dir("bad_")
         html = os.path.join(folder, "login.step")
         open(html, "wb").write(HTML)

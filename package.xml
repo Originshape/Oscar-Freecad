@@ -19,6 +19,7 @@
     <content>
         <workbench>
             <classname>OscarWorkbench</classname>
+            <subdirectory>./</subdirectory>
             <icon>freecad/Oscar/resources/icons/Oscar.svg</icon>
         </workbench>
     </content>

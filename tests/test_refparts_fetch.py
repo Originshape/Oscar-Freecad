@@ -287,7 +287,7 @@ class CheckImportableTest(unittest.TestCase):
 
     def test_relative_missing_and_unsupported(self):
         self.assertIn("must be absolute", fetch.check_importable("pi4.step")[2])
-        self.assertIn("file not found", fetch.check_importable("/no/such/pi4.step")[2])
+        self.assertIn("file not found", fetch.check_importable(os.path.abspath("/no/such/pi4.step"))[2])
         self.assertIn("unsupported reference file type '.docx'", fetch.check_importable(self.write(b"x", "a.docx"))[2])
         self.assertIn("unsupported reference file type '(no extension)'", fetch.check_importable(self.write(b"x", "noext"))[2])
 

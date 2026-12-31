@@ -93,10 +93,11 @@ class ProjectsDirTildeTest(unittest.TestCase):
     def test_an_absolute_override_is_returned_as_given(self):
         from freecad.Oscar import paths
 
-        with mock.patch.dict(os.environ, {"OSCAR_PROJECTS_DIR": "/tmp/some/projects"}):
+        given = os.path.abspath("/tmp/some/projects")   # with a drive on Windows: Python 3.13 calls "/tmp" relative there
+        with mock.patch.dict(os.environ, {"OSCAR_PROJECTS_DIR": given}):
             # this lineage normalizes the override (same location, native separators)
             self.assertEqual(os.path.normpath(paths.projects_dir(probe=False)),
-                             os.path.normpath("/tmp/some/projects"))
+                             os.path.normpath(given))
 
 
 class AttachmentFenceTest(unittest.TestCase):
