@@ -40,7 +40,7 @@ Oscar: plans the part → creates a parameter spreadsheet → sketches → pads 
 - **Works with your choice of AI.** Sign in with an OriginShape account and chat with no API key of your own (the
   account pays for the model with credits). Or bring your own provider: Anthropic, OpenAI, Google Gemini,
   OpenRouter, Mistral, DeepSeek, Groq, xAI and more, or a model on your own computer through Ollama or LM Studio,
-  with no API key and no data leaving your machine.
+  with no API key and no data leaving your machine (unless you are signed in and [share your chats](#safety)).
 
 Oscar has 43 tools in all, covering documents and objects, sketches and features, structured parts, enclosures
 and parameters, reference parts, validation, FEM, web lookup, saving and export.
