@@ -28,6 +28,7 @@ from freecad.Oscar.kit import spec  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
+    from support.undo import UNDO_OFF  # noqa: E402
     from FreeCAD import Vector as V  # noqa: E402
     from freecad.Oscar.kit import _stages, build, params  # noqa: E402
     from freecad.Oscar.kit import geometry as G  # noqa: E402
@@ -855,7 +856,7 @@ class AtomicityTest(unittest.TestCase):
         self.assertEqual(r.objects, [])
         self.assertEqual(snapshot(self.doc), before)                                   # names, volumes, visibility, labels, UndoMode
         self.assertIsNone(self.doc.getObject("Shell_Leftover"))
-        self.assertEqual(self.doc.UndoMode, 0)                                         # freecadcmd's default is restored
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)                                  # freecadcmd's default is restored
         self.assertIsNone(build.next_stage(self.doc, self.sp))
         self.assertEqual(build.tip(self.doc, "shell").Label, "Shell")
         self.assertEqual(len(self.doc.getObjectsByLabel("Shell")), 1)

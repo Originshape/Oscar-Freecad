@@ -28,6 +28,7 @@ if "FreeCADGui" not in sys.modules:
         sys.modules["FreeCADGui"] = types.ModuleType("FreeCADGui")
 
 import FreeCAD as App  # noqa: E402
+from support.undo import UNDO_OFF  # noqa: E402
 
 from freecad.Oscar import netguard, paths, tools  # noqa: E402
 from freecad.Oscar.cad import engine as engine_module, get_engine, serialize, views  # noqa: E402
@@ -617,7 +618,7 @@ class TransactionRollbackTest(DocCase):
     def test_a_failed_task_is_rolled_back_even_with_undo_mode_zero(self):
         doc = self.new_doc()
         self.box(doc, "Keep")
-        self.assertEqual(doc.UndoMode, 0, "freecadcmd default")
+        self.assertEqual(doc.UndoMode, UNDO_OFF, "freecadcmd default")
 
         def task():
             doc.addObject("Part::Cylinder", "Stray")
@@ -628,7 +629,7 @@ class TransactionRollbackTest(DocCase):
         self.assertFalse(result["success"])
         self.assertIsNone(doc.getObject("Stray"), "created object rolled back")
         self.assertEqual(doc.getObject("Keep").Length.Value, 10.0, "edited value rolled back")
-        self.assertEqual(doc.UndoMode, 0, "the previous UndoMode is restored")
+        self.assertEqual(doc.UndoMode, UNDO_OFF, "the previous UndoMode is restored")
 
     def test_a_raising_task_is_rolled_back_and_the_exception_propagates(self):
         doc = self.new_doc()
@@ -640,7 +641,7 @@ class TransactionRollbackTest(DocCase):
         with self.assertRaises(RuntimeError):
             engine_module.txn_task(task, "test", doc.Name)()
         self.assertIsNone(doc.getObject("Stray"))
-        self.assertEqual(doc.UndoMode, 0)
+        self.assertEqual(doc.UndoMode, UNDO_OFF)
 
     def test_a_successful_task_is_committed(self):
         doc = self.new_doc()
@@ -651,7 +652,7 @@ class TransactionRollbackTest(DocCase):
 
         engine_module.txn_task(task, "test", doc.Name)()
         self.assertIsNotNone(doc.getObject("Made"))
-        self.assertEqual(doc.UndoMode, 0)
+        self.assertEqual(doc.UndoMode, UNDO_OFF)
 
     def test_a_deleted_object_is_restored_by_the_rollback(self):
         doc = self.new_doc()

@@ -66,6 +66,12 @@ def fixtures():
     return _fix
 
 
+# The surface fitter of FreeCAD 26.3 (OpenCASCADE 8) fails on every mesh, so Oscar turns the route off there. On FreeCAD 1.1
+# it has to work: nothing is skipped.
+_FITTER = recon_caps.freeform_caps()["approx_surface"]
+needs_fitter = unittest.skipUnless(_FITTER["available"] or App.Version()[0] == "1", _FITTER["evidence"])
+
+
 def unavailable_caps(evidence="mock: hidden on this build"):
     return {"version": recon_caps.PROBE_VERSION,
             "approx_surface": {"available": False, "evidence": evidence, "ms": 0.0,
@@ -84,11 +90,14 @@ class CapsProbeTest(unittest.TestCase):
             self.assertGreaterEqual(cap["ms"], 0.0)
         # both capabilities were probed live on 1.1.3 and 1.1.4 (assessment 2.1);
         # if this ever fails the evidence string must say exactly why
-        self.assertTrue(caps["approx_surface"]["available"],
-                        caps["approx_surface"]["evidence"])
         self.assertTrue(caps["bspline_interpolate"]["available"],
                         caps["bspline_interpolate"]["evidence"])
         self.assertEqual(caps["approx_surface"]["poles"], [6, 6])
+        if App.Version()[0] != "1" and not caps["approx_surface"]["available"]:      # FreeCAD 26.3: see _FITTER
+            self.assertIn("approxSurface probe failed", caps["approx_surface"]["evidence"])
+            return
+        self.assertTrue(caps["approx_surface"]["available"],
+                        caps["approx_surface"]["evidence"])
         self.assertIn("closure is NOT", caps["approx_surface"]["evidence"])
 
     def test_the_verdict_is_cached_per_process(self):
@@ -198,6 +207,7 @@ class RegionFitTest(unittest.TestCase):
         cls.fix = fixtures()
         cls.docs_before = dict(App.listDocuments())
 
+    @needs_fitter
     def test_hemisphere_patch_fits_at_default_poles(self):
         rec = freeform.fit_region(self.fix["pts"], self.fix["fac"], self.fix["hemi"],
                                   self.fix["hemi_area"], 0,
@@ -218,6 +228,7 @@ class RegionFitTest(unittest.TestCase):
         self.assertEqual(patch["source_region_id"], 0)
         self.assertAlmostEqual(patch["region_area"], self.fix["hemi_area"], places=1)
 
+    @needs_fitter
     def test_quarter_sphere_patch_fits(self):
         rec = freeform.fit_region(self.fix["pts"], self.fix["fac"], self.fix["quarter"],
                                   self.fix["quarter_area"], 3,
@@ -253,6 +264,7 @@ class RegionFitTest(unittest.TestCase):
         self.assertEqual(rec["stage"], "fit")
         self.assertIn("Too less data points", rec["reason"])
 
+    @needs_fitter
     def test_area_lie_is_a_validation_rejection(self):
         # a real fit whose declared region area is a lie: the ratio band rejects it
         rec = freeform.fit_region(self.fix["pts"], self.fix["fac"], self.fix["hemi"],
@@ -271,6 +283,7 @@ class DriverTest(unittest.TestCase):
         return {"regions": regions,
                 "coverage": {"planes": 0.0, "cylinders": 0.0, "unrecognized": 0.5}}
 
+    @needs_fitter
     def test_driver_fits_the_unrecognized_region(self):
         fix = self.fix
         survey = self.survey([{"type": "unrecognized", "_idx": fix["hemi"].tolist(),
@@ -297,6 +310,7 @@ class DriverTest(unittest.TestCase):
         self.assertIn("approxSurface unavailable", result["reason"])
         self.assertIn("mock: hidden", result["reason"])          # evidence echoed
 
+    @needs_fitter
     def test_driver_skips_regions_without_facet_indices(self):
         survey = self.survey([{"type": "unrecognized", "area_mm2": 628.0, "facets": 4000}])
         result = freeform.fit_region_patches(survey, self.fix["work"],
@@ -305,6 +319,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(len(result["skipped"]), 1)
         self.assertIn("_idx", result["skipped"][0]["reason"])
 
+    @needs_fitter
     def test_driver_stops_at_the_staged_time_budget(self):
         survey = self.survey([{"type": "unrecognized", "_idx": self.fix["hemi"].tolist(),
                                "area_mm2": 628.0, "facets": 4000}])
@@ -315,6 +330,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(len(result["skipped"]), 1)
         self.assertIn("budget", result["skipped"][0]["reason"])
 
+    @needs_fitter
     def test_failed_fit_stays_unrecognized_with_its_reason(self):
         fix = self.fix
         survey = self.survey([{"type": "unrecognized", "_idx": fix["hemi"].tolist(),

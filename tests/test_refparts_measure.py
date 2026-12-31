@@ -21,6 +21,7 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import FreeCAD as App  # noqa: E402
+from support.undo import UNDO_OFF  # noqa: E402
 import Part  # noqa: E402
 
 from freecad.Oscar.refparts import catalog, importref, measure, measure_mesh, measure_params  # noqa: E402
@@ -874,7 +875,7 @@ class ImportRefTest(unittest.TestCase):
             self.doc.UndoMode = mode
             name = f"Ref_M{mode}"
             self.do_import(name=name)
-            self.assertEqual(self.doc.UndoMode, mode)
+            self.assertEqual(self.doc.UndoMode, max(mode, UNDO_OFF))
 
     def test_a_successful_import_is_one_undo_step(self):
         self.doc.UndoMode = 1

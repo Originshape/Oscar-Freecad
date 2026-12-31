@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Test Oscar as an addon inside the OFFICIAL FreeCAD builds (no custom app is built): the addon is linked
 # into a throw-away FREECAD_USER_HOME/Mod, exactly where a user's Addon Manager would put it.
+# One job per system and FreeCAD version, side by side. Every download is pinned by its SHA-256.
 name: ci
 on:
   push: { branches: [main] }
   pull_request:
-env:
-  FREECAD_TAG: "1.1.3"
 jobs:
   pure:
     name: Pure
@@ -21,20 +20,27 @@ jobs:
         env: { OSCAR_TEST_ALLOW_REAL_HOME: "1" }
 
   linux:
-    name: Linux
+    name: Linux (FreeCAD ${{ matrix.freecad }})
     runs-on: ubuntu-24.04
     needs: pure
-    env:
-      APPIMAGE: FreeCAD_1.1.3-Linux-x86_64-py311.AppImage
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - freecad: "1.1.3"
+            file: FreeCAD_1.1.3-Linux-x86_64-py311.AppImage
+            sha256: 3a853eb69ee595f779f2255dbf80a765926981d8ff68903cefee4dfb03a8f5ef
+          - freecad: "26.3"
+            file: FreeCAD_26.3-Linux-x86_64.AppImage
+            sha256: e2028091b1e4168ce75f62f49e9a6694932f7865911a712efed1368ee96c39b2
     steps:
       - uses: actions/checkout@v4
       - name: Fetch and verify FreeCAD
+        env: { FILE: "${{ matrix.file }}", SHA256: "${{ matrix.sha256 }}" }
         run: |
-          base="https://github.com/FreeCAD/FreeCAD/releases/download/$FREECAD_TAG"
-          curl -fL --retry 3 -o "$APPIMAGE" "$base/$APPIMAGE"
-          curl -fL --retry 3 -o sha.txt "$base/$APPIMAGE-SHA256.txt"
-          echo "$(cut -d' ' -f1 sha.txt)  $APPIMAGE" | sha256sum -c -
-          chmod +x "$APPIMAGE" && ./"$APPIMAGE" --appimage-extract > /dev/null
+          curl -fL --retry 3 -o "$FILE" "https://github.com/FreeCAD/FreeCAD/releases/download/${{ matrix.freecad }}/$FILE"
+          echo "$SHA256  $FILE" | sha256sum -c -
+          chmod +x "$FILE" && ./"$FILE" --appimage-extract > /dev/null
       - name: X11 libraries for the GUI smoke test
         run: |
           sudo apt-get update
@@ -59,20 +65,27 @@ jobs:
           OSCAR_SNAPSHOT_DEBUG_DIR="$PWD/smoke-debug" xvfb-run -a -s "-screen 0 1600x1000x24" env FREECAD_GUI="$FC/usr/bin/freecad" scripts/test.sh gui
 
   macos:
-    name: macOS
+    name: macOS (FreeCAD ${{ matrix.freecad }})
     runs-on: macos-latest
     needs: pure
-    env:
-      DMG: FreeCAD_1.1.3-macOS-arm64-py311.dmg
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - freecad: "1.1.3"
+            file: FreeCAD_1.1.3-macOS-arm64-py311.dmg
+            sha256: f5c0ece7cd7c932466d6effadc0fc6e179b0538a9d9a6a77a6769eae3af2667c
+          - freecad: "26.3"
+            file: FreeCAD_26.3-macOS15-arm64.dmg
+            sha256: ae6e50eac61e826b7beb48502f612f7ab7b28c0306a79f4e6c9625f047dfbb42
     steps:
       - uses: actions/checkout@v4
       - name: Fetch, verify and install FreeCAD
+        env: { FILE: "${{ matrix.file }}", SHA256: "${{ matrix.sha256 }}" }
         run: |
-          base="https://github.com/FreeCAD/FreeCAD/releases/download/$FREECAD_TAG"
-          curl -fL --retry 3 -o "$DMG" "$base/$DMG"
-          curl -fL --retry 3 -o sha.txt "$base/$DMG-SHA256.txt"
-          echo "$(cut -d' ' -f1 sha.txt)  $DMG" | shasum -a 256 -c -
-          hdiutil attach -readonly -nobrowse -mountpoint /tmp/fc "$DMG"
+          curl -fL --retry 3 -o "$FILE" "https://github.com/FreeCAD/FreeCAD/releases/download/${{ matrix.freecad }}/$FILE"
+          echo "$SHA256  $FILE" | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -mountpoint /tmp/fc "$FILE"
           cp -R /tmp/fc/FreeCAD.app /Applications/FreeCAD.app && hdiutil detach /tmp/fc
       - run: scripts/test.sh full
       - name: GUI smoke test
@@ -83,122 +96,39 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-diagnostics-${{ runner.os }}
+          name: smoke-diagnostics-${{ runner.os }}-${{ matrix.freecad }}
           path: smoke-debug/
           if-no-files-found: ignore
 
   windows:
-    # ONE Windows check covering BOTH supported FreeCAD versions: two separately reported steps,
-    # so a version-specific failure is diagnosable while the required check stays a single "Windows".
-    name: Windows
+    name: Windows (FreeCAD ${{ matrix.freecad }})
     runs-on: windows-latest
     needs: pure
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - freecad: "1.1.3"
+            file: FreeCAD_1.1.3-Windows-x86_64-py311.7z
+            sha256: 9c6959dc9c4dba64dd818a62447e3dfedb4221d776fb044b239d462f150bcec4
+          - freecad: "1.1.4"
+            file: FreeCAD_1.1.4-Windows-x86_64-py311.7z
+            sha256: 4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d
+          - freecad: "26.3"
+            file: FreeCAD_26.3-Windows-x86_64.7z
+            sha256: 097f7bb05e43770583599ed9f079ae3a70649be23a776fa7c426cb33c3413a5a
     steps:
       - uses: actions/checkout@v4
-      - name: Console tests (FreeCAD 1.1.3)
+      - name: Fetch, verify and unpack FreeCAD
         shell: pwsh
-        timeout-minutes: 45   # a hung module must surface as a failed step, not wedge the job for hours
-        env:
-          FREECAD_VER: "1.1.3"
-          ARCHIVE: FreeCAD_1.1.3-Windows-x86_64-py311.7z
+        env: { FILE: "${{ matrix.file }}", SHA256: "${{ matrix.sha256 }}" }
         run: |
-          $base = "https://github.com/FreeCAD/FreeCAD/releases/download/$env:FREECAD_VER"
-          curl.exe -fL --retry 3 -o $env:ARCHIVE "$base/$env:ARCHIVE"
-          curl.exe -fL --retry 3 -o sha.txt "$base/$env:ARCHIVE-SHA256.txt"
-          $expected = ((Get-Content sha.txt -TotalCount 1) -split '\s+')[0]
-          if ((Get-FileHash $env:ARCHIVE -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "checksum mismatch" }
-          7z x -y "-o$env:RUNNER_TEMP\fc113" $env:ARCHIVE | Out-Null
-          $fc = (Get-ChildItem "$env:RUNNER_TEMP\fc113" -Directory | Select-Object -First 1).FullName
-          $env:PYTHONUTF8 = "1"; $env:PYTHONDONTWRITEBYTECODE = "1"
-          $env:OSCAR_ALLOW_CODE = "1"   # scripts are off by default and asked about per call; the suite runs them unasked
-          $env:OSCAR_CREDENTIAL_STORE = "memory"
-          $run = "$PWD\tests\run.py" -replace '\\', '/'
-          function Invoke-Module([string]$module, [string]$sandbox) {
-            New-Item -ItemType Directory -Force "$sandbox\fchome\Mod" | Out-Null
-            cmd /c mklink /J "$sandbox\fchome\Mod\Oscar" "$PWD" | Out-Null
-            $env:FREECAD_USER_HOME = "$sandbox\fchome"; $env:OSCAR_TEST_MODULES = $module
-            $env:OSCAR_AI_SETTINGS = "$sandbox\settings.json"; $env:OSCAR_PROJECTS_DIR = "$sandbox\projects"
-            $env:OSCAR_LOG_DIR = "$sandbox\logs"; $env:OSCAR_CACHE_DIR = "$sandbox\cache"; $env:OSCAR_DOWNLOAD_DIR = "$sandbox\downloads"
-            # freecadcmd sometimes aborts in its own Qt/CRT teardown (0xC0000409) AFTER the tests
-            # finished, and any output redirection around the native call hangs it. So the runner
-            # writes its own verdict: a tiny os._exit shim records run.py's exit code in verdict.txt.
-            # The TESTS stay the verdict: 0 = green even when the process exit is poisoned, 1 = real
-            # failures, a MISSING verdict = crashed mid-run and is retried once by the caller.
-            $verdict = "$sandbox\verdict.txt"
-            Remove-Item $verdict -ErrorAction SilentlyContinue
-            $pyv = $verdict -replace '\\', '/'
-            & "$fc\bin\freecadcmd.exe" -c "import os, sys; _r = os._exit; os._exit = lambda c: (open('$pyv', 'w').write(str(c)), _r(c))[-1]; sys.argv=['run.py']; __file__='$run'; exec(open(__file__, encoding='utf-8').read())"
-            $code = $LASTEXITCODE
-            if ($code -eq 0) { return $true }
-            if (Test-Path $verdict) {
-              $v = (Get-Content $verdict)[0]
-              if ($v -eq "0") {
-                Write-Host "::warning::$module finished green (verdict 0) but exited $code - freecadcmd teardown abort, counted as pass"
-                return $true
-              }
-              return $false   # the tests themselves reported failures: a real red
-            }
-            return $false       # no verdict: the process died before finishing - retried by the caller
-          }
-          $failed = @()
-          foreach ($m in (Get-ChildItem "tests\test_*.py" | ForEach-Object { $_.BaseName })) {
-            # Invoke-Module's output is the process's own stdout followed by its verdict: take the verdict
-            $ok = @(Invoke-Module $m "$env:RUNNER_TEMP\oscar-test\113-$m")[-1]
-            if (-not $ok) {
-              Write-Host "::warning::$m exited non-zero without a green verdict - retrying once in a fresh sandbox"
-              $ok = @(Invoke-Module $m "$env:RUNNER_TEMP\oscar-test\113-$m-retry")[-1]
-              if (-not $ok) { $failed += $m }
-            }
-          }
-          if ($failed.Count -gt 0) { throw "FreeCAD $env:FREECAD_VER failed modules: $($failed -join ', ')" }
-      - name: Console tests (FreeCAD 1.1.4)
+          curl.exe -fL --retry 3 -o $env:FILE "https://github.com/FreeCAD/FreeCAD/releases/download/${{ matrix.freecad }}/$env:FILE"
+          if ($LASTEXITCODE -ne 0) { throw "download failed" }
+          if ((Get-FileHash $env:FILE -Algorithm SHA256).Hash.ToLower() -ne $env:SHA256) { throw "checksum mismatch" }
+          7z x -y "-o$env:RUNNER_TEMP\freecad" $env:FILE | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "unpacking failed" }
+      - name: Console tests (full)
         shell: pwsh
-        timeout-minutes: 45   # a hung module must surface as a failed step, not wedge the job for hours
-        env:
-          FREECAD_VER: "1.1.4"
-          ARCHIVE: FreeCAD_1.1.4-Windows-x86_64-py311.7z
-        run: |
-          $base = "https://github.com/FreeCAD/FreeCAD/releases/download/$env:FREECAD_VER"
-          curl.exe -fL --retry 3 -o $env:ARCHIVE "$base/$env:ARCHIVE"
-          curl.exe -fL --retry 3 -o sha.txt "$base/$env:ARCHIVE-SHA256.txt"
-          $expected = ((Get-Content sha.txt -TotalCount 1) -split '\s+')[0]
-          if ((Get-FileHash $env:ARCHIVE -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "checksum mismatch" }
-          7z x -y "-o$env:RUNNER_TEMP\fc114" $env:ARCHIVE | Out-Null
-          $fc = (Get-ChildItem "$env:RUNNER_TEMP\fc114" -Directory | Select-Object -First 1).FullName
-          $env:PYTHONUTF8 = "1"; $env:PYTHONDONTWRITEBYTECODE = "1"
-          $env:OSCAR_ALLOW_CODE = "1"
-          $env:OSCAR_CREDENTIAL_STORE = "memory"
-          $run = "$PWD\tests\run.py" -replace '\\', '/'
-          function Invoke-Module([string]$module, [string]$sandbox) {
-            New-Item -ItemType Directory -Force "$sandbox\fchome\Mod" | Out-Null
-            cmd /c mklink /J "$sandbox\fchome\Mod\Oscar" "$PWD" | Out-Null
-            $env:FREECAD_USER_HOME = "$sandbox\fchome"; $env:OSCAR_TEST_MODULES = $module
-            $env:OSCAR_AI_SETTINGS = "$sandbox\settings.json"; $env:OSCAR_PROJECTS_DIR = "$sandbox\projects"
-            $env:OSCAR_LOG_DIR = "$sandbox\logs"; $env:OSCAR_CACHE_DIR = "$sandbox\cache"; $env:OSCAR_DOWNLOAD_DIR = "$sandbox\downloads"
-            $verdict = "$sandbox\verdict.txt"
-            Remove-Item $verdict -ErrorAction SilentlyContinue
-            $pyv = $verdict -replace '\\', '/'
-            & "$fc\bin\freecadcmd.exe" -c "import os, sys; _r = os._exit; os._exit = lambda c: (open('$pyv', 'w').write(str(c)), _r(c))[-1]; sys.argv=['run.py']; __file__='$run'; exec(open(__file__, encoding='utf-8').read())"
-            $code = $LASTEXITCODE
-            if ($code -eq 0) { return $true }
-            if (Test-Path $verdict) {
-              $v = (Get-Content $verdict)[0]
-              if ($v -eq "0") {
-                Write-Host "::warning::$module finished green (verdict 0) but exited $code - freecadcmd teardown abort, counted as pass"
-                return $true
-              }
-              return $false   # the tests themselves reported failures: a real red
-            }
-            return $false       # no verdict: the process died before finishing - retried by the caller
-          }
-          $failed = @()
-          foreach ($m in (Get-ChildItem "tests\test_*.py" | ForEach-Object { $_.BaseName })) {
-            # Invoke-Module's output is the process's own stdout followed by its verdict: take the verdict
-            $ok = @(Invoke-Module $m "$env:RUNNER_TEMP\oscar-test\114-$m")[-1]
-            if (-not $ok) {
-              Write-Host "::warning::$m exited non-zero without a green verdict - retrying once in a fresh sandbox"
-              $ok = @(Invoke-Module $m "$env:RUNNER_TEMP\oscar-test\114-$m-retry")[-1]
-              if (-not $ok) { $failed += $m }
-            }
-          }
-          if ($failed.Count -gt 0) { throw "FreeCAD $env:FREECAD_VER failed modules: $($failed -join ', ')" }
+        timeout-minutes: 60   # a hung module must surface as a failed step, not wedge the job for hours
+        run: scripts/test.ps1 -FreeCAD "$env:RUNNER_TEMP\freecad"

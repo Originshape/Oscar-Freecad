@@ -132,6 +132,8 @@ def _fit_and_validate(mesh, n_points, region_area, region_extents, poles=DEFAULT
     def _reject(stage, reason):
         return {"ok": False, "stage": stage, "reason": reason}
 
+    if n_points < poles[0] * poles[1]:      # FreeCAD 26.3 crashes on an empty mesh, where 1.1 raises this error
+        return _reject("fit", f"Too less data points ({n_points}) for the specified number of poles")
     try:
         import ReverseEngineering as RE
         surface = RE.approxSurface(mesh, NbUPoles=poles[0], NbVPoles=poles[1])

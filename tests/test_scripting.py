@@ -18,6 +18,7 @@ from support import isolation  # noqa: E402
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
 import FreeCAD as App  # noqa: E402
+from support.undo import UNDO_OFF  # noqa: E402
 
 from freecad.Oscar.cad import dispatch, scripting  # noqa: E402
 from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
@@ -119,9 +120,9 @@ class RunScriptSuccessTest(ScriptCase):
         self.run_ok("raise SystemExit")
 
     def test_untouched_documents_stay_untouched_and_undo_mode_is_restored(self):
-        self.assertEqual(self.doc.UndoMode, 0)
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)
         self.run_ok("App.ActiveDocument.addObject('Part::Box', 'Box')")
-        self.assertEqual(self.doc.UndoMode, 0)
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)
         self.assertFalse(self.doc.HasPendingTransaction)   # committed, not left open
 
     def test_pre_flight_warning_is_attached_to_a_success(self):
@@ -147,7 +148,7 @@ class RunScriptRollbackTest(ScriptCase):
         self.assertIn("Output printed before the error:\nbefore", text)
         self.assertEqual(r["rolled_back"]["removed"], {self.dn: ["Box"]})
         self.assertEqual(self.names(), [])
-        self.assertEqual(self.doc.UndoMode, 0)                       # restored
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)                       # restored
         self.assertFalse(self.doc.HasPendingTransaction)
 
     def test_a_retry_does_not_produce_numbered_duplicates(self):
@@ -169,7 +170,7 @@ class RunScriptRollbackTest(ScriptCase):
                 "d.recompute()\n"
                 "raise KeyError('late')\n")
         r = self.run_fail(code)
-        self.assertEqual(self.doc.UndoMode, 0)
+        self.assertEqual(self.doc.UndoMode, UNDO_OFF)
         self.assertEqual(sorted(self.names()), ["Keep", "Victim"])
         self.assertEqual(self.doc.getObject("Keep").Length.Value, 11)
         self.assertEqual(self.doc.getObject("Victim").Width.Value, 7)
