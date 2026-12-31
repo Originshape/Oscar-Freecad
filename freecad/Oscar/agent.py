@@ -220,7 +220,7 @@ class AgentWorker(ContextWiring, QtCore.QThread):
         the network, and a setup failure ends the turn through ``turn_finished(False, message)``); ``caps`` is
         ``models.ModelCaps`` (``None``: resolved cache-only here and
         refreshed from the provider's metadata in ``run()``, else defaults); ``attachments`` are the PATHS of
-        attached files (they reach only the intent classifier); ``session_id`` is the chat id the provider may name
+        attached files (for the intent classifier and ``fileguard``); ``session_id`` is the chat id the provider may name
         in its requests (``request_context``; default: the bound Project's chat id); ``origin`` is ``"workspace"``
         for a turn from the OriginShape workspace (tools read it as ``ctx.state["origin"]``). ``validator`` is
         ``validator(doc, ctx)``:

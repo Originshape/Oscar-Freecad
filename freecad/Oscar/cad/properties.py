@@ -36,6 +36,7 @@ set before it are restored.
 """
 
 import difflib
+import re
 from typing import Any
 
 import FreeCAD as App
@@ -47,6 +48,37 @@ _LINK_KEYS = {
     "Base", "Tool", "Source", "Profile", "Tool1", "Tool2",
     "Sections", "Spine", "Shapes", "Objects", "Links", "Group",
 }
+
+# Properties that name a file or folder, which FreeCAD then reads or writes at a recompute: by type, and by name for the
+# types that keep the path in a plain string (Part::ImportStep, Mesh::Export and App::InventorObject have a FileName).
+_FILE_TYPES = ("App::PropertyFile", "App::PropertyPath")
+_STRING_TYPES = ("App::PropertyString", "App::PropertyStringList")
+_FILE_NAME_RE = re.compile(r"(?:file(?:_?name)?|path|dir(?:ectory)?|folder|urls)$", re.IGNORECASE)
+
+
+class FileAccessNeeded(ValueError):
+    """Properties that name files were given to a caller that has to ask the user first; nothing was changed.
+    ``files`` is ``[(path, "Object.Property")]``."""
+
+    def __init__(self, files: list[tuple[str, str]]):
+        super().__init__("these files need the user's approval first: " + ", ".join(path for path, _what in files))
+        self.files = files
+
+
+def is_file_property(target, name: str) -> bool:
+    """Whether setting ``name`` on ``target`` makes FreeCAD read or write the file or folder it names."""
+    try:
+        type_id = target.getTypeIdOfProperty(name)
+    except Exception:  # noqa: BLE001 - no such property: the caller reports that
+        return False
+    return type_id.startswith(_FILE_TYPES) or (type_id in _STRING_TYPES and _FILE_NAME_RE.search(name) is not None)
+
+
+def _file_paths(value: Any) -> list[str]:
+    """The paths in a value for a file property: a string, or a list of them."""
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return [v for v in values if isinstance(v, str) and v.strip()]
+
 
 PLACEMENT_FORMS = (
     "Placement accepts {\"Base\": {\"x\":…, \"y\":…, \"z\":…}, \"Rotation\": {\"Axis\": {\"x\":…, "
@@ -285,8 +317,10 @@ def _flatten(properties: dict[str, Any]):
             yield key, value
 
 
-def _plan(obj, properties: dict[str, Any]) -> tuple[list[_Op], list[str], list[str]]:
-    """Validate and convert every key without touching ``obj``.
+def _plan(obj, properties: dict[str, Any], allowed_files: "frozenset[str] | None" = None
+          ) -> tuple[list[_Op], list[str], list[str]]:
+    """Validate and convert every key without touching ``obj``. Raises ``FileAccessNeeded`` for a file that is not among
+    ``allowed_files`` (None: any file).
 
     Returns ``(operations, notes, problems)``; ``problems`` lists every key that cannot be
     applied, each starting ``cannot set property '<key>' on '<object>'``.
@@ -294,6 +328,7 @@ def _plan(obj, properties: dict[str, Any]) -> tuple[list[_Op], list[str], list[s
     ops: list[_Op] = []
     notes: list[str] = []
     problems: list[str] = []
+    unapproved: list[tuple[str, str]] = []
     for key, value in _flatten(properties):
         if key.startswith("ViewObject."):
             target, name = getattr(obj, "ViewObject", None), key.split(".", 1)[1]
@@ -306,7 +341,15 @@ def _plan(obj, properties: dict[str, Any]) -> tuple[list[_Op], list[str], list[s
         except ValueError as e:
             problems.append(f"cannot set property '{key}' on '{obj.Name}': {e}")
             continue
+        if allowed_files is not None and is_file_property(target, name.split(".")[0]):
+            if op.kind == "expr" and op.value is not None:
+                problems.append(f"cannot set property '{key}' on '{obj.Name}': it names a file, so give the path itself, "
+                                "not an expression")
+                continue
+            unapproved += [(path, f"{obj.Name}.{key}") for path in _file_paths(op.value) if path not in allowed_files]
         ops.append(op)
+    if unapproved and not problems:
+        raise FileAccessNeeded(unapproved)
     return ops, notes, problems
 
 
@@ -397,7 +440,8 @@ def _restore(op: _Op, saved) -> None:
         pass
 
 
-def apply_properties_report(obj, properties: dict[str, Any], undo_log: list | None = None) -> dict[str, Any]:
+def apply_properties_report(obj, properties: dict[str, Any], undo_log: list | None = None,
+                            allowed_files: "frozenset[str] | None" = None) -> dict[str, Any]:
     """Apply ``properties`` atomically; returns ``{"applied": [keys], "notes": [text]}``.
 
     Phase 1 validates and converts every key (unknown property with ``similar:`` names,
@@ -410,12 +454,15 @@ def apply_properties_report(obj, properties: dict[str, Any], undo_log: list | No
     ``undo_log`` (a list) receives, for a SUCCESSFUL call, one entry per assignment recording what it replaced;
     ``restore_properties(undo_log)`` puts it all back later (the engine uses it to roll an edit back when the
     recompute leaves the object invalid). A failed call leaves the log as it found it.
+
+    ``allowed_files`` (None: any) are the files a property may name; another one raises ``FileAccessNeeded``, with nothing
+    changed, so that the caller can ask the user.
     """
     if not isinstance(properties, dict):
         raise ValueError(
             f"properties must be a JSON object (name -> value), got {type(properties).__name__}"
         )
-    ops, notes, problems = _plan(obj, properties)
+    ops, notes, problems = _plan(obj, properties, allowed_files)
     if problems:
         if len(problems) == 1:
             raise ValueError(f"{problems[0]}. Nothing was changed.")
@@ -445,11 +492,12 @@ def apply_properties_report(obj, properties: dict[str, Any], undo_log: list | No
     return {"applied": [op.key for op, _ in done], "notes": notes}
 
 
-def apply_properties(obj, properties: dict[str, Any], undo_log: list | None = None) -> list[str]:
+def apply_properties(obj, properties: dict[str, Any], undo_log: list | None = None,
+                     allowed_files: "frozenset[str] | None" = None) -> list[str]:
     """Set each property atomically; returns the names that were applied.
 
-    See ``apply_properties_report`` for the contract (including ``undo_log``); this form drops the notes."""
-    return apply_properties_report(obj, properties, undo_log)["applied"]
+    See ``apply_properties_report`` for the contract (including ``undo_log`` and ``allowed_files``); this form drops the notes."""
+    return apply_properties_report(obj, properties, undo_log, allowed_files)["applied"]
 
 
 def restore_properties(undo_log: list) -> None:

@@ -67,7 +67,8 @@ PURE_MODULES = (
     "test_askuser",
     # the OriginShape account: the sign-in core, the P0 script and network gates, the OriginShape provider
     "test_auth_basics", "test_auth_device", "test_auth_fake", "test_auth_keystore", "test_auth_loopback",
-    "test_auth_redaction", "test_auth_session", "test_netguard_threads", "test_codeguard", "test_provider_originshape",
+    "test_auth_redaction", "test_auth_session", "test_netguard_threads", "test_codeguard", "test_fileguard",
+    "test_provider_originshape",
     # the workspace: connect mode's protocol client and loop
     "test_connect",
     # what the model may see: credentials redacted, untrusted content labelled

@@ -485,7 +485,6 @@ class GuiTurn:
     def wait(self, timeout: float) -> bool:
         return self._done.wait(timeout)
 
-
     def stop(self) -> None:
         worker = self._worker
         if worker is None:

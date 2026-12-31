@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 from . import codeguard as _codeguard
 from . import context as _context
+from . import fileguard as _fileguard
 from . import prompt as _prompt
 from . import task_spec as _task_spec
 from . import toolpipe as _toolpipe
@@ -475,8 +476,10 @@ class ContextWiring:
 
     def _task_state_extras(self) -> dict:
         """Per-turn tool-context entries the reconstruction reads: the turn's task specification
-        (``freecad.Oscar.task_spec``, or None) and the worker's progress reporter."""
-        return {"cad_task_spec": getattr(self, "_cad_task_spec", None),
+        (``freecad.Oscar.task_spec``, or None) and the worker's progress reporter; and the files the user attached, which
+        tools open without asking (``fileguard``)."""
+        return {**_fileguard.attached(getattr(self, "_attachments", None) or (), self._session_value()),
+                "cad_task_spec": getattr(self, "_cad_task_spec", None),
                 "report_progress": lambda activity, **extra: self._progress(activity, **extra)}
 
     def _attach_task_spec(self) -> None:

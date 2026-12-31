@@ -1336,6 +1336,7 @@ class Loop:
         version = 0
         cancelled = False
         manifest: list[dict[str, Any]] = []   # issue #7: what this turn uploaded, verifiable
+
         def keep_alive() -> None:
             client.post_events(job.task_id, [])
 

@@ -886,6 +886,18 @@ class RobustnessTest(LoopCase):
         self.assertIn("user, mid-turn: make it 5 mm thick", worker._memory_inputs().decisions)
         worker._teardown("answered", None)
 
+    def test_the_attached_files_are_known_to_the_file_gate(self):
+        from freecad.Oscar import fileguard
+
+        path = os.path.join(os.path.dirname(__file__), "part.step")
+        with mock.patch.dict(fileguard._CHAT_FILES, clear=True):
+            worker = agent.AgentWorker([], provider=self.build("x", [say("a")]).provider, profile=profile(),
+                                       caps=ModelCaps(), attachments=[path], session_id="chat-1")
+            worker._begin_turn()
+            self.assertEqual(worker._state["user_files"], {fileguard._norm(path)})
+            self.assertEqual(fileguard._CHAT_FILES, {"chat-1": {fileguard._norm(path)}})
+            worker._teardown("answered", None)
+
     def test_an_empty_history_is_a_valid_view(self):
         worker = agent.AgentWorker([], provider=self.build("x", [say("a")]).provider, profile=profile(), caps=ModelCaps())
         worker._begin_turn()
