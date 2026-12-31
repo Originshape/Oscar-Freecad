@@ -562,7 +562,7 @@ cannot see; a module that passes without FreeCAD belongs in `PURE_MODULES` in `t
 CI (`.github/workflows/ci.yml`) runs on every push:
 1. the pure suite;
 2. the full suite on the official FreeCAD 1.1.3 and 26.3 builds for Linux, macOS and Windows (`scripts/test.ps1`), and on
-   1.1.4 for Windows, one job each;
+   1.1.4 for Windows, one job each (two on Windows, which is slower: each runs half of the modules);
 3. the GUI smoke test on Linux and macOS, on both versions.
 
 To add a FreeCAD version, add its file name and SHA-256 to each job's `matrix` (GitHub shows the digest on the release).
