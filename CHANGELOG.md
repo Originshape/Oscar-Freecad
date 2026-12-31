@@ -15,6 +15,9 @@ runs.
 allow a service, chat with it is paused. Your API keys move from the settings file to the system keychain. A macro of your
 own that imports `oscar` needs `freecad.Oscar` instead.
 
+**If you installed 0.2.1 from a ZIP**, delete the old `Mod/Oscar` folder before you put the new one in its place. Copied over
+the old one, FreeCAD goes on loading 0.2.1. The Addon Manager does this for you.
+
 ### Added
 
 Meshes and scans:

@@ -257,8 +257,9 @@ OriginShape account, it also checks once a day. When a newer version is out, the
 download page. **⚙ → Tools & permissions → Updates** turns the daily check on or off.
 
 To update: in the **Addon Manager**, select **Oscar** and click **Update** (an install from the Addon Manager), or
-replace the `Mod/Oscar` folder with the new release ZIP (a ZIP install); then restart FreeCAD. Your chats, projects and settings
-stay. If the server needs a newer Oscar than yours (after a change in how they talk), the OriginShape account pauses
+for a ZIP install, **delete the `Mod/Oscar` folder** and put the one from the new release ZIP in its place; then restart
+FreeCAD. Don't copy the new folder over the old one: files of the older Oscar that are left behind keep the new one from
+loading. Your chats, projects and settings stay. If the server needs a newer Oscar than yours (after a change in how they talk), the OriginShape account pauses
 with an **Update Oscar** card until you update; your own AI providers keep working meanwhile.
 
 ## Safety
