@@ -28,7 +28,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import requests  # noqa: E402
 
-from oscar import models, params, provider_chat, provider_transport, providers  # noqa: E402
+from freecad.Oscar import models, params, provider_chat, provider_transport, providers  # noqa: E402
 from test_providers import anthropic_reply, forget_learned, openai_reply, sse  # noqa: E402
 
 _REAL_SLEEP = provider_chat.ChatLoop.__dict__["_sleep"]    # FaultCase replaces ChatLoop._sleep; some tests want the real one
@@ -285,7 +285,8 @@ class BackoffAndRetryAfterTest(FaultCase):
         (delay,) = self.delays(http_status(503, headers={"Retry-After": past}), ok())
         self.assertEqual(delay, 0.0)                                   # a past date means "now", not "unknown"
         (delay,) = self.delays(http_status(503, headers={"Retry-After": "soon-ish"}), ok())
-        self.assertTrue(1.0 <= delay < 2.0, delay)
+        # sleeps are recorded rounded to 3 decimals: a legal delay just under 2 s reads as 2.0
+        self.assertTrue(1.0 <= delay < 2.0 + 1e-9, delay)
 
     def test_retry_after_parsing_unit(self):
         r = provider_transport.retry_after_seconds
@@ -1104,7 +1105,7 @@ class RealServerTest(unittest.TestCase):
 
 # -- review additions: line separators, null-valued fields, per-call output caps -------------------------------------
 
-from oscar import provider_stream  # noqa: E402
+from freecad.Oscar import provider_stream  # noqa: E402
 from test_providers import FakeResponse  # noqa: E402
 
 _ODD_SEPARATORS = "a b c\u0085d"

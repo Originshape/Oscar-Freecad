@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from oscar.stopreason import normalize_stop_reason
+from freecad.Oscar.stopreason import normalize_stop_reason
 from support.scripted_llm import Round, say
 
 SPLIT_CHARS = 2000        # reasoning / text events longer than this are streamed in several chunks

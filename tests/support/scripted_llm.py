@@ -2,7 +2,7 @@
 
 A script is a list of ``Round`` objects (or a callable that returns the next Round from the
 request that was just made). ``ScriptedProvider.chat`` has the real provider signature, records every
-request, and yields the round's event tuples exactly like ``oscar.providers`` does.
+request, and yields the round's event tuples exactly like ``freecad.Oscar.providers`` does.
 
 Pseudo-event ``("advance", seconds)``: not yielded; calls ``ScriptedProvider(advance=...)`` (an injected clock's
 ``advance``) so a round can model "no events for 200 s" without sleeping. ``support.server.ScriptedServer``
@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from oscar.providers import Message, StopRequested, ToolCall
+from freecad.Oscar.providers import Message, StopRequested, ToolCall
 
 Event = tuple[str, Any]
 

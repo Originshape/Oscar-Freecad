@@ -23,7 +23,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from oscar.refparts import catalog, importref, measure, measure_mesh, measure_params  # noqa: E402
+from freecad.Oscar.refparts import catalog, importref, measure, measure_mesh, measure_params  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "refparts")
 STEP = os.path.join(FIXTURES, "pi4_like.step")
@@ -59,6 +59,18 @@ def plate(length=85.0, width=56.0, thickness=1.4, holes=HOLES, corner=0.0):
 
 def block(x0, x1, y0, y1, z0, z1):
     return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, App.Vector(x0, y0, z0))
+
+
+def bracket_like():
+    """A reference that is NOT a PCB: 40 x 25 x 12 block, r3 fillets on the four vertical edges, two d5 Z
+    through-holes at (10, 6) and (30, 6), one d4 X through-hole at (y 18, z 6)."""
+    base = Part.makeBox(40.0, 25.0, 12.0)
+    vertical = [e for e in base.Edges if abs(e.Vertexes[0].Z - e.Vertexes[1].Z) > 6.0]
+    base = base.makeFillet(3.0, vertical)
+    base = base.cut(Part.makeCylinder(2.5, 14.0, App.Vector(10.0, 6.0, -1.0)))
+    base = base.cut(Part.makeCylinder(2.5, 14.0, App.Vector(30.0, 6.0, -1.0)))
+    base = base.cut(Part.makeCylinder(2.0, 44.0, App.Vector(-2.0, 18.0, 6.0), App.Vector(1, 0, 0)))
+    return base
 
 
 def pi_shapes(pcb=None):
@@ -392,9 +404,11 @@ class AnalyzeFixtureTest(unittest.TestCase):
 
     def test_to_dict_is_json_safe_and_complete(self):
         data = json.loads(json.dumps(self.m.to_dict()))
-        self.assertEqual(sorted(data), ["bbox", "bottom_z", "connectors", "frame", "holes", "identity", "kind", "mesh", "mounting", "object", "pcb",
-                                        "solid_count", "solids", "tall", "tallest_z", "units", "warnings"])
+        self.assertEqual(sorted(data), ["bbox", "bosses", "bottom_z", "connectors", "frame", "holes", "identity", "kind", "mesh",
+                                        "mounting", "object", "part",
+                                        "pcb", "solid_count", "solids", "survey", "tall", "tallest_z", "units", "warnings"])
         self.assertEqual(data["object"], "Ref_RPI4B")
+        self.assertIsNone(data["part"], "a PCB model carries no general-part section")
 
     def test_without_a_board_connectors_have_no_match(self):
         m = measure.analyze(records(pi_shapes()), board=None)
@@ -485,6 +499,67 @@ class AnalyzeFixtureTest(unittest.TestCase):
         self.assertTrue(any("no mounting holes" in w for w in m.warnings))
 
 
+class GeneralPartTest(unittest.TestCase):
+    """A reference with no PCB still gets real part facts (volume, holes on any axis, convex cylinders)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = measure.analyze(records([("Bracket", bracket_like())]), object_name="Ref_X")
+
+    def test_no_pcb_but_full_part_facts(self):
+        self.assertIsNone(self.m.pcb)
+        part = self.m.part
+        self.assertTrue(part)
+        # box 12000 - 2 x (pi * 2.5^2 * 12) - (pi * 2^2 * 40) - 4 x (1 - pi/4) * 9 * 12 = ~10933.4
+        self.assertAlmostEqual(part["volume"], 10933.4, delta=1.0)
+        self.assertEqual(part["hole_count"], 3)
+        by_axis: dict = {}
+        for h in part["holes"]:
+            by_axis.setdefault(h["axis"], []).append(h)
+        self.assertEqual(sorted(by_axis), ["x", "z"])
+        self.assertEqual(len(by_axis["x"]), 1)
+        xh = by_axis["x"][0]
+        self.assertAlmostEqual(xh["d"], 4.0, places=3)
+        self.assertAlmostEqual(xh["depth"], 40.0, places=3)
+        self.assertAlmostEqual(xh["pos"][1], 18.0, places=2, msg="y of the X-axis hole")
+        self.assertAlmostEqual(xh["pos"][2], 6.0, places=2, msg="z of the X-axis hole")
+        zh = sorted(by_axis["z"], key=lambda h: h["pos"][0])
+        self.assertEqual([round(h["d"], 3) for h in zh], [5.0, 5.0])
+        self.assertEqual([round(h["depth"], 3) for h in zh], [12.0, 12.0])
+        near(self, [h["pos"][0] for h in zh], [10.0, 30.0], places=2)
+        near(self, [h["pos"][1] for h in zh], [6.0, 6.0], places=2)
+
+    def test_fillet_hint_from_convex_cylinders(self):
+        self.assertEqual(self.m.part["convex_cylinders"], 4)
+        self.assertEqual(self.m.part["fillet_radius"], 3.0)
+
+    def test_a_part_without_any_cylinder_reports_zeros(self):
+        m = measure.analyze(records([("cube", block(0, 20, 0, 20, 0, 20))]))
+        self.assertEqual((m.part["hole_count"], m.part["convex_cylinders"], m.part["fillet_radius"]), (0, 0, None))
+        self.assertAlmostEqual(m.part["volume"], 8000.0, places=2)
+
+    def test_hole_list_is_bounded_by_top_n(self):
+        base = Part.makeBox(60.0, 20.0, 8.0)
+        for x in (6, 18, 30, 42, 54):
+            base = base.cut(Part.makeCylinder(2.0, 10.0, App.Vector(float(x), 10.0, -1.0)))
+        m = measure.analyze(records([("plate", base)]), top_n=3)
+        self.assertEqual(m.part["hole_count"], 5)
+        self.assertEqual(len(m.part["holes"]), 3)
+        self.assertIn("... 2 more", measure.render_text(m, top_n=3))
+
+    def test_render_text_includes_part_facts(self):
+        text = measure.render_text(self.m)
+        self.assertIn("Part: volume", text)
+        self.assertIn("3 hole(s)", text)
+        self.assertIn("x-axis d4", text)
+        self.assertIn("depth 40", text)
+        self.assertIn("typical convex radius 3", text)
+
+    def test_a_pcb_model_renders_no_part_block(self):
+        text = measure.render_text(measure.analyze(records(pi_shapes()), board=BOARD, object_name="Ref_RPI4B"))
+        self.assertNotIn("Part: volume", text)
+
+
 class RenderTextTest(unittest.TestCase):
     def test_pi4_report(self):
         m = measure.analyze(records(pi_shapes()), board=BOARD, object_name="Ref_RPI4B")
@@ -516,7 +591,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.m = measure.analyze(records(pi_shapes()), board=BOARD, object_name="Ref_RPI4B")
 
     def table(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         return {r["name"]: r for r in params.Params(self.doc).table()}
 
@@ -547,7 +622,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertIn("Ref_RPI4B", rows["board_len"]["note"])
 
     def test_write_adopts_an_existing_sheet_and_never_duplicates_it(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("wall_t", 2.4, source="user_requirement")
@@ -562,7 +637,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual([d["name"] for d in report["diff"]], ["pcb_t"])
 
     def test_a_user_requirement_is_never_overwritten(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("board_len", 90.0, source="user_requirement")
         report = measure_params.sync(self.doc, self.m, write=True)
@@ -572,7 +647,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(report["diff"][0]["measured"], 85.0)
 
     def test_pcb_t_tallest_z_and_bottom_z_are_one_group(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("tallest_z", 20.0, source="user_requirement")
         report = measure_params.sync(self.doc, self.m, write=True)
@@ -584,7 +659,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertNotIn("pcb_t", self.table(), "no half-written group")
 
     def test_formula_rows_are_left_alone(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("board_w", 56.0, source="datasheet")
@@ -597,7 +672,7 @@ class ParamsSyncTest(unittest.TestCase):
         report = measure_params.sync(self.doc, self.m, write=False)
         self.assertEqual((report["sheet"], report["written"], report["diff"]), (False, [], []))
         self.assertIsNone(self.doc.getObject("Params"))
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         sheet = params.ensure_sheet(self.doc)
         sheet.set("board_len", 86.0, source="assumption")
@@ -609,7 +684,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(self.table(), before)
 
     def test_differences_below_the_tolerance_are_not_reported(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         params.ensure_sheet(self.doc).set("board_len", 85.004, source="assumption")
         self.assertEqual(measure_params.sync(self.doc, self.m, write=False)["diff"], [])
@@ -622,7 +697,7 @@ class ParamsSyncTest(unittest.TestCase):
         self.assertEqual(self.table(), first)
 
     def test_one_failing_row_does_not_stop_the_others(self):
-        from oscar.kit import params
+        from freecad.Oscar.kit import params
 
         real = params.Params.set
 
@@ -827,6 +902,26 @@ class ImportRefTest(unittest.TestCase):
         self.assertIn("mesh reference", s["frame"]["description"])
         self.assertTrue(any("cannot be measured exactly" in w for w in s["warnings"]))
         self.assertFalse(part.Group[0].Visibility)
+
+    def test_measuring_an_imported_mesh_reports_the_feature_survey(self):
+        import Mesh
+
+        plate = Part.makeBox(60, 40, 5)
+        for x, y in ((15, 10), (45, 10), (15, 30), (45, 30)):
+            plate = plate.cut(Part.makeCylinder(2.5, 7, App.Vector(x, y, -1)))
+        path = os.path.join(isolation.fresh_dir("stl_"), "holed.stl")
+        Mesh.Mesh(plate.tessellate(0.3)).write(path)
+        self.do_import(path, ref_id="holed", board=None, name="Ref_HOLED")
+        m = measure_mesh.analyze_mesh(self.doc.getObject("Ref_HOLED"))
+        self.assertTrue(m.survey["closed"])
+        holes = [c for c in m.survey["surface"]["cylinders"] if c["concave"]]
+        self.assertEqual(len(holes), 4)
+        for h in holes:
+            self.assertAlmostEqual(h["diameter"], 5.0, delta=0.65)
+        text = measure_mesh.render_text(m)
+        self.assertIn("Feature survey of the source mesh", text)
+        self.assertIn("hole: diameter", text)
+        self.assertIn("step_measurement", text)
 
 
 

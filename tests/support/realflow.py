@@ -22,10 +22,10 @@ from unittest import mock
 
 import FreeCAD as App
 
-from oscar import agent, netguard, params
-from oscar.models import ModelCaps
-from oscar.project import REFERENCE_STATUSES
-from oscar.providers import Message
+from freecad.Oscar import agent, netguard, params
+from freecad.Oscar.models import ModelCaps
+from freecad.Oscar.project import REFERENCE_STATUSES
+from freecad.Oscar.providers import Message
 from support import isolation
 from support.fakes import temp_project
 from support.gaps import known_gap  # noqa: F401 - re-exported for the tests
@@ -84,7 +84,7 @@ class RealFlowCase(_UnitBase):
             patcher.start()
             self.addCleanup(patcher.stop)
         try:
-            from oscar.refparts import catalog, fetch
+            from freecad.Oscar.refparts import catalog, fetch
 
             fetch.forget_all()
             # Migration (integrator, wave 1): the shipped catalog now lists STEP sources for the Pi 4 (community) and
@@ -191,7 +191,10 @@ class RealFlowCase(_UnitBase):
         self.assertIn(ref["status"], REFERENCE_STATUSES)
         self.assertIn(f"reference status: {ref['status']}", text)
         if ref["status"] in ("none", "catalog-nominal"):
-            self.assertIn("STEP-based collision check", self.section(text, "NOT validated"))
+            # V-3 removed the dead step_collision id; the LITE build's not-validated
+            # section now ends at physical (the rebuild line shows once a check ran)
+            self.assertIn("rebuild.py reproduces the model headless",
+                          self.section(text, "NOT validated"))
         if ref["status"] != "none":
             entry = next(e for e in prov["entries"] if e["id"] == ref["entry"])
             self.assertTrue(entry["source"])

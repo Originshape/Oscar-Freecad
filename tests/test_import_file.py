@@ -29,8 +29,8 @@ import FreeCAD as App  # noqa: E402
 import Mesh  # noqa: E402
 import Part  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.cad import get_engine, imported  # noqa: E402
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.cad import get_engine, imported  # noqa: E402
 
 
 def _cube(size=20.0, at=(0.0, 0.0, 0.0)):
@@ -88,6 +88,25 @@ class _DocTestCase(unittest.TestCase):
                     App.closeDocument(name)
                 except Exception:
                     pass
+
+
+class SourceHashStampTest(_DocTestCase):
+    """Issue 003 Area 4b: every import stamps the SOURCE file's sha256 on the created objects,
+    so a later measure_reference_part on a plain import records real provenance."""
+
+    def test_imported_objects_carry_the_source_files_sha256(self):
+        import hashlib
+
+        path = _binary_stl(_cube(12), "stamped.stl")
+        _new_doc("StampDoc")
+        res = self.engine.import_file(path, "StampDoc")
+        self.assertTrue(res["success"])
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        doc = App.getDocument(res["document_name"])
+        for name in res["objects"]:
+            obj = doc.getObject(name)
+            self.assertIsNotNone(obj, name)
+            self.assertEqual(getattr(obj, "OscarImportSha256", ""), digest, name)
 
 
 class MeshImportTest(_DocTestCase):
@@ -192,6 +211,12 @@ class MeshImportTest(_DocTestCase):
         text = tools._imported_text(open_path, res)
         self.assertIn("mesh of 11 triangles, NOT closed (it has holes)", text)
         self.assertIn("Note: open stays a mesh: the mesh is not closed", text)
+        self.assertIn("or they can attach it in the OriginShape workspace and use Repair there", text)
+        with tools.use_context(tools.ToolContext(state={"origin": "workspace"})):   # a task from the browser
+            text = tools._imported_text(open_path, res)
+        self.assertIn("open the attachment in the chat, press Repair, then “Use the repaired copy”, which sends "
+                      "“open-repaired.stl” with their next message", text)
+        self.assertNotIn("modelling program", text)
 
         with mock.patch.object(imported, "MAX_SOLID_TRIANGLES", 10):
             res = self.engine.import_file(_binary_stl(_cube(10), "big.stl"), "OpenDoc", as_solid=True)

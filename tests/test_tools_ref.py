@@ -1,4 +1,4 @@
-"""The four reference-part tools (oscar/tools_ref.py): registration against the matrix, their schemas, and each
+"""The four reference-part tools (freecad/Oscar/tools_ref.py): registration against the matrix, their schemas, and each
 handler through ``tools.run_tool`` with a real Project, a real Ledger and real FreeCAD documents under freecadcmd.
 
 The network is a fake ``requests.get`` (through the real ``netguard.download_verified``); the permission dialog is a patched
@@ -26,11 +26,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 import requests  # noqa: E402
 
-from oscar import netguard, tools, tools_ref  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.project import ProjectError  # noqa: E402
-from oscar.refparts import catalog, fetch  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import netguard, tools, tools_ref  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.project import ProjectError  # noqa: E402
+from freecad.Oscar.refparts import catalog, fetch  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from support.fakes import temp_project  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "refparts")
@@ -160,7 +160,7 @@ class ScopedConfirmTest(unittest.TestCase):
     unscoped 'Always allow')."""
 
     def ask(self, summary, detail="d", url=""):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         asked = {}
 
@@ -182,7 +182,7 @@ class ScopedConfirmTest(unittest.TestCase):
         self.assertEqual(asked["host"], "example.com")
 
     def test_no_host_means_no_question_and_no_grant(self):
-        from oscar import netguard
+        from freecad.Oscar import netguard
 
         with mock.patch.object(netguard, "request_permission") as ask:
             self.assertFalse(tools_ref._confirm_scoped("no link here", "d", ""))
@@ -315,7 +315,8 @@ class SourceObtainedTest(Base):
         self.assertEqual(lines[0], "SOURCE RESULT: status=obtained")
         self.assertEqual(lines[1], "reference_status: none")
         self.assertEqual(lines[2], "reference: rpi4b (Raspberry Pi 4 Model B)")
-        self.assertRegex(lines[3], r"^file: .*/refs/408a9ff6c848_rpi4b\.step \(sha256 [0-9a-f]{64}, 77\.8 KB, step\)$")
+        self.assertRegex(os.path.normpath(lines[3]),
+                         r"^file: .*refs[\\/]408a9ff6c848_rpi4b\.step \(sha256 [0-9a-f]{64}, 77\.8 KB, step\)$")
         self.assertEqual(lines[4], "provenance: E1")
         self.assertTrue(lines[5].startswith("note: STEP file taken from the local mirror"))
         self.assertIn('import_reference_part(doc_name=..., id="rpi4b")', lines[5])
@@ -880,6 +881,29 @@ class EndToEndTest(ImportBase):
         self.assertIn("-x offset 28 width 12 height 1.5 z -1.5..0 overhang 2.5 (microsd -> microsd)", text)
 
 
+class PlainImportMeasureTest(ImportBase):
+    """Issue 003 Area 4b: a measured plain ``import_file`` solid is a real reference — the
+    status upgrades from none to user-attached and the SOURCE file's sha256 is recorded."""
+
+    def test_measure_upgrades_a_plain_import_to_user_attached_with_the_files_sha(self):
+        import hashlib
+
+        folder = isolation.fresh_dir("plainimp_")
+        path = os.path.join(folder, "part.step")
+        shutil.copyfile(OFFSET_PATH, path)
+        doc = self.new_doc("PlainDoc")
+        self.ok("import_file", path=path, doc_name=doc.Name, include_screenshot=False)
+        obj = next(o for o in doc.Objects if o.TypeId == "Part::Feature")
+        text = self.ok("measure_reference_part", doc_name=doc.Name, object=obj.Name)
+        self.assertIn("reference_status: user-attached", text)
+        prov = self.project.read_provenance()
+        self.assertEqual(prov["reference"]["status"], "user-attached")
+        entry = prov["entries"][-1]
+        self.assertEqual(entry["kind"], "measurement")
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        self.assertEqual(entry["sha256"], digest)
+
+
 PI4_URL = ("https://raw.githubusercontent.com/multigamesystem/MGS-CAD-Files/main/STEP%20files%20with%20images/"
            "Raspberry%20Pi%204%20Model%20B%20v4.step")
 PI5_URL = "https://pip.raspberrypi.com/documents/RP-010083-CA"
@@ -1044,7 +1068,7 @@ class ShippedSourcesToolTest(Base):
         self.assertNotIn(COMMUNITY, self.reference_entry()["source"])
 
     def test_a_big_step_gets_more_gui_time_but_never_more_than_twenty_minutes(self):
-        from oscar import tools_ref
+        from freecad.Oscar import tools_ref
 
         self.assertEqual(tools_ref._import_timeout(0), 240.0)
         self.assertEqual(tools_ref._import_timeout(17_535_443), 240.0)            # the community Pi 4 file: 165 s of budget < the 240 s floor

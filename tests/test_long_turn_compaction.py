@@ -23,9 +23,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent_ctx, context  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import agent_ctx, context  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support.realflow import RealFlowCase  # noqa: E402
 from support.scripted_llm import call, calls, say  # noqa: E402
 

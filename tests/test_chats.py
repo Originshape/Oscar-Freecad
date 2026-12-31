@@ -18,8 +18,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import chats  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import chats  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 
 
 class ChatsCase(unittest.TestCase):
@@ -40,6 +40,17 @@ class ChatsCase(unittest.TestCase):
 
 
 class ChatsStoreTest(ChatsCase):
+    def test_profile_and_model_selection_roundtrip_per_chat(self):
+        session = chats.new_session("Model selection")
+        session.update(profile_name="custom gateway", model="cad-v2", profile_selection_explicit=True,
+                       doc_name="Flange")
+        session["history"] = [Message(role="user", content="use this model")]
+        chats.save(session)
+        loaded = chats.load(session["id"])
+        self.assertEqual((loaded["profile_name"], loaded["model"], loaded["doc_name"]),
+                         ("custom gateway", "cad-v2", "Flange"))
+        self.assertTrue(loaded["profile_selection_explicit"])
+
     def _session_with_history(self):
         session = chats.new_session("Bracket task")
         session["history"] = [
@@ -114,6 +125,7 @@ class ChatsStoreTest(ChatsCase):
         self.assertIsNone(session["project_dir"])
         self.assertIsNone(session["ledger"])
         self.assertEqual(session["blocks_meta"], [])
+        self.assertEqual((session["profile_name"], session["model"], session["doc_name"]), ("", "", ""))
         self.assertRegex(session["id"], r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 
     def test_load_of_a_missing_or_corrupt_chat_is_none(self):
@@ -357,7 +369,7 @@ class ThreadSafetyTest(ChatsCase):
             seen.append((os.path.dirname(path), os.path.basename(path)))
             return fd, path
 
-        with mock.patch("oscar.chats.tempfile.mkstemp", spy):
+        with mock.patch("freecad.Oscar.chats.tempfile.mkstemp", spy):
             chats.save(session)
             chats.save(session)
         self.assertEqual({d for d, _ in seen}, {self.sandbox})
@@ -370,7 +382,7 @@ class ThreadSafetyTest(ChatsCase):
         session["history"] = [Message(role="user", content="v1")]
         chats.save(session)
         session["history"] = [Message(role="user", content="v2")]
-        with mock.patch("oscar.chats.os.replace", side_effect=OSError("disk full")):
+        with mock.patch("freecad.Oscar.chats.os.replace", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 chats.save(session)
         self.assertEqual(chats.load(session["id"])["history"][0].content, "v1")
@@ -378,7 +390,7 @@ class ThreadSafetyTest(ChatsCase):
 
     def test_the_save_lock_is_not_held_after_a_failure(self):
         session = chats.new_session("lock")
-        with mock.patch("oscar.chats.os.replace", side_effect=OSError("boom")):
+        with mock.patch("freecad.Oscar.chats.os.replace", side_effect=OSError("boom")):
             with self.assertRaises(OSError):
                 chats.save(session)
         done = []

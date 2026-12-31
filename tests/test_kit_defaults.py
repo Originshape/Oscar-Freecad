@@ -1,4 +1,4 @@
-"""Board-sized defaults of ``kit.spec.default_spec`` (oscar/kit/_defaults.py; pure, no FreeCAD needed).
+"""Board-sized defaults of ``kit.spec.default_spec`` (freecad/Oscar/kit/_defaults.py; pure, no FreeCAD needed).
 
 Background: the numbers are the Pi 4 / ABS defaults and five of the nine catalogue boards failed validation on
 their OWN defaults. The rule now is: the default spec of EVERY catalogue board validates, for every material; the Pi 4 spec is
@@ -19,7 +19,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import _defaults, materials, spec  # noqa: E402
+from freecad.Oscar.kit import _defaults, materials, spec  # noqa: E402
 
 _FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "enclosure")
 with open(os.path.join(_FIX, "pi4_spec.json"), encoding="utf-8") as _f:

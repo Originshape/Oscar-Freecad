@@ -1,4 +1,4 @@
-"""Scripted execution (``oscar.cad.scripting``): atomic ``run_script`` with rollback and an object delta, the fresh seeded
+"""Scripted execution (``freecad.Oscar.cad.scripting``): atomic ``run_script`` with rollback and an object delta, the fresh seeded
 namespace, the injected helpers and ``register_helpers``, the error hint table, the AST pre-flight warnings and the
 background jobs. Dispatcher and headless helper: ``test_scripting_dispatch``.
 
@@ -19,8 +19,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.cad import dispatch, scripting  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.cad import dispatch, scripting  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 HELPER_NAMES = ("kit", "P", "zz_helper", "zz_other")
 
@@ -637,7 +637,7 @@ class NetworkAuditTest(ScriptCase):
 
     def setUp(self):
         super().setUp()
-        from oscar import netguard
+        from freecad.Oscar import netguard
         self.netguard = netguard
         netguard.reset_turn()
         patcher = mock.patch.dict(os.environ)

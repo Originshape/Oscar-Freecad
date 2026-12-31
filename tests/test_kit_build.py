@@ -1,4 +1,4 @@
-"""Tests for oscar.kit.build: the nine enclosure stages, headless under freecadcmd.
+"""Tests for freecad.Oscar.kit.build: the nine enclosure stages, headless under freecadcmd.
 
 The board is the byte-identical copy of the board JSON in tests/fixtures/enclosure, passed to every call, so the numbers do not move
 when the board library does. Read-only classes share one built document; classes that change the document build their own.
@@ -24,13 +24,13 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import spec  # noqa: E402
+from freecad.Oscar.kit import spec  # noqa: E402
 
 try:
     import FreeCAD as App  # noqa: E402
     from FreeCAD import Vector as V  # noqa: E402
-    from oscar.kit import _stages, build, params  # noqa: E402
-    from oscar.kit import geometry as G  # noqa: E402
+    from freecad.Oscar.kit import _stages, build, params  # noqa: E402
+    from freecad.Oscar.kit import geometry as G  # noqa: E402
 except ImportError:
     App = None
 
@@ -1363,7 +1363,7 @@ class SpecVariantTest(unittest.TestCase):
         self.assertAlmostEqual(params.Params(doc).get("clearance_eff"), 0.3)
 
     def test_other_boards(self):
-        from oscar.refparts import catalog
+        from freecad.Oscar.refparts import catalog
         for bid in ("rpi5", "rpi3bplus", "jetson_nano", "arduino_uno"):
             board = catalog.load_board(bid)
             sp = spec.default_spec(bid)
@@ -1374,7 +1374,7 @@ class SpecVariantTest(unittest.TestCase):
             self.assertTrue(all(r.ok for r in results), bid)
 
     def test_a_small_board_with_scaled_hooks_and_vents(self):
-        from oscar.refparts import catalog
+        from freecad.Oscar.refparts import catalog
         board = catalog.load_board("rpi_pico")
         sp = spec.from_dict({"board": "rpi_pico", "hooks": {"count": 2, "length": 5.5, "t": 0.8, "overhang": 0.4}, "vents": {"count": 3, "slot_l": 20.0}})
         ok, errors, _ = spec.validate(sp, board)
@@ -1389,7 +1389,7 @@ class SpecVariantTest(unittest.TestCase):
         self.assertAlmostEqual(post.Placement.Base.y, 4.8)
 
     def test_two_hole_boards_get_two_posts(self):
-        from oscar.refparts import catalog
+        from freecad.Oscar.refparts import catalog
         board = catalog.load_board("arduino_nano")
         sp = spec.from_dict({"board": "arduino_nano", "hooks": {"count": 2, "length": 6.5, "t": 0.8, "overhang": 0.45}, "vents": {"count": 3, "slot_l": 10.0},
                              "standoff": {"h": 3.0}})
@@ -1417,7 +1417,7 @@ class HealthIntegrationTest(unittest.TestCase):
 
     def test_strict_health_is_clean(self):
         try:
-            from oscar.cad import health
+            from freecad.Oscar.cad import health
         except ImportError:
             self.skipTest("cad.health is not available")
         doc, _sp, _ = shared()
@@ -1427,7 +1427,7 @@ class HealthIntegrationTest(unittest.TestCase):
 
     def test_param_table_reader_agrees_with_the_params_class(self):
         try:
-            from oscar.cad import health
+            from freecad.Oscar.cad import health
         except ImportError:
             self.skipTest("cad.health is not available")
         doc, _sp, _ = shared()

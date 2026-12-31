@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Is there a newer Oscar? (oscar/updates.py): the public ``GET /v1/plugin`` against the fake OriginShape server,
+"""Is there a newer Oscar? (freecad/Oscar/updates.py): the public ``GET /v1/plugin`` against the fake OriginShape server,
 what its answer means for this Oscar, how often it is asked, and the switches that turn it off. Pure python (stdlib +
 requests).
 """
@@ -15,9 +15,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()
 
-from oscar import updates  # noqa: E402
-from oscar.auth import discovery, session  # noqa: E402
-from oscar.auth.transport import AuthError, AuthUnavailable  # noqa: E402
+from freecad.Oscar import updates  # noqa: E402
+from freecad.Oscar.auth import discovery, session  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError, AuthUnavailable  # noqa: E402
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
 

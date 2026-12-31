@@ -43,9 +43,9 @@ def _here() -> str:
 
 
 def board_file() -> dict:
-    """``oscar/refparts/boards/rpi4b.json`` read straight from disk (the generator needs no ``oscar`` import)."""
+    """``freecad/Oscar/refparts/boards/rpi4b.json`` read straight from disk (the generator needs no ``oscar`` import)."""
     mod = os.path.abspath(os.path.join(_here(), "..", "..", ".."))
-    with open(os.path.join(mod, "oscar", "refparts", "boards", "rpi4b.json"), "r", encoding="utf-8") as fh:
+    with open(os.path.join(mod, "freecad", "Oscar", "refparts", "boards", "rpi4b.json"), "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 

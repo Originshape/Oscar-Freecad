@@ -1,4 +1,4 @@
-"""oscar.auth.device: sign-in with a code (RFC 8628) against the fake OriginShape API.
+"""freecad.Oscar.auth.device: sign-in with a code (RFC 8628) against the fake OriginShape API.
 
 Every token-endpoint state is exercised: authorization_pending, slow_down (+5 s, triggered for real by polling too
 fast), access_denied, expired_token, the local deadline, transient failures with back-off, and cancellation (well
@@ -20,8 +20,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import device, discovery  # noqa: E402
-from oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
+from freecad.Oscar.auth import device, discovery  # noqa: E402
+from freecad.Oscar.auth.transport import (AuthError, AuthUnavailable, SignInCancelled, SignInDeclined,  # noqa: E402
                                   SignInExpired, TokenSet)
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
@@ -123,9 +123,11 @@ class PollTest(DeviceCase):
         self.assertEqual(form["client_id"], "oscar-freecad")
 
     def test_approved_by_the_user_while_polling(self):
+        # deterministic approval after one pending poll — the Timer-thread variant raced the
+        # fast scaled poll loop on loaded macOS runners
+        self.fake.device_auto, self.fake.device_auto_after = "approve", 1
         flow = self.flow()
         flow.start()
-        threading.Timer(0.15, self.fake.approve_device).start()
         self.assertTrue(flow.poll(threading.Event()).access_token)
         self.assertGreaterEqual(self.fake.counts["token:device_code"], 2)
 

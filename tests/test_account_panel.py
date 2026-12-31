@@ -30,11 +30,11 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 try:
     from PySide import QtWidgets  # noqa: E402
 
-    from oscar import chats, commands, netguard, panel, params, settings_ui, updates  # noqa: E402
-    from oscar.auth import account, discovery, keystore, session  # noqa: E402
-    from oscar.auth.transport import TokenSet  # noqa: E402
-    from oscar.panel import Block  # noqa: E402
-    from oscar.params import Profile  # noqa: E402
+    from freecad.Oscar import chats, commands, netguard, panel, params, settings_ui, updates  # noqa: E402
+    from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+    from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+    from freecad.Oscar.panel import Block  # noqa: E402
+    from freecad.Oscar.params import Profile  # noqa: E402
     from support.fake_originshape import FakeOriginShape  # noqa: E402
     _IMPORT_ERROR = None
 except ImportError as e:  # FreeCAD / PySide missing: the whole module skips
@@ -112,7 +112,7 @@ class _PanelCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="oscar_account_panel_")
         for patcher in (mock.patch.object(chats, "chats_dir", lambda: self.tmp),
                         mock.patch.object(panel, "AgentWorker", RecordingWorker),
-                        mock.patch("oscar.cad.get_engine", return_value=mock.Mock(**{
+                        mock.patch("freecad.Oscar.cad.get_engine", return_value=mock.Mock(**{
                             "begin_turn_snapshot.return_value": {"success": True, "docs": {}}}))):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -169,6 +169,44 @@ class _PanelCase(unittest.TestCase):
         return [b for b in p.blocks if b.kind == Block.ACCOUNT and (kind is None or b.detail == kind)]
 
 
+class NoServiceTest(_PanelCase):
+    """A new install: no AI service is chosen, and Oscar asks which one to use."""
+
+    def test_a_new_install_offers_the_choice_and_sends_nothing(self):
+        params.save_profiles([])
+        p = self.panel()
+        (card,) = self.onboarding(p)
+        self.assertIn("Choose the AI service Oscar should use", card.text)
+        self.assertEqual([target for target, _label in card.actions],
+                         ["oscar://settings", "oscar://account/signin", "oscar://account/device"])
+        self.assertIn(">AI service</div>", card.html())
+        self.assertEqual(p.profile_button.text(), "Choose AI service")
+        self.assertFalse(p.model_button.isEnabled())
+        p.input.setPlainText("build a flange")
+        p._send()
+        self.assertEqual(RecordingWorker.instances, [])
+        self.assertEqual(p.input.toPlainText(), "build a flange")
+        self.assertEqual(self.onboarding(p)[-1].reason, "no_service")
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(params.load_profiles(), [])
+
+    def test_the_card_goes_when_a_service_is_chosen(self):
+        params.save_profiles([])
+        p = self.panel()
+        self.assertEqual(len(self.onboarding(p)), 1)
+        self.use([_own()])
+        p._reload_profiles()
+        self.assertEqual(self.onboarding(p), [])
+        self.assertEqual(p.profile_button.text(), "Mine")
+
+    def test_settings_that_cannot_be_read_are_not_a_new_install(self):
+        with mock.patch.object(params, "_read_file_state", side_effect=PermissionError(13, "busy")):
+            p = self.panel()
+            self.assertEqual(self.onboarding(p), [])
+            p._block_send("no_profile")
+        self.assertIn("could not read its settings file", p.blocks[-1].text)
+
+
 class BadgeTest(_PanelCase):
     def test_your_own_provider_signed_out_shows_no_badge_and_asks_no_server(self):
         self.use([_own()])
@@ -202,14 +240,14 @@ class BadgeTest(_PanelCase):
         self.assertEqual(self.fake.calls, [])
 
     def test_the_model_label_names_the_account_model_never_its_alias(self):
-        for model, shown in (("origin1", "Origin1"), ("origin1-super", "Origin1 Super"), ("oscar-default", "Origin1 Super"),
-                             ("oscar-fast", "Origin1")):
+        for model, shown in (("origin1", "Claude Sonnet 5.5"), ("origin1-super", "Claude Opus 5.5"),
+                             ("oscar-default", "Claude Opus 5.5"), ("oscar-fast", "Claude Sonnet 5.5")):
             with self.subTest(model=model):
                 self.use([Profile(**{**vars(params.account_profile()), "model": model}), _own()])
                 p = self.panel()
-                self.assertEqual(p.model_label.text(), shown)
-                p.profile_combo.setCurrentIndex(1)                  # your own provider: its model id as it is
-                self.assertEqual(p.model_label.text(), "m-own")
+                self.assertIn(shown, p.model_label.text())
+                p._select_chat_model("Mine", "m-own")
+                self.assertIn("m-own", p.model_label.text())
 
     def test_signed_in_it_shows_the_credits_and_the_account_menu(self):
         p = self.signed_in_panel()
@@ -343,7 +381,7 @@ class OnboardingCardTest(_PanelCase):
         self.use([_own(), params.account_profile()], active="Mine")
         p = self.panel()
         self.assertEqual(self.onboarding(p), [])
-        p.profile_combo.setCurrentIndex(p.profile_combo.findText("OriginShape"))
+        p._select_chat_model("OriginShape")
         self.assertEqual(len(self.onboarding(p)), 1)
         self.assertFalse(p.account_btn.isHidden())
 
@@ -360,6 +398,16 @@ class OnboardingCardTest(_PanelCase):
 
 
 class SendGateTest(_PanelCase):
+    def test_the_per_chat_model_is_passed_to_the_next_provider_request(self):
+        self.use([_own()])
+        p = self.panel()
+        p._select_chat_model("Mine", "m-specialist")
+        p.input.setPlainText("make a flange")
+        p._send()
+        self.assertEqual(len(RecordingWorker.instances), 1)
+        profile = RecordingWorker.instances[0].kw["profile"]
+        self.assertEqual((profile.name, profile.model), ("Mine", "m-specialist"))
+
     def test_signed_out_the_account_profile_starts_no_turn_and_keeps_the_text(self):
         p = self.panel()
         attachment = os.path.join(self.tmp, "notes.txt")
@@ -640,7 +688,7 @@ class SettingsAndCommandsTest(_PanelCase):
         for cls in (commands.SignInCommand, commands.AccountCommand, commands.CheckUpdatesCommand):
             resources = cls().GetResources()
             self.assertTrue(resources["MenuText"].endswith("…"))
-        with open(os.path.join(os.path.dirname(__file__), "..", "InitGui.py"), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(__file__), "..", "freecad", "Oscar", "init_gui.py"), encoding="utf-8") as f:
             source = f.read()
         self.assertIn('"Oscar_SignIn", "Oscar_Account", "Oscar_CheckUpdates"', source)
 

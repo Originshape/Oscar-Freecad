@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""FreeCAD chat records (oscar/records.py) against the fake OriginShape API: a turn record's fields and limits, every
+"""FreeCAD chat records (freecad/Oscar/records.py) against the fake OriginShape API: a turn record's fields and limits, every
 text redacted before it leaves (keys a script printed, remembered tokens, project paths), no record before consent,
 for another provider or for a workspace turn, the files of a turn (attachments and the STEP / STL / FCStd it wrote)
 sent once per account and only under the size limits, with a Content-Length; retries (network errors, 5xx, 429 with
@@ -22,10 +22,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import __version__, chats, context_guard, project_paths, rating, records  # noqa: E402
-from oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
-from oscar.auth.transport import TokenSet  # noqa: E402
-from oscar.providers import Message, ToolResult  # noqa: E402
+from freecad.Oscar import __version__, chats, context_guard, data_consent, project_paths, rating, records  # noqa: E402
+from freecad.Oscar.auth import account, consent, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+from freecad.Oscar.providers import Message, ToolResult  # noqa: E402
 from support.fake_originshape import FakeOriginShape  # noqa: E402
 
 CHAT = "20261102-100000-a1b2c3"
@@ -158,21 +158,38 @@ class GateTest(unittest.TestCase):
         return {"api_url": "http://127.0.0.1:9", "signed_in": signed_in, "email": "ada@example.com",
                 "snapshot": snapshot}
 
-    def test_only_turns_on_the_account_after_consent_are_recorded(self):
+    def test_only_turns_typed_here_by_a_signed_in_user_after_the_terms_are_recorded(self):
         recorder = records.Recorder(autostart=False)
+        waitlisted = self.state()
+        waitlisted["snapshot"]["status"] = "waitlisted"
         cases = [
-            ({"account_profile": True, "workspace": False, "state": self.state()}, True),
-            ({"account_profile": True, "workspace": False, "state": self.state(accepted=False)}, False),
-            ({"account_profile": True, "workspace": False, "state": self.state(me_consent=False)}, False),
-            ({"account_profile": True, "workspace": False, "state": self.state(signed_in=False)}, False),
-            ({"account_profile": False, "workspace": False, "state": self.state()}, False),   # your own provider
-            ({"account_profile": True, "workspace": True, "state": self.state()}, False),     # the workspace's own
-            ({"account_profile": True, "workspace": False, "state": None}, False),
+            ({"workspace": False, "state": self.state()}, True),
+            ({"workspace": False, "state": self.state(accepted=False)}, False),
+            ({"workspace": False, "state": self.state(me_consent=False)}, False),
+            ({"workspace": False, "state": self.state(signed_in=False)}, False),
+            ({"workspace": False, "state": waitlisted}, False),      # the server would refuse it
+            ({"workspace": True, "state": self.state()}, False),     # the workspace's own
+            ({"workspace": False, "state": None}, False),
         ]
         for kwargs, expected in cases:
             self.assertEqual(records.applies(**kwargs), expected, kwargs)
             self.assertEqual(records.record_turn(record(), into=recorder, **kwargs), expected, kwargs)
         self.assertEqual(recorder.pending(), 1)
+
+    def test_nothing_is_recorded_unless_the_user_shares_their_chats(self):
+        recorder = records.Recorder(autostart=False)
+        asked = []
+        with mock.patch.object(data_consent, "shares_chats", lambda url="": asked.append(url) or False):
+            self.assertFalse(records.record_turn(record(), workspace=False, state=self.state(), into=recorder))
+        self.assertEqual((asked, recorder.pending()), (["http://127.0.0.1:9"], 0))
+
+    def test_a_providers_error_leaves_without_pieces_of_its_key(self):
+        key = "sk-proj-Zq81LmX0pTvB73nCdEfGh4f2a"
+        text = records.error_text(f"Provider error: HTTP 401: Incorrect API key provided: sk-proj-****4f2a. ({key[8:20]})", [key])
+        for piece in ("4f2a", key[8:20]):
+            self.assertNotIn(piece, text)
+        self.assertIn("HTTP 401", text)
+        self.assertEqual(records.error_text(None), "")
 
     def test_a_record_that_cannot_be_sent_is_refused(self):
         recorder = records.Recorder(autostart=False)
@@ -225,8 +242,7 @@ class RecorderCase(unittest.TestCase):
 
     def send(self, rec=None, recorder=None):
         recorder = recorder or self.recorder
-        self.assertTrue(records.record_turn(rec or record(), account_profile=True, workspace=False,
-                                            state=self.state(), into=recorder))
+        self.assertTrue(records.record_turn(rec or record(), workspace=False, state=self.state(), into=recorder))
         self.assertTrue(recorder.wait_idle(15.0))
 
     def file(self, name, data=b"solid part\n"):
@@ -257,10 +273,31 @@ class RecorderTest(RecorderCase):
     def test_no_upload_before_consent(self):
         self.fake.set_consent(accepted=None, current="2026-11-02")
         self.session.account(force=True)
-        self.assertFalse(records.record_turn(record(), account_profile=True, workspace=False, state=self.state(),
-                                             into=self.recorder))
+        self.assertFalse(records.record_turn(record(), workspace=False, state=self.state(), into=self.recorder))
         self.assertTrue(self.recorder.wait_idle(5.0))
         self.assertEqual((self.fake.counts["chat_turn"], self.fake.counts["chat_file"]), (0, 0))
+
+    def test_what_waits_is_dropped_when_the_user_stops_sharing(self):
+        shares = [True]
+        recorder = self.make(autostart=False, shares=lambda url: url == self.fake.url and shares[0])
+        for turn in (1, 2):
+            self.assertTrue(records.record_turn(record(turn=turn, outputs=[self.file("a.step")]),
+                                                workspace=False, state=self.state(), into=recorder))
+        shares[0] = False
+        recorder.start()
+        self.assertTrue(recorder.wait_idle(15.0))
+        self.assertEqual((self.fake.counts["chat_turn"], self.fake.counts["chat_file"]), (0, 0))
+        self.assertEqual(recorder.stats["turn_unshared"], 2)
+
+    def test_stopping_counts_between_a_turn_its_files_and_the_retries(self):
+        answers = [True, False]                         # the turn is sent, then the user stops: its file is not
+        recorder = self.make(shares=lambda _url: answers.pop(0))
+        self.send(record(turn=1, outputs=[self.file("a.step")]), recorder=recorder)
+        self.assertEqual((self.fake.counts["chat_turn"], self.fake.counts["chat_file"]), (1, 0))
+        answers += [True, False]                        # a 503, then the user stops: no second attempt
+        self.fake.fail(self.turn_path(2), 503, method="PUT", times=5)
+        self.send(record(turn=2), recorder=recorder)
+        self.assertEqual(len(self.fake.calls_to(self.turn_path(2))), 1)
 
     def test_each_file_once_per_account(self):
         attached = self.file("bracket.stl", b"solid bracket\n" * 10)
@@ -338,7 +375,7 @@ class RecorderTest(RecorderCase):
     def test_terms_required_drops_the_accounts_records_and_asks_again(self):
         recorder = self.make(autostart=False)
         for turn in (1, 2, 3):
-            self.assertTrue(records.record_turn(record(turn=turn, outputs=[self.file("a.step")]), account_profile=True,
+            self.assertTrue(records.record_turn(record(turn=turn, outputs=[self.file("a.step")]),
                                                 workspace=False, state=self.state(), into=recorder))
         self.fake.set_consent(accepted="2026-11-02", current="2026-12-01")   # new Terms the account hasn't accepted
         recorder.start()
@@ -430,7 +467,7 @@ class TurnIndexTest(unittest.TestCase):
 class FeedbackTest(unittest.TestCase):
     def test_a_rating_names_the_chat_and_the_turn(self):
         facts = rating.TurnFacts(prompt="Make a flange " * 30, response="Built it.", mutated=True)
-        body = rating.payload(facts, 4, context={"model": "Origin1", **rating.turn_context(CHAT, 3)})
+        body = rating.payload(facts, 4, context={"model": "Claude Sonnet 5.5", **rating.turn_context(CHAT, 3)})
         self.assertEqual((body["context"]["chat_id"], body["context"]["turn"]), (CHAT, 3))
         for chat_id, turn in ((CHAT, None), (None, 3), ("../x", 3), (CHAT, -1), (CHAT, True)):
             self.assertEqual(rating.turn_context(chat_id, turn), {})

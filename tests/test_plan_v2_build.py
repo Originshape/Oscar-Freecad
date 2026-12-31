@@ -22,7 +22,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.plan import _buildcore, _partbuild, builder, schema
+from freecad.Oscar.plan import _buildcore, _partbuild, builder, schema
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures", "plans")
@@ -334,7 +334,7 @@ class V1RegressionTest(_DocTest):
         self.assertEqual(len(doc.Objects), 0)
 
     def test_the_solid_builder_table_is_the_registry(self):
-        from oscar.plan import _featurebuild
+        from freecad.Oscar.plan import _featurebuild
         self.assertEqual(set(_featurebuild.SOLID_BUILDERS),
                          {n for n, o in schema.OPS.items() if o.kind == "solid"})
         for name, spec in schema.OPS.items():
@@ -346,7 +346,7 @@ class RegistryDrivenUnknownOpTest(_DocTest):
     def test_an_op_without_a_translator_is_refused_by_the_builder_not_the_validator(self):
         from unittest import mock
 
-        from oscar.plan import _featurebuild
+        from freecad.Oscar.plan import _featurebuild
         plan = plate_plan("noop", [{"id": "round", "op": "fillet", "size": "round_r", "edges": "vertical"}],
                           round_r=1)
         doc = self.new_doc("NoTranslator")
@@ -362,7 +362,7 @@ class ToolWiringTest(_DocTest):
     """apply_feature_plan / reapply_plan_feature / feature_tree_status as the model sees them."""
 
     def test_the_descriptions_teach_schema_2(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         plan_tool = tools.tool_meta("apply_feature_plan")
         for needle in ("schema_version 1 or 2", "fillet", "chamfer", "thickness", "linear_pattern", "polar_pattern",
                        "mirror", "boss", "profiles", "parts", "assembly", "source{kind", "edges_of_feature:<id>",
@@ -374,7 +374,7 @@ class ToolWiringTest(_DocTest):
         self.assertIn("multi-part", tools.tool_meta("feature_tree_status").description)
 
     def test_the_compact_example_in_the_hint_is_a_valid_plan(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         text = tools._PLAN_SCHEMA_HINT
         example = json.loads(text[text.index('{"schema_version":2'):])
         ok, errors, _w = schema.validate(example)
@@ -385,7 +385,7 @@ class ToolWiringTest(_DocTest):
         self.assertEqual([f["op"] for f in result["features"]], ["sketch", "pad", "fillet"])
 
     def test_a_typo_reaches_the_model_with_the_field_and_the_nearest_spelling(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc = self.new_doc("WireTypo")
         plan = plate_plan("typo", [{"id": "f3", "op": "fillet", "size": "round_r", "edges": "vertcal"}], round_r=2)
         text, _image, is_error = tools.run_tool("apply_feature_plan", {"doc_name": doc.Name, "plan": plan})
@@ -396,7 +396,7 @@ class ToolWiringTest(_DocTest):
         self.assertEqual(len(doc.Objects), 0)                    # nothing was built from a rejected plan
 
     def test_a_build_failure_names_the_feature_and_what_was_completed(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc = self.new_doc("WireFail")
         plan = plate_plan("big", [{"id": "round", "op": "fillet", "size": "round_r", "edges": "vertical"}], round_r=45)
         text, _image, is_error = tools.run_tool("apply_feature_plan", {"doc_name": doc.Name, "plan": plan})
@@ -405,7 +405,7 @@ class ToolWiringTest(_DocTest):
         self.assertIn("Completed features: ['base_sk', 'base_pad']", text)
 
     def test_reapply_plan_feature_takes_a_v2_plan(self):
-        from oscar import tools
+        from freecad.Oscar import tools
         doc, _r = self.build(plate_plan("wf", [hole(x="hole_x"), {"id": "row", "op": "linear_pattern", "of": "hole1",
                                                                    "count": "n_holes", "spacing": "pitch"}],
                                         hole_x=-10, hole_d=4, n_holes=3, pitch=10), "WireFeature")
@@ -416,6 +416,89 @@ class ToolWiringTest(_DocTest):
                                                                         "feature_id": "row"})
         self.assertFalse(is_error, text)
         self.assertEqual(doc.getObject("row").Occurrences, 4)
+
+
+class RevolutionInPartTest(unittest.TestCase):
+    """P1.4: a revolution with an EXPLICIT axis inside a v2 multi-part plan must
+    build (the axis lookup once read top-level plan["features"], which does not
+    exist in a parts plan, and died with a raw KeyError)."""
+
+    def test_revolution_with_explicit_axis_inside_a_part(self):
+        plan = {
+            "schema_version": 2, "id": "p14rev", "part_class": "generic_part",
+            "units": "mm", "target": "freecad",
+            "parameters": {"tube_d": param(10), "ang": param(360)},
+            "parts": [{"id": "ring", "features": [
+                {"id": "sk", "op": "sketch",
+                 "plane": {"normal": [0, 0, 1], "origin": [0, 0, 0],
+                           "x_dir": [1, 0, 0]},
+                 "profile": {"shape": "circle", "diameter": "tube_d",
+                             "center": [12.0, 0.0]}},
+                {"id": "rev", "op": "revolution", "sketch": "sk",
+                 "angle": "ang", "axis": {"direction": [0, 1, 0],
+                                          "point": [0, 0, 0]}},
+            ]}],
+        }
+        doc = App.newDocument("P14Rev")
+        try:
+            report = builder.apply_plan(doc, plan)
+            self.assertTrue(report["success"], report)
+            bodies = [o for o in doc.Objects if o.TypeId == "PartDesign::Body"]
+            self.assertEqual(len(bodies), 1)
+            expected = 2 * math.pi ** 2 * 12.0 * 5.0 ** 2      # torus R=12, r=5
+            self.assertAlmostEqual(bodies[0].Shape.Volume, expected,
+                                   delta=0.02 * expected)
+        finally:
+            App.closeDocument(doc.Name)
+
+
+class GrooveOpTest(unittest.TestCase):
+    """P6.1: `groove` — a subtractive revolution. A gasket ring: a pad of an
+    annulus-free disc? No — a solid cylinder pad, then a groove cutting an
+    annular recess; volume checked against the analytic truth."""
+
+    def test_a_groove_cuts_an_annular_recess(self):
+        plan = {
+            "schema_version": 2, "id": "groove1", "part_class": "generic_part",
+            "units": "mm", "target": "freecad",
+            "parameters": {"cyl_d": param(20), "cyl_h": param(20),
+                           "ang": param(360)},
+            "frame": {"axes": {"z": {"direction": [0, 0, 1], "point": [0, 0, 0]}}},
+            "features": [
+                {"id": "sk", "op": "sketch",
+                 "plane": {"normal": [0, 0, 1], "origin": [0, 0, 0],
+                           "x_dir": [1, 0, 0]},
+                 "profile": {"shape": "circle", "diameter": "cyl_d"}},
+                {"id": "pad", "op": "pad", "sketch": "sk", "length": "cyl_h"},
+                # the groove profile: a 2x2 rectangle sitting on the outer
+                # wall at mid-height, in the plane containing the Z axis
+                {"id": "gsk", "op": "sketch",
+                 "plane": {"normal": [0, 1, 0], "origin": [0, 0, 10.0],
+                           "x_dir": [0, 0, 1]},
+                 "profile": {"shape": "profile", "start": [-1.0, 8.0],
+                             "segments": [
+                                 {"type": "line", "to": [1.0, 8.0]},
+                                 {"type": "line", "to": [1.0, 10.0]},
+                                 {"type": "line", "to": [-1.0, 10.0]},
+                                 {"type": "line", "to": [-1.0, 8.0]}]}},
+                {"id": "groove", "op": "groove", "sketch": "gsk",
+                 "angle": "ang", "axis": {"frame_axis": "z"}},
+            ],
+        }
+        doc = App.newDocument("P6Groove")
+        try:
+            report = builder.apply_plan(doc, plan)
+            self.assertTrue(report["success"], report)
+            bodies = [o for o in doc.Objects if o.TypeId == "PartDesign::Body"]
+            self.assertEqual(len(bodies), 1)
+            grooves = [o for o in doc.Objects if o.TypeId == "PartDesign::Groove"]
+            self.assertEqual(len(grooves), 1)
+            ring = math.pi * (10.0 ** 2 - 8.0 ** 2) * 2.0
+            expected = math.pi * 10.0 ** 2 * 20.0 - ring
+            self.assertAlmostEqual(bodies[0].Shape.Volume, expected,
+                                   delta=0.02 * expected)
+        finally:
+            App.closeDocument(doc.Name)
 
 
 if __name__ == "__main__":

@@ -21,10 +21,10 @@ import Mesh  # noqa: E402
 import Part  # noqa: E402
 import Sketcher  # noqa: E402
 
-from oscar.cad import health, health_eval  # noqa: E402
-from oscar.cad.health_types import (FINDING_CODES, TRANSIENT_SUFFIX, Finding, HealthReport, ObjectDelta,  # noqa: E402
+from freecad.Oscar.cad import health, health_eval  # noqa: E402
+from freecad.Oscar.cad.health_types import (FINDING_CODES, TRANSIENT_SUFFIX, Finding, HealthReport, ObjectDelta,  # noqa: E402
                                     ObjRow, StateSnapshot, delta_between)
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -133,7 +133,7 @@ class FindingAndSnapshotTypesTest(unittest.TestCase):
             self.assertTrue(trigger)
 
     def test_num_is_json_safe(self):
-        from oscar.cad.health_types import _num
+        from freecad.Oscar.cad.health_types import _num
         self.assertIsNone(_num(float("nan")))
         self.assertIsNone(_num(float("inf")))
         self.assertIsNone(_num("x"))
@@ -868,6 +868,39 @@ class ParamTableTest(DocCase):
         self.assertIsNone(row["value"])
 
 
+class ParamTableSheetChoiceTest(DocCase):
+    """M1 F2 (RC2): with more than one parameter sheet in the document the
+    table reports the sheet that actually drives geometry (the one holding
+    the expression bindings) and lists every sheet, so the inconsistency is
+    visible instead of silently picking by name."""
+
+    def test_the_bound_sheet_wins_over_a_name_match(self):
+        self.sheet([("dead_dim", "=5 mm", "mm", "", "")], name="Parameters")
+        self.sheet([("live_dim", "=7 mm", "mm", "", "")], name="Parameters001")
+        box = self.doc.addObject("Part::Box", "B")
+        box.setExpression("Length", "Parameters001.live_dim * 2")
+        self.doc.recompute()
+        table = health_eval.read_param_table(self.doc)
+        self.assertEqual(table["sheet"], "Parameters001")
+        self.assertEqual([r["name"] for r in table["rows"]], ["live_dim"])
+        self.assertEqual(table["sheets"], [{"name": "Parameters001", "rows": 1, "bound": 1},
+                                           {"name": "Parameters", "rows": 1, "bound": 0}])
+
+    def test_without_bindings_the_name_order_pick_stands(self):
+        self.sheet([("a_val", "=1 mm", "mm", "", "")], name="Parameters")
+        self.sheet([("b_val", "=1 mm", "mm", "", "")], name="Parameters001")
+        table = health_eval.read_param_table(self.doc)
+        self.assertEqual(table["sheet"], "Parameters")
+        self.assertEqual([r["name"] for r in table["rows"]], ["a_val"])
+        self.assertEqual(len(table["sheets"]), 2)      # the inconsistency stays visible
+
+    def test_a_single_sheet_table_is_unchanged(self):
+        self.sheet([("only", "=2 mm", "mm", "", "")])
+        table = health_eval.read_param_table(self.doc)
+        self.assertEqual((table["sheet"], [r["name"] for r in table["rows"]]), ("Params", ["only"]))
+        self.assertNotIn("sheets", table)
+
+
 # ---------------------------------------------------------------------------------------------- any-thread wrappers
 
 
@@ -889,7 +922,7 @@ class ViaDispatchTest(DocCase):
         self.assertIsNotNone(health.snapshot_via_dispatch(self.doc.Name.lower()))
 
     def test_unknown_document_gives_none_and_logs_health_error(self):
-        with mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.turnlog.log_event") as log:
             self.assertIsNone(health.snapshot_via_dispatch("NoSuchDoc"))
             self.assertIsNone(health.health_via_dispatch("NoSuchDoc"))
         self.assertEqual({c.args[0] for c in log.call_args_list}, {"health_error"})
@@ -918,7 +951,7 @@ class ViaDispatchTest(DocCase):
 
     def test_stop_from_the_bound_context_abandons_the_call(self):
         self.box("A")
-        with mock.patch("oscar.turnlog.log_event") as log:
+        with mock.patch("freecad.Oscar.turnlog.log_event") as log:
             with use_context(ToolContext(should_stop=lambda: True)):
                 self.assertIsNone(health.snapshot_via_dispatch(None))
                 self.assertIsNone(health.health_via_dispatch(None))
@@ -928,7 +961,7 @@ class ViaDispatchTest(DocCase):
 
     def test_a_dispatcher_that_raises_never_propagates(self):
         with mock.patch.object(health._dispatch, "dispatch", side_effect=RuntimeError("boom")), \
-                mock.patch("oscar.turnlog.log_event") as log:
+                mock.patch("freecad.Oscar.turnlog.log_event") as log:
             self.assertIsNone(health.snapshot_via_dispatch(None))
         self.assertEqual(log.call_args.kwargs["error"], "boom")
 

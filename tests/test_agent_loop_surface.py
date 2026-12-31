@@ -1,8 +1,8 @@
-"""oscar.agent compatibility surface and the plan tools (split out of test_agent_loop to keep each file under 1500 lines).
+"""freecad.Oscar.agent compatibility surface and the plan tools (split out of test_agent_loop to keep each file under 1500 lines).
 
-``LegacyCompatTest`` pins the legacy module-level names of ``oscar.agent``; ``PlanToolsTest`` drives the
+``LegacyCompatTest`` pins the legacy module-level names of ``freecad.Oscar.agent``; ``PlanToolsTest`` drives the
 two plan tools through the real ``tools.run_tool`` and cross-checks the pure ``flow`` tool-category table against the live
-registry (that check needs FreeCAD, ``tools`` imports ``oscar.cad``).
+registry (that check needs FreeCAD, ``tools`` imports ``freecad.Oscar.cad``).
 """
 
 import json
@@ -17,10 +17,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, flow, loopcore, params, tools  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.providers import Message  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad.Oscar import agent, flow, loopcore, params, tools  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 from support.scripted_llm import ScriptedProvider, say  # noqa: E402
 
 
@@ -47,7 +47,7 @@ class LegacyCompatTest(unittest.TestCase):
         history = [Message(role="user", content="hi")]
         worker = agent.AgentWorker(history, provider=ScriptedProvider([]), profile=profile())
         for name in ("history", "provider", "profile", "_stop", "_cutoffs", "_vision_notice_sent", "stop", "pause", "resume",
-                     "_wait_if_paused", "_should_stop", "_run_turn", "_turn_request", "_finish", "_run_tools", "run_turn",
+                     "_wait_if_paused", "_should_stop", "_run_turn", "_turn_request", "_run_tools", "run_turn",
                      "steer", "drain_unsent", "act_now", "ledger"):
             self.assertTrue(hasattr(worker, name), name)
         for sig in ("text_delta", "reasoning_delta", "tool_started", "tool_finished", "turn_finished", "notice", "flow_paused",

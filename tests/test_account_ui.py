@@ -30,10 +30,10 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 try:
     from PySide import QtCore, QtWidgets  # noqa: E402
 
-    from oscar import params, settings_ui  # noqa: E402
-    from oscar.auth import account, discovery, keystore, session  # noqa: E402
-    from oscar.auth.transport import TokenSet  # noqa: E402
-    from oscar.params import Profile  # noqa: E402
+    from freecad.Oscar import params, settings_ui  # noqa: E402
+    from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+    from freecad.Oscar.auth.transport import TokenSet  # noqa: E402
+    from freecad.Oscar.params import Profile  # noqa: E402
     from support.fake_originshape import FakeOriginShape, follow_authorize  # noqa: E402
     _IMPORT_ERROR = None
 except ImportError as e:  # FreeCAD / PySide missing: the whole module skips
@@ -247,12 +247,12 @@ class ModelChoiceTest(_DialogCase):
     def test_the_account_model_is_picked_by_name(self):
         d = self.dialog()
         combo = d.account_model_combo
-        self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+        self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
         self.assertEqual([combo.itemData(i) for i in range(combo.count())], list(params.ACCOUNT_MODEL_CHOICES))
         self.assertEqual(combo.currentData(), "origin1")
         self.assertEqual(d.account_model_hint.text(), "Recommended for most work.")
         combo.setCurrentIndex(combo.findData("origin1-super"))
-        self.assertIn("more credits than Origin1", d.account_model_hint.text())
+        self.assertIn("more credits than Claude Sonnet 5.5", d.account_model_hint.text())
         d._save()
         stored = params.load_profiles()[0]
         self.assertEqual((stored.provider, stored.model, stored.base_url, stored.api_key),
@@ -262,14 +262,14 @@ class ModelChoiceTest(_DialogCase):
         self.sign_in_directly()
         with self.fake.lock:
             self.fake.models = {"default": "origin1", "data": [
-                {"id": "origin1", "display_name": "Origin1", "description": "Fast and capable."},
-                {"id": "origin1-super", "display_name": "Origin1 Super", "description": "The most capable model."},
+                {"id": "origin1", "display_name": "Claude Sonnet 5.5", "description": "Fast and capable."},
+                {"id": "origin1-super", "display_name": "Claude Opus 5.5", "description": "The most capable model."},
                 {"id": "extra-model", "display_name": "Extra Model", "description": "A model the server added."}]}
         account.fetch_models(self.fake.url)
         d = self.dialog()
         combo = d.account_model_combo
         self.assertEqual([combo.itemText(i) for i in range(combo.count())],
-                         ["Origin1", "Origin1 Super", "Extra Model"])
+                         ["Claude Sonnet 5.5", "Claude Opus 5.5", "Extra Model"])
         self.assertEqual(d.account_model_hint.text(), "Fast and capable.")
         combo.setCurrentIndex(combo.findData("extra-model"))
         self.assertEqual(d.account_model_hint.text(), "A model the server added.")
@@ -278,14 +278,14 @@ class ModelChoiceTest(_DialogCase):
         self.assertEqual((stored.model, params.model_display_name(stored)), ("extra-model", "Extra Model"))
 
     def test_a_retired_alias_is_shown_as_its_tier_and_saving_keeps_working(self):
-        for legacy, current, name in (("oscar-default", "origin1-super", "Origin1 Super"),
-                                      ("oscar-fast", "origin1", "Origin1")):
+        for legacy, current, name in (("oscar-default", "origin1-super", "Claude Opus 5.5"),
+                                      ("oscar-fast", "origin1", "Claude Sonnet 5.5")):
             with self.subTest(legacy=legacy):
                 profile = params.account_profile()
                 profile.model = legacy                              # an old settings file: read as its tier
                 d = self.dialog([profile])
                 combo = d.account_model_combo
-                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
                 self.assertEqual((combo.currentText(), combo.currentData()), (name, current))
                 d._save()
                 self.assertEqual(params.load_profiles()[0].model, current)
@@ -306,7 +306,7 @@ class ModelChoiceTest(_DialogCase):
                     str(combo.itemData(i, QtCore.Qt.ToolTipRole)) for i in range(combo.count())]
                 shown += [d.account_model_hint.text()] + [label.text() for label in d.account_details.findChildren(
                     QtWidgets.QLabel)] + [b.text() for b in d.findChildren(QtWidgets.QRadioButton)]
-                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Origin1", "Origin1 Super"])
+                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Claude Sonnet 5.5", "Claude Opus 5.5"])
                 text = " ".join(shown).lower()
                 for word in ("oscar-default", "oscar-fast"):     # a retired alias is shown by its tier's name
                     self.assertNotIn(word, text)
@@ -351,7 +351,7 @@ class ModelChoiceTest(_DialogCase):
         d.use_own_radio.click()
         self.assertEqual(len(d.profiles), 2)
         added = d.profiles[1]
-        self.assertEqual(added.provider, "anthropic")
+        self.assertEqual((added.provider, added.base_url, added.model), ("", "", ""), "the user picks the provider")
         self.assertIs(d._active, added)
         self.assertFalse(d.base_edit.isHidden())
         d.use_account_radio.click()                              # no key was entered: nothing to keep
@@ -361,6 +361,52 @@ class ModelChoiceTest(_DialogCase):
         d.use_account_radio.click()                              # a key was entered: it is kept
         self.assertEqual(len(d.profiles), 2)
         self.assertEqual(d.profiles[1].api_key, "sk-new")
+
+    def new_install(self):
+        params.save_profiles([])
+        dialog = settings_ui.SettingsDialog()
+        dialog._open_url = self.open_url
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog._cancel_all_jobs)
+        return dialog
+
+    def test_a_new_install_has_nothing_chosen_and_saves_nothing_for_you(self):
+        d = self.new_install()
+        self.assertFalse(d.use_account_radio.isChecked() or d.use_own_radio.isChecked())
+        self.assertTrue(d.account_details.isHidden() and d.own_details.isHidden() and d.byok_box.isHidden())
+        d._save()
+        self.assertEqual(params.load_profiles(), [])
+        self.assertIsNone(params.active_profile())
+
+    def test_your_own_provider_is_picked_by_you(self):
+        d = self.new_install()
+        d.use_own_radio.click()
+        self.assertEqual((d.preset_combo.currentIndex(), d.preset_combo.currentText()), (-1, ""))
+        self.assertEqual((d.base_edit.text(), d.model_combo.currentText()), ("", ""))
+        with mock.patch.object(d, "_start_job", side_effect=AssertionError("asked a provider")):
+            d._load_models()
+            d._test()
+        self.assertEqual(d.test_label.text(), "✗ Choose a provider first.")
+        d.key_edit.setText("sk-new")
+        d._save()                                                # a key for no provider: say so, keep it
+        self.assertIn("Choose a provider for the profile", d.save_label.text())
+        self.assertEqual(params.load_profiles(), [])
+        d.preset_combo.setCurrentIndex(d.preset_combo.findText("OpenRouter"))
+        self.assertEqual(d.base_edit.text(), "https://openrouter.ai/api/v1")
+        d.key_edit.setText("sk-new")
+        d._save()
+        (stored,) = params.load_profiles()
+        self.assertEqual((stored.provider, stored.base_url, stored.api_key),
+                         ("openai_compat", "https://openrouter.ai/api/v1", "sk-new"))
+        self.assertEqual(settings_ui._settings_sync.unusable_reason(stored), "", "chosen here: approved")
+
+    def test_a_profile_left_empty_is_not_saved(self):
+        d = self.new_install()
+        d.use_own_radio.click()
+        d._add()
+        self.assertEqual([p.provider for p in d.profiles], ["", ""])
+        d._save()
+        self.assertEqual(params.load_profiles(), [])
 
     def test_choosing_the_account_adds_its_profile_without_a_url_or_key(self):
         d = self.dialog([_own_provider()])
@@ -407,8 +453,8 @@ class ModelChoiceTest(_DialogCase):
     def test_the_key_note_says_where_each_secret_lives(self):
         d = self.dialog()
         note = d.findChild(QtWidgets.QLabel, "oscarKeyStorageNote").text()
-        self.assertIn("settings file on this computer", note)
-        self.assertIn("keychain", note)
+        self.assertIn("Your API keys are kept in the system keychain.", note)
+        self.assertNotIn("settings file", note)
         self.assertNotIn("plain text", note)
 
 

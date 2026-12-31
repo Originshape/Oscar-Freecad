@@ -1,12 +1,12 @@
-"""oscar.agent: the context wiring driven by a scripted provider.
+"""freecad.Oscar.agent: the context wiring driven by a scripted provider.
 
-Covers what ``oscar.agent_ctx`` adds to the loop: the static system prompt of a turn (``prompt.build_system_prompt`` with
+Covers what ``freecad.Oscar.agent_ctx`` adds to the loop: the static system prompt of a turn (``prompt.build_system_prompt`` with
 the turn-start intent's tool names, the lite switch and the playbooks), the per-round tool list (phase / intent /
 lite, visibility that only grows), the derived request view (history never mutated, governor lines only in the newest
 results message, the pinned memory only when rounds were dropped, calibration), the floor rule, the round-0 plan
 line, the model caps (cache-only in the constructor, metadata in ``run()``), the reasoning / forced tool-choice
 guard, the health baseline and the default validator. Fakes are the ones of ``test_agent_loop`` (``FakeTools``,
-``StubProject``, ``LoopCase``); the projects in ``ProjectWiringTest`` are REAL ``oscar.project.Project`` objects.
+``StubProject``, ``LoopCase``); the projects in ``ProjectWiringTest`` are REAL ``freecad.Oscar.project.Project`` objects.
 """
 
 import json
@@ -22,10 +22,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, tools  # noqa: E402
-from oscar.flow import AgentConfig, Ledger  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.providers import Message, ToolResult  # noqa: E402
+from freecad.Oscar import agent, agent_ctx, context, flow, loopcore, models, prompt, task_spec, tools  # noqa: E402
+from freecad.Oscar.flow import AgentConfig, Ledger  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.providers import Message, ToolResult  # noqa: E402
 from support.fakes import fake_validation, temp_project  # noqa: E402
 from support.scripted_llm import Round, call, calls, say  # noqa: E402
 from test_agent_loop import (FakeTools, LoopCase, PI_PROMPT, StubProject, pi_script, pi_tools,  # noqa: E402
@@ -274,7 +274,7 @@ class RequestViewTest(LoopCase):
     def test_rounds_are_dropped_into_the_pinned_memory_when_the_window_is_small(self):
         events = []
         with mock.patch.object(agent_ctx, "log_event", lambda kind, **f: events.append((kind, f))):
-            result = self.long_build(7, caps=ModelCaps(context_window=20000, max_output=2048))
+            result = self.long_build(7, caps=ModelCaps(context_window=16000, max_output=2048))
         self.assertEqual(result.outcome, "answered")
         views = [f for k, f in events if k == "context_view"]
         self.assertEqual(len(views), len(self.provider.requests))
@@ -459,6 +459,56 @@ class PlanLineTest(LoopCase):
         self.assertEqual(agent_ctx.inject_plan_line(content, ""), content)
 
 
+class TaskSpecInMessageTest(LoopCase):
+    """The turn's task specification rides in the first message's workspace block: AFTER the document
+    snapshot and as the specification of THIS request. ``init_wiring`` also runs from the constructor and
+    from ``_refresh_caps``, where no request is known; while those calls attached a specification, the block
+    was created with the EMPTY request's ahead of the snapshot, the snapshot then attached nothing (every turn
+    lost its "Open documents" state) and the turn's own specification was refused as already present
+    (measured 2026-11-29). Documents are real."""
+
+    REQUEST = "make a plate 50 x 30 x 5 mm with four 5 mm holes"
+
+    def open_document(self, name):
+        import FreeCAD as App
+
+        App.newDocument(name)
+        self.addCleanup(lambda: App.closeDocument(name) if name in App.listDocuments() else None)
+
+    def first_user(self):
+        return self.provider.requests[0].messages[0].content
+
+    def spec_of(self, text):
+        block = text[text.index("<cad_task_spec>"):text.index("</cad_task_spec>")]
+        return json.loads(block[len("<cad_task_spec>"):].strip())
+
+    def test_the_constructor_attaches_the_live_state_and_no_specification(self):
+        self.open_document("SpecCtor")
+        self.build(self.REQUEST, [say("Done.")])
+        stored = self.history[0].content
+        self.assertIn("Open documents:", stored)
+        self.assertIn("SpecCtor", stored)
+        self.assertNotIn("<cad_task_spec>", stored)
+
+    def test_snapshot_plan_and_this_turns_specification_share_one_block_in_that_order(self):
+        self.open_document("SpecDoc")
+        self.run_turn(self.REQUEST, [calls(call("create_object")), say("Done.")])
+        text = self.first_user()
+        marks = ("Open documents:", "SpecDoc", "PLAN (intent", "<cad_task_spec>", "</cad_task_spec>",
+                 "</workspace_state>")
+        at = {mark: text.index(mark) for mark in marks}
+        self.assertEqual(sorted(at, key=at.get), list(marks), text)
+        self.assertEqual(text.count("<cad_task_spec>"), 1)
+        self.assertEqual(self.history[0].content, text)               # what the model saw is what is stored
+        spec = self.spec_of(text)
+        self.assertEqual(spec["task"]["original_prompt"], "")         # the request is the message itself, not a field
+        expected = task_spec.for_turn(self.REQUEST)
+        expected["task"]["original_prompt"] = ""                      # everything else is this request's reading
+        self.assertEqual(spec, expected)
+        self.assertNotEqual(spec["dimensions"], task_spec.for_turn("")["dimensions"])
+        self.assertTrue(spec["dimensions"], spec)
+
+
 class CapsWiringTest(LoopCase):
     def test_the_constructor_resolves_caps_without_the_network(self):
         history = [Message(role="user", content="hi")]
@@ -548,7 +598,7 @@ class BaselineTest(LoopCase):
             calls_.append(timeout)
             return snaps
 
-        from oscar.cad import health
+        from freecad.Oscar.cad import health
 
         patcher = mock.patch.object(health, "snapshot_all_via_dispatch", fake)
         patcher.start()
@@ -583,7 +633,7 @@ class BaselineTest(LoopCase):
         self.assertEqual(self.fake.ctxs[1].state["baseline"], {"Doc": [("X", "Y")]})
 
     def test_a_failing_snapshot_leaves_an_empty_baseline_and_the_turn_goes_on(self):
-        from oscar.cad import health
+        from freecad.Oscar.cad import health
 
         with mock.patch.object(health, "snapshot_all_via_dispatch", side_effect=RuntimeError("gui gone")):
             result = self.run_turn("make a plate", [calls(call("create_object")), say("Done.")])
@@ -598,9 +648,9 @@ class BaselineTest(LoopCase):
 
 class DefaultValidatorTest(LoopCase):
     def install(self, run):
-        module = types.ModuleType("oscar.tools_verify")
+        module = types.ModuleType("freecad.Oscar.tools_verify")
         module.run_validation = run
-        patcher = mock.patch.dict(sys.modules, {"oscar.tools_verify": module})   # import_module() consults sys.modules first
+        patcher = mock.patch.dict(sys.modules, {"freecad.Oscar.tools_verify": module})   # import_module() consults sys.modules first
         patcher.start()
         self.addCleanup(patcher.stop)
         return module
@@ -615,7 +665,7 @@ class DefaultValidatorTest(LoopCase):
         self.install(run_validation)
 
         def stamp(name, args):
-            from oscar.toolctx import current_context
+            from freecad.Oscar.toolctx import current_context
 
             current_context().state["last_doc"] = "PlateDoc"
 
@@ -641,7 +691,7 @@ class DefaultValidatorTest(LoopCase):
         self.install(lambda doc, **kw: self.fail("the real validator must not run"))
 
         def stamp(name, args):
-            from oscar.toolctx import current_context
+            from freecad.Oscar.toolctx import current_context
 
             current_context().state["last_doc"] = "PlateDoc"
 
@@ -660,7 +710,7 @@ class DefaultValidatorTest(LoopCase):
         self.assertEqual(result.outcome, "answered")
 
     def test_a_module_without_the_function_means_no_claim(self):
-        module = types.ModuleType("oscar.tools_verify")
+        module = types.ModuleType("freecad.Oscar.tools_verify")
         with mock.patch.object(agent_ctx.importlib, "import_module", lambda name: module):
             self.assertIsNone(agent_ctx.default_validator())
 
@@ -783,7 +833,7 @@ class ProjectWiringTest(LoopCase):
             json.dump({"schema": 1, "params": [{"name": "wall_t", "value": 2.0, "unit": "mm", "source": "assumption"}]}, f)
         script = [calls(call("create_object", obj_name=f"B{i}")) for i in range(7)] + [say("Built the plate.")]
         result = self.run_turn("make a plate", script, tools_=FakeTools(texts={"create_object": BIG}), project=project,
-                               caps=ModelCaps(context_window=20000, max_output=2048), validator=lambda d, c: fake_validation(True))
+                               caps=ModelCaps(context_window=16000, max_output=2048), validator=lambda d, c: fake_validation(True))
         self.assertEqual(result.outcome, "validated")
         self.assertIn("## Build Summary", result.text)
         memory_views = [r.messages[0].content for r in self.provider.requests if "<task_memory>" in (r.messages[0].content or "")]
@@ -847,7 +897,7 @@ class RobustnessTest(LoopCase):
 
 class ModuleSizeTest(unittest.TestCase):
     def test_the_loop_modules_stay_under_1500_lines(self):
-        base = os.path.join(os.path.dirname(__file__), "..", "oscar")
+        base = os.path.join(os.path.dirname(__file__), "..", "freecad", "Oscar")
         for name in ("agent.py", "agent_ctx.py", "agent_legacy.py", "flow.py", "flow_guard.py", "flow_intent.py",
                      "flow_run.py", "loopcore.py", "tools_flow.py"):
             with open(os.path.join(base, name), encoding="utf-8") as f:
@@ -887,5 +937,93 @@ class StructuredPartPlaybookSelectionTest(unittest.TestCase):
         self.assertNotIn("apply_feature_plan", names)  # build_enclosure builds a housing: the playbook follows the tool
 
 
+class ReconstructionPlaybookSelectionTest(unittest.TestCase):
+    """Issue 003: ``playbooks_for`` adds the reconstruction playbook for rebuild-the-reference wording."""
+
+    OFFERED = {"apply_feature_plan", "execute_code", "validate_model", "measure_reference_part",
+               "compare_to_reference", "import_file"}
+
+    def test_selected_for_rebuild_wording_on_work_intents(self):
+        for request in ("reconstruct the attached bracket as a parametric part",
+                        "please replicate this scanned housing",
+                        "reverse-engineer the imported step file into editable cad",
+                        "remodel the stl as a proper solid",
+                        "convert the imported step model into an editable parametric body",
+                        "Convert the imported STEP model into an editable parametric body",   # Issue 003 GUI run: capital first word
+                        "Reconstruct this imported model as an editable parametric part"):
+            for intent in ("generic_part", "bracket", "fixture", "modify"):
+                self.assertIn("reconstruction", agent_ctx.playbooks_for(intent, request, self.OFFERED),
+                              f"{intent}: {request}")
+
+    def test_not_selected_without_the_wording_or_the_tools(self):
+        self.assertNotIn("reconstruction", agent_ctx.playbooks_for("generic_part", "make a plate", self.OFFERED))
+        for intent in ("generic_part", "bracket", "fixture", "modify"):
+            self.assertNotIn("reconstruction",
+                             agent_ctx.playbooks_for(intent, "reconstruct the attached bracket",
+                                                     self.OFFERED - {"compare_to_reference"}), intent)
+            self.assertNotIn("reconstruction",
+                             agent_ctx.playbooks_for(intent, "reconstruct the attached bracket",
+                                                     self.OFFERED - {"measure_reference_part"}), intent)
+
+    def test_not_selected_for_non_work_intents(self):
+        for intent in ("enclosure", "inspect", "question", "other", "fem", "deliver"):
+            self.assertNotIn("reconstruction",
+                             agent_ctx.playbooks_for(intent, "reconstruct the attached part", self.OFFERED), intent)
+
+    def test_it_combines_with_structured_part_after_it(self):
+        books = agent_ctx.playbooks_for("generic_part", "reconstruct the attached flange", self.OFFERED)
+        self.assertEqual(books, ("structured_part", "reconstruction"))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpecGuidanceTest(unittest.TestCase):
+    """The conversational brief: the unit/plausibility/priority guidance rides the specification
+    block itself — conditionally (a fully-stated simple request pays nothing) — while the static
+    CORE prompt stays within its token budget (unchanged)."""
+
+    def test_a_fully_stated_request_carries_no_guidance(self):
+        from freecad.Oscar import agent_ctx
+
+        spec = task_spec.build(
+            "Create a rectangular mounting plate, 100 mm long, 80 mm wide and 10 mm thick, with four 8 mm holes.")
+        self.assertEqual(agent_ctx._spec_guidance(spec), "")
+
+    def test_unqualified_numbers_add_the_units_question_note(self):
+        from freecad.Oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick and 120 long.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("numbers lack units", guidance)
+        self.assertIn("mm, cm, m, inch, ft, or auto-detect", guidance)
+        self.assertIn("never reinterpreted", guidance)
+
+    def test_plausibility_rows_add_the_confirmation_note(self):
+        from freecad.Oscar import agent_ctx
+
+        spec = task_spec.build("Make the plate 1000 inches long.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("plausibility notes are confirmation questions", guidance)
+        self.assertIn("built exactly as stated", guidance)
+
+    def test_several_open_items_add_the_priority_order(self):
+        from freecad.Oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick with a 150 mm hole.")
+        guidance = agent_ctx._spec_guidance(spec)
+        self.assertIn("prioritise questions", guidance)
+        self.assertIn("missing critical dimensions", guidance)
+
+    def test_the_guidance_is_injected_into_the_block_tail(self):
+        from freecad.Oscar import agent_ctx
+
+        spec = task_spec.build("Make a plate 5 thick and 120 long.")
+        text = agent_ctx.inject_task_spec("the request", spec)
+        self.assertIn("authoritative. numbers lack units", text)
+        self.assertIn("</cad_task_spec>", text)
+        plain = agent_ctx.inject_task_spec(
+            "the request", task_spec.build("Create a 100 mm long, 80 mm wide and 10 mm thick plate."))
+        self.assertIn("authoritative.\n", plain)
+        self.assertNotIn("numbers lack units", plain)

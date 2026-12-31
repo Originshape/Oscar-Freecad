@@ -17,7 +17,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar
 
-from oscar.plan import schema  # noqa: E402
+from freecad.Oscar.plan import schema  # noqa: E402
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "tests", "fixtures", "plans")
@@ -89,7 +89,9 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(schema.ALL_FEATURE_OPS, schema.FEATURE_OPS + schema.FEATURE_OPS_V2)
 
     def test_v1_vocabulary_for_the_planner_prompt_is_unchanged(self):
-        self.assertEqual(schema.FEATURE_OPS, ("sketch", "pad", "pocket", "revolution", "hole"))
+        # this branch widens v1: groove, sweep, sweep_cut, loft and loft_cut are version-1 ops here
+        self.assertEqual(schema.FEATURE_OPS, ("sketch", "pad", "pocket", "revolution", "groove", "hole",
+                                              "sweep", "sweep_cut", "loft", "loft_cut"))
         self.assertEqual(schema.SCHEMA_VERSION, 1)
         self.assertEqual(schema.SUPPORTED_VERSIONS, (1, 2))
 
@@ -253,7 +255,7 @@ class VersionGateTest(unittest.TestCase):
         plan["schema_version"] = 1
         text = " | ".join(errors_of(plan))
         self.assertIn("feature round: op 'fillet' needs schema_version 2 (this plan is version 1)", text)
-        self.assertIn("('sketch', 'pad', 'pocket', 'revolution', 'hole')", text)
+        self.assertIn(str(schema.FEATURE_OPS), text)   # the widened v1 vocabulary is what the planner is offered
 
     def test_a_v1_plan_may_not_use_parts_profiles_assembly_or_references(self):
         plan = two_parts()
@@ -300,8 +302,24 @@ class ErrorTextTableTest(unittest.TestCase):
     def test_fillet_edge_rule_typo_lists_the_rules_and_suggests(self):
         joined = self.case({"id": "f3", "op": "fillet", "size": "corner_r", "edges": "vertcal"},
                            "feature f3: fillet.edges 'vertcal' not in ['all_outer', 'vertical', 'top_outer', "
-                           "'bottom_outer', 'edges_of_feature:<id>']; did you mean 'vertical'?")
+                           "'bottom_outer', 'edges_of_feature:<id>', 'edges_of_feature:<id>@<plane>']; "
+                           "did you mean 'vertical'?")
         self.assertNotIn("Edge", joined)
+
+    def test_chamfer_edges_of_a_feature_in_a_plane(self):
+        """``edges_of_feature:<id>@<plane>``: the feature must precede the dressing and the plane
+        must be a preceding feature or one of the base pad's two faces."""
+        ok, errors, _w = schema.validate(plan_v2([
+            self.HOLE, {"id": "c1", "op": "chamfer", "size": "corner_r",
+                        "edges": "edges_of_feature:hole1@frame_far"}]))
+        self.assertTrue(ok, errors)
+        for rule, text in (("edges_of_feature:hole1@no_such_sketch", "names plane 'no_such_sketch'"),
+                           ("edges_of_feature:nosuch@frame_far", "names feature 'nosuch'"),
+                           ("edges_of_feature:hole1@", "is not 'edges_of_feature:<id>'")):
+            ok, errors, _w = schema.validate(plan_v2([
+                self.HOLE, {"id": "c1", "op": "chamfer", "size": "corner_r", "edges": rule}]))
+            self.assertFalse(ok, rule)
+            self.assertIn(text, " | ".join(errors), rule)
 
     def test_chamfer_edges_of_an_unknown_feature(self):
         self.case({"id": "c1", "op": "chamfer", "size": "corner_r", "edges": "edges_of_feature:hole2"},
@@ -347,7 +365,7 @@ class ErrorTextTableTest(unittest.TestCase):
         self.case({"id": "p1", "op": "linear_pattern", "of": "hole1", "count": "hole_count", "spacing": "hole_pitch",
                    "direction": "xx"}, "linear_pattern.direction 'xx' not in ['x', 'y', 'z', '-x', '-y', '-z']")
         self.case({"id": "p1", "op": "polar_pattern", "of": "hole1", "count": "hole_count", "angle": "sweep",
-                   "axis": "w"}, "polar_pattern.axis 'w' not in ['x', 'y', 'z']")
+                   "axis": "w"}, "polar_pattern.axis 'w' not in ['x', 'y', 'z', 'sketch_normal']")   # sketch_normal: the original's normal
         self.case({"id": "p1", "op": "mirror", "of": "hole1", "plane": "yx"},
                   "mirror.plane 'yx' not in ['xy', 'xz', 'yz']")
 

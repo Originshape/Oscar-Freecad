@@ -13,8 +13,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import bridge  # noqa: E402
-from oscar.cad import server  # noqa: E402
+from freecad.Oscar import bridge  # noqa: E402
+from freecad.Oscar.cad import server  # noqa: E402
+from support import bridge_client  # noqa: E402
 
 
 def with_port(value):
@@ -62,12 +63,10 @@ class ServesOnTheConfiguredPortTest(unittest.TestCase):
                 def ping(self):
                     return True
 
-            message = server.start(Engine(), bridge.configured_port())
+            message = bridge_client.start(Engine(), bridge.configured_port())
             self.assertIn(f"127.0.0.1:{free}", message)
             self.assertEqual(server.port(), free)
-            import xmlrpc.client
-
-            self.assertTrue(xmlrpc.client.ServerProxy(f"http://127.0.0.1:{free}").ping())
+            self.assertTrue(bridge_client.proxy(f"http://127.0.0.1:{free}").ping())
 
 
 if __name__ == "__main__":

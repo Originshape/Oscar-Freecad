@@ -34,8 +34,8 @@ if "FreeCADGui" not in sys.modules:
 
 from PySide import QtCore  # noqa: E402
 
-from oscar import agent, attachments, params  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import agent, attachments, params  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 
 
 class _Scripted:

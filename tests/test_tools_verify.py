@@ -1,4 +1,4 @@
-"""The verification tools (``oscar.tools_verify``): ``validate_model``, ``check_fit``,
+"""The verification tools (``freecad.Oscar.tools_verify``): ``validate_model``, ``check_fit``,
 ``run_validation`` and the ``feature_tree_status`` delegation, on REAL FreeCAD documents under ``freecadcmd`` (the
 dispatcher runs inline there).
 
@@ -23,12 +23,12 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 import verify_support as S  # noqa: E402
 
-import oscar  # noqa: E402
-from oscar import tools, tools_verify as TV  # noqa: E402
-from oscar.cad import dispatch, health, health_eval  # noqa: E402
-from oscar.cad.health_types import Finding, HealthReport  # noqa: E402
-from oscar.flow import Ledger  # noqa: E402
-from oscar.toolctx import ToolContext, use_context  # noqa: E402
+from freecad import Oscar as oscar  # noqa: E402
+from freecad.Oscar import tools, tools_verify as TV  # noqa: E402
+from freecad.Oscar.cad import dispatch, health, health_eval  # noqa: E402
+from freecad.Oscar.cad.health_types import Finding, HealthReport  # noqa: E402
+from freecad.Oscar.flow import Ledger  # noqa: E402
+from freecad.Oscar.toolctx import ToolContext, use_context  # noqa: E402
 
 
 class VerifyCase(unittest.TestCase):
@@ -406,6 +406,36 @@ class DeepEditabilityTest(VerifyCase):
 # ---------------------------------------------------------------------------------------------- check_fit
 
 
+class ValidationRecordTest(VerifyCase):
+    """F-3: the verdict record the agent's turn-outcome counter reads — ``run_tool`` moves the stash the
+    handler leaves in ``ctx.state["extra"]`` into ``ctx.outcome.extra["validation"]`` (the real wiring the
+    agent-loop suite pins on the fake pipeline)."""
+
+    def test_validate_model_leaves_the_record_in_the_outcome_extra(self):
+        doc = self.enclosure()
+        ctx = ToolContext()
+        text, _image, is_error = self.run_tool("validate_model", ctx=ctx, doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        record = ctx.outcome.extra.get("validation")
+        self.assertIsInstance(record, dict)
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["doc"], doc.Name)
+        self.assertIn("RESULT: VALID", record["text"])
+        self.assertNotIn("health", record)          # trimmed: no whole-document blob rides the outcome
+
+    def test_check_fit_leaves_the_record_in_the_outcome_extra(self):
+        doc = self.enclosure()
+        ctx = ToolContext()
+        text, _image, is_error = self.run_tool("check_fit", ctx=ctx, doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        record = ctx.outcome.extra.get("validation")
+        self.assertIsInstance(record, dict)
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["doc"], doc.Name)
+        self.assertTrue(record["fit_ran"])
+        self.assertEqual(record["fail_rows"], [])
+
+
 class CheckFitTest(VerifyCase):
     def test_a_correct_enclosure_prints_one_line_per_row_and_the_count_line(self):
         doc = self.enclosure()
@@ -524,7 +554,7 @@ class CheckFitTest(VerifyCase):
         project = S.FakeProject(spec={"board": "rpi4b", "lid": {"style": "snap_fit"}})
         fake = [{"id": "containment.ports", "kind": "containment", "a": "Shell", "b": "usb_c", "metric": "margin_mm",
                  "value": 0.4, "limit": ">= 0", "status": "PASS", "detail": ""}]
-        from oscar.kit import checks as kit_checks
+        from freecad.Oscar.kit import checks as kit_checks
 
         with mock.patch.object(kit_checks, "fit_rows", return_value=fake):
             text, _, is_error = self.run_tool("check_fit", ToolContext(project=project), doc_name=doc.Name)
@@ -563,7 +593,7 @@ class RunValidationTest(VerifyCase):
         fake_fields = {f.name for f in dataclasses.fields(FakeValidation)}
         mine = {f.name for f in dataclasses.fields(TV.ValidationResult)}
         self.assertLessEqual(fake_fields, mine)
-        self.assertEqual(mine - fake_fields, {"editability"})
+        self.assertEqual(mine - fake_fields, {"editability", "reopen"})
 
     def test_a_sound_document_validates(self):
         doc = self.new_doc()
@@ -574,8 +604,11 @@ class RunValidationTest(VerifyCase):
         self.assertEqual(result.doc, doc.Name)
         self.assertEqual((result.gate_errors, result.fail_rows, result.fit_rows, result.fit_ran), ([], [], [], False))
         self.assertEqual(result.ran, ["health"])
+        # step_collision left the not_validated ledger on the 003 lineage (its catalog entry
+        # remains, but run_validation no longer lists it for this model kind)
         self.assertEqual(result.not_validated, ["fit.interference", "fit.clearance", "fit.ports", "fit.retention",
-                                                "dfm", "editability", "rebuild", "step_collision", "physical"])
+                                                "dfm", "editability", "reference.deviation", "recon.deviation", "rebuild",
+                                                "physical"])
         self.assertTrue(result.health["valid"])
         self.assertEqual(result.health["doc"], doc.Name)
         self.assertTrue(result.text.startswith("[health] doc "))
@@ -661,7 +694,7 @@ class RunValidationTest(VerifyCase):
         self.assertIn("FAIL interference.shell_lid", result.text)
 
     def test_the_spec_adds_dfm_rows_and_the_kit_seam_rows(self):
-        from oscar.kit import spec as kit_spec
+        from freecad.Oscar.kit import spec as kit_spec
 
         doc = self.enclosure()
         project = S.FakeProject(spec=kit_spec.default_spec().to_dict())
@@ -745,8 +778,9 @@ class PartialRecordTest(VerifyCase):
                  ("alignment", "hooks.engagement"): "fit.retention",
                  ("alignment", "alignment.standoffs"): "fit.ports",
                  ("containment", "containment.ports"): "fit.ports",
+                 ("recon_deviation", "scan_to_model.max"): "recon.deviation",
                  ("coverage", "reference.status"): ""}
-        from oscar import project_validation
+        from freecad.Oscar import project_validation
 
         for (kind, rid), entry in cases.items():
             row = {"kind": kind, "id": rid}
@@ -754,7 +788,7 @@ class PartialRecordTest(VerifyCase):
             self.assertEqual(project_validation.group_of(row) or "", entry, rid)
 
     def test_the_catalog_is_the_projects(self):
-        from oscar import project_validation
+        from freecad.Oscar import project_validation
 
         self.assertEqual(TV._catalog(), project_validation.CATALOG)
 
@@ -925,5 +959,339 @@ class RegistryFactsTest(unittest.TestCase):
         project.on_tool_result.assert_not_called()
 
 
+class LeftoverCutterGateTest(VerifyCase):
+    """Issue 003 Area 5: THIS TURN'S visible, unconsumed helper cutters beside a distinct final solid
+    are a gate error. False positives are pinned: the user's own primitives, consumed construction
+    objects, hidden cutters and primitive-only models are never leftovers."""
+
+    def final_solid(self, doc, name="FinalSolid"):
+        import Part
+
+        obj = doc.addObject("Part::Feature", name)
+        obj.Shape = Part.makeBox(30.0, 20.0, 10.0)
+        obj.Visibility = True
+        doc.recompute()
+        return obj
+
+    def cutter(self, doc, name="LooseCutter", visible=True):
+        obj = doc.addObject("Part::Cylinder", name)
+        obj.Radius, obj.Height = 3.0, 12.0
+        obj.Visibility = visible
+        doc.recompute()
+        return obj
+
+    def touched_ctx(self, doc, *names):
+        return ToolContext(state={"touched": {doc.Name: set(names)}})
+
+    def test_a_visible_unconsumed_cutter_beside_a_final_solid_fails_validation(self):
+        doc = self.new_doc("Cutter1")
+        base = self.final_solid(doc, "Deliverable")
+        used = self.cutter(doc, "UsedCutter")
+        cut = doc.addObject("Part::Cut", "AppliedCut")      # boolean intent: one cutter was used ...
+        cut.Base, cut.Tool = base, used
+        base.Visibility = False
+        doc.recompute()
+        self.cutter(doc)                                     # ... and this one was left behind
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Deliverable", "UsedCutter", "AppliedCut", "LooseCutter"),
+            doc_name=doc.Name)
+        self.assertTrue(is_error, text)
+        error_line = next(line for line in text.splitlines() if line.startswith("ERROR LEFTOVER_CUTTERS"))
+        self.assertIn("LooseCutter", error_line)
+        self.assertNotIn("UsedCutter", error_line)
+
+    def test_the_users_own_primitive_from_before_the_turn_is_never_a_leftover(self):
+        doc = self.new_doc("Cutter2")
+        self.final_solid(doc)
+        self.cutter(doc, "UserBox")            # same shape, but NOT created this turn
+        text, _img, is_error = self.run_tool("validate_model", doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+
+    def test_a_cutter_consumed_by_a_boolean_is_construction_not_a_leftover(self):
+        doc = self.new_doc("Cutter3")
+        base = self.final_solid(doc, "Deliverable")
+        tool = self.cutter(doc, "ConsumedCutter")
+        cut = doc.addObject("Part::Cut", "FinalCut")
+        cut.Base, cut.Tool = base, tool
+        base.Visibility = False
+        doc.recompute()
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Deliverable", "ConsumedCutter", "FinalCut"),
+            doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+
+    def test_a_primitive_only_model_is_the_deliverable_not_a_leftover(self):
+        doc = self.new_doc("Cutter4")
+        one = self.cutter(doc, "TheModel")
+        two = self.cutter(doc, "AlsoTheModel")
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, one.Name, two.Name), doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+
+    def test_a_hidden_cutter_is_tolerated(self):
+        doc = self.new_doc("Cutter5")
+        self.final_solid(doc)
+        self.cutter(doc, visible=False)
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.touched_ctx(doc, "FinalSolid", "LooseCutter"),
+                                             doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+
+    def test_a_sibling_primitive_apart_from_the_final_solid_is_a_deliverable(self):
+        import Part
+
+        doc = self.new_doc("Cutter6")
+        self.final_solid(doc)
+        sibling = doc.addObject("Part::Cylinder", "SiblingPart")
+        sibling.Radius, sibling.Height = 5.0, 15.0
+        sibling.Placement.Base = App.Vector(200.0, 0.0, 0.0)      # sits apart, does not overlap
+        sibling.Visibility = True
+        doc.recompute()
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.touched_ctx(doc, "FinalSolid", "SiblingPart"),
+                                             doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+
+
+class ParamsUnboundGateTest(VerifyCase):
+    """M1 F4 (RC5): a deliverable parameter sheet whose parameters bind NOTHING is decoration, not
+    a parametric model — validation fails when the document holds non-reference geometry but zero
+    expression bindings. Bound sheets, sheet-only and geometry-only documents never trip it."""
+
+    def sheet(self, doc, rows=(("plate_len", 60.0), ("plate_wid", 40.0)), name="Parameters"):
+        obj = doc.addObject("Spreadsheet::Sheet", name)
+        for i, (alias, value) in enumerate(rows, start=1):
+            obj.set(f"A{i}", alias)
+            obj.set(f"B{i}", repr(float(value)))
+            obj.setAlias(f"B{i}", alias)
+        doc.recompute()
+        return obj
+
+    def solid(self, doc, name="Deliverable"):
+        import Part
+
+        obj = doc.addObject("Part::Feature", name)
+        obj.Shape = Part.makeBox(30.0, 20.0, 10.0)
+        obj.Visibility = True
+        doc.recompute()
+        return obj
+
+    def touched_ctx(self, doc, *names, request="Reconstruct the imported scan as an editable parametric model"):
+        return ToolContext(state={"touched": {doc.Name: set(names)}, "request": request},
+                           request=request)
+
+    def test_an_unbound_sheet_beside_geometry_fails_validation(self):
+        doc = self.new_doc("Unbound1")
+        self.sheet(doc)
+        self.solid(doc)
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.touched_ctx(doc, "Parameters", "Deliverable"),
+                                             doc_name=doc.Name)
+        self.assertTrue(is_error, text)
+        error_line = next(line for line in text.splitlines() if line.startswith("ERROR PARAMS_UNBOUND"))
+        self.assertIn("Parameters", error_line)
+        self.assertIn("2 parameter", error_line)
+
+    def test_a_bound_sheet_does_not_trip_the_gate(self):
+        doc = self.new_doc("Unbound2")
+        self.sheet(doc)
+        box = doc.addObject("Part::Box", "Bound")
+        box.setExpression("Length", "Parameters.plate_len")
+        box.setExpression("Width", "Parameters.plate_wid")
+        doc.recompute()
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.touched_ctx(doc, "Parameters", "Bound"),
+                                             doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("PARAMS_UNBOUND", text)
+
+    def test_a_partially_bound_sheet_reports_the_unbound_dimension(self):
+        doc = self.new_doc("UnboundPartial")
+        self.sheet(doc, rows=(("plate_len", 60.0), ("plate_wid", 40.0)))
+        box = doc.addObject("Part::Box", "Bound")
+        box.setExpression("Length", "Parameters.plate_len")
+        doc.recompute()
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Parameters", "Bound"), doc_name=doc.Name)
+        self.assertTrue(is_error, text)
+        error_line = next(line for line in text.splitlines() if line.startswith("ERROR PARAMS_UNBOUND"))
+        self.assertIn("plate_wid", error_line)
+
+    def test_a_sheet_without_geometry_or_geometry_without_a_sheet_is_fine(self):
+        doc = self.new_doc("Unbound3")
+        self.sheet(doc)
+        text, _img, is_error = self.run_tool("validate_model", doc_name=doc.Name)
+        self.assertFalse(is_error, text)                       # reference-only / sheet-only doc
+        doc2 = self.new_doc("Unbound4")
+        self.solid(doc2)
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc2, "Deliverable"), doc_name=doc2.Name)
+        self.assertFalse(is_error, text)                       # no sheet at all
+
+    def test_ordinary_build_does_not_require_every_reference_sheet_row_to_drive_geometry(self):
+        doc = self.new_doc("UnboundOrdinary")
+        self.sheet(doc)
+        self.solid(doc)
+        request = "Build a box for reference and keep the dimensions in a note"
+        text, _img, is_error = self.run_tool(
+            "validate_model", ctx=self.touched_ctx(doc, "Parameters", "Deliverable", request=request),
+            doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("PARAMS_UNBOUND", text)
+
+
+class NonParametricDeliverableGateTest(VerifyCase):
+    """M1 F5 (RC4, the 16:54 session): a RECONSTRUCTION turn whose touched deliverable is loose
+    solids and booleans — no native sketches or PartDesign features, nothing bound — cannot
+    validate as a parametric reconstruction. Ordinary boolean workflows (no reconstruction
+    wording) and feature-built deliverables never trip it."""
+
+    RECON = "Convert the imported STEP model into an editable parametric body"
+
+    def loose_build(self, doc):
+        base = doc.addObject("Part::Feature", "BaseSolid")
+        base.Shape = Part.makeBox(60.0, 40.0, 5.0)
+        cutter = doc.addObject("Part::Cylinder", "BigHoleCutter")
+        cutter.Radius, cutter.Height = 5.0, 20.0
+        cut = doc.addObject("Part::Cut", "Cut1")
+        cut.Base, cut.Tool = base, cutter
+        base.Visibility = False
+        doc.recompute()
+        return ["BaseSolid", "BigHoleCutter", "Cut1"]
+
+    def ctx_for(self, doc, names, request):
+        from types import SimpleNamespace
+
+        return ToolContext(ledger=SimpleNamespace(request=request),
+                           state={"touched": {doc.Name: set(names)}})
+
+    def test_loose_solids_cannot_validate_as_a_reconstruction(self):
+        doc = self.new_doc("Loose1")
+        names = self.loose_build(doc)
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.ctx_for(doc, names, self.RECON),
+                                             doc_name=doc.Name)
+        self.assertTrue(is_error, text)
+        error_line = next(line for line in text.splitlines()
+                          if line.startswith("ERROR NON_PARAMETRIC_DELIVERABLE"))
+        self.assertIn("Cut1", error_line)
+
+    def test_the_same_build_without_reconstruction_wording_stays_a_legit_boolean_workflow(self):
+        doc = self.new_doc("Loose2")
+        names = self.loose_build(doc)
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.ctx_for(doc, names, "Make an L-bracket 60 mm tall"),
+                                             doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("NON_PARAMETRIC_DELIVERABLE", text)
+
+    def test_a_feature_built_deliverable_does_not_trip_it(self):
+        doc = self.new_doc("Loose3")
+        S.build_parametric(doc)
+        names = [o.Name for o in doc.Objects
+                 if o.TypeId.startswith("PartDesign::") or o.TypeId == "Spreadsheet::Sheet"]
+        text, _img, is_error = self.run_tool("validate_model",
+                                             ctx=self.ctx_for(doc, names, self.RECON),
+                                             doc_name=doc.Name)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("NON_PARAMETRIC_DELIVERABLE", text)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReopenProbeTest(unittest.TestCase):
+    """D-2 / W2 (2026-12-05): the save/reopen evidence row is DEFAULT-ON — a real round trip;
+    the explicit opt-out (OSCAR_VALIDATE_REOPEN=0) reports `skipped`, never a pass."""
+
+    def setUp(self):
+        import FreeCAD as App
+
+        self.doc = App.newDocument("ReopenT")
+        self.addCleanup(App.closeDocument, self.doc.Name)
+
+    def test_the_opt_out_reports_skipped_and_never_gates(self):
+        import verify_support as S
+
+        S.build_parametric(self.doc)
+        self.doc.recompute()
+        with mock.patch.dict(os.environ, {"OSCAR_VALIDATE_REOPEN": "0"}):
+            result = TV.run_validation(self.doc.Name, deep=True)
+        self.assertFalse(result.reopen.get("checked"))
+        self.assertTrue(result.reopen.get("skipped"))
+        self.assertIn("opt-out", result.reopen["note"])
+        self.assertIn("REOPEN:", result.text)
+        self.assertNotIn("REOPEN", " ".join(result.gate_errors))
+
+    def test_default_on_verifies_a_parametric_document_round_trip(self):
+        import verify_support as S
+
+        S.build_parametric(self.doc)
+        self.doc.recompute()
+        result = TV.run_validation(self.doc.Name, deep=True)
+        self.assertTrue(result.reopen.get("checked"), result.reopen)
+        self.assertTrue(result.reopen.get("ok"), result.reopen)
+        self.assertIn("REOPEN: ok", result.text)
+
+
+# ---------------------------------------------------------------------------------------------- P0-e honesty
+# A verification probe that could not run is never a vacuous pass: the four probe-gated
+# validations used to return [] when their scan failed (documented "Silent when the scan cannot
+# run"), and the DFM advice rows vanished on a kit failure. Each must now be an explicit,
+# model-visible error/line (brief 2026-12-04, work package P0-e).
+
+
+class ProbeFailureHonestyTest(VerifyCase):
+    def _ctx(self):
+        return ToolContext(conversation_id="probe-chat", turn_id="probe-turn")
+
+    def test_parametric_probe_failure_is_a_gate_error_not_a_pass(self):
+        with mock.patch.object(TV, "_parametric_state", return_value=None):
+            errors = TV._parametric_gate_errors(self._ctx(), "Doc", set())
+        self.assertEqual([e["code"] for e in errors], ["PARAMETRIC_UNCHECKED"], errors)
+        self.assertIn("could not be checked", errors[0]["message"])
+        self.assertIn("validate_model again", errors[0]["message"])
+
+    def test_params_unbound_probe_failure_is_a_gate_error_not_a_pass(self):
+        ctx = ToolContext(state={"touched": {"Doc": {"Parameters"}}},
+                          request="Reconstruct the imported scan as an editable parametric model")
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._params_unbound_gate_errors(ctx, "Doc")
+        self.assertEqual([e["code"] for e in errors], ["PARAMS_UNCHECKED"], errors)
+        self.assertIn("GUI thread busy", errors[0]["message"])
+
+    def test_non_parametric_probe_failure_is_a_gate_error_not_a_pass(self):
+        import types
+
+        ctx = ToolContext(state={"touched": {"Doc": {"Body"}}},
+                          ledger=types.SimpleNamespace(request="reconstruct the scanned bracket"))
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._non_parametric_gate_errors(ctx, "Doc")
+        self.assertEqual([e["code"] for e in errors], ["NON_PARAMETRIC_UNCHECKED"], errors)
+
+    def test_cutter_probe_failure_is_a_gate_error_not_a_pass(self):
+        with mock.patch.object(TV, "_gui", return_value=(None, "simulated: GUI thread busy")):
+            errors = TV._cutter_gate_errors(self._ctx(), "Doc")
+        self.assertEqual([e["code"] for e in errors], ["CUTTERS_UNCHECKED"], errors)
+
+    def test_a_failed_dfm_scan_returns_its_reason_not_silence(self):
+        from freecad.Oscar.kit import checks as kit_checks
+
+        with mock.patch.object(kit_checks, "dfm_rows", side_effect=RuntimeError("kit scan broke")):
+            rows, error = TV._dfm({"board": "rpi4b"})
+        self.assertEqual(rows, [])
+        self.assertIn("kit scan broke", error)
+
+    def test_a_failed_dfm_scan_is_stated_in_the_validation_text(self):
+        from freecad.Oscar.kit import checks as kit_checks, spec as kit_spec
+
+        doc = self.enclosure()
+        project = S.FakeProject(spec=kit_spec.default_spec().to_dict())
+        ctx = ToolContext(project=project, intent="enclosure")
+        with mock.patch.object(kit_checks, "dfm_rows", side_effect=RuntimeError("kit scan broke")):
+            result = TV.run_validation(doc.Name, ctx=ctx)
+        self.assertIn("DFM checks did not run: ", result.text)
+        self.assertIn("kit scan broke", result.text)
+        self.assertNotIn("dfm", result.ran)
+        self.assertIn("dfm", result.not_validated)

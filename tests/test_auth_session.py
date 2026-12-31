@@ -1,4 +1,4 @@
-"""oscar.auth.session (and account.fetch_me / fetch_models): the session of one API URL against the fake OriginShape API.
+"""freecad.Oscar.auth.session (and account.fetch_me / fetch_models): the session of one API URL against the fake OriginShape API.
 
 Covered: 10 threads -> exactly one refresh; proactive renewal 60 s before expiry; the rotated refresh token is
 persisted (a restart can still refresh, with no reuse detected); invalid_grant -> signed out, store cleared,
@@ -23,9 +23,9 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.auth import account, discovery, keystore, session  # noqa: E402
-from oscar.auth.keystore import KeystoreError, StoredCredential  # noqa: E402
-from oscar.auth.transport import AuthError, AuthUnavailable, SignedOut, TokenSet  # noqa: E402
+from freecad.Oscar.auth import account, discovery, keystore, session  # noqa: E402
+from freecad.Oscar.auth.keystore import KeystoreError, StoredCredential  # noqa: E402
+from freecad.Oscar.auth.transport import AuthError, AuthUnavailable, SignedOut, TokenSet  # noqa: E402
 from support.fake_originshape import FakeOriginShape, envelope  # noqa: E402
 
 
@@ -568,15 +568,15 @@ class AccountTest(SessionCase):
         with mock.patch.dict(os.environ, {"OSCAR_API_URL": self.fake.url}):
             self.assertEqual(account.fetch_me().email, "ada@example.com")
             self.assertIsNone(account.cached_models())
-            self.fake.models["data"][0]["display_name"] = "Origin1 (quick)"
+            self.fake.models["data"][0]["display_name"] = "Claude Sonnet 5.5 (quick)"
             catalog = account.fetch_models()
             self.assertEqual(catalog.default, "origin1")
             self.assertIs(account.cached_models(), catalog)
-            self.assertEqual(account.cached_model("origin1").display_name, "Origin1 (quick)")
+            self.assertEqual(account.cached_model("origin1").display_name, "Claude Sonnet 5.5 (quick)")
             # the retired spellings are never listed: they read as their tier's entry
-            self.assertEqual(account.cached_model("oscar-fast").display_name, "Origin1 (quick)")
-            self.assertEqual(account.cached_model("oscar-default").display_name, "Origin1 Super")
-        self.assertEqual(account.cached_model("oscar-fast", self.fake.url).display_name, "Origin1 (quick)")
+            self.assertEqual(account.cached_model("oscar-fast").display_name, "Claude Sonnet 5.5 (quick)")
+            self.assertEqual(account.cached_model("oscar-default").display_name, "Claude Opus 5.5")
+        self.assertEqual(account.cached_model("oscar-fast", self.fake.url).display_name, "Claude Sonnet 5.5 (quick)")
         self.assertIsNone(account.cached_model("oscar-fast", "https://app.originshape.design"),
                           "another server's catalog is not used")
         self.fake.fail("/v1/models", 503)

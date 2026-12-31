@@ -1,4 +1,4 @@
-"""oscar.loopcore: the shared agent-loop helpers (pure Python, runs without FreeCAD)."""
+"""freecad.Oscar.loopcore: the shared agent-loop helpers (pure Python, runs without FreeCAD)."""
 
 import os
 import sys
@@ -10,8 +10,8 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import loopcore, stopreason  # noqa: E402
-from oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
+from freecad.Oscar import loopcore, stopreason  # noqa: E402
+from freecad.Oscar.providers import Message, ToolCall, ToolResult  # noqa: E402
 
 
 class StopReasonReexportTest(unittest.TestCase):

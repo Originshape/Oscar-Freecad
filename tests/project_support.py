@@ -1,7 +1,7 @@
 """Shared helpers of the Project test modules (test_project*.py). Contains no test case on purpose.
 
 * ``make_project`` / ``record`` build a Project in a temp folder and feed it tool results (no panel, no real snapshots).
-* ``FakeGui`` replaces ``oscar.project_gui.load_dispatch`` with a dispatcher that runs tasks on its OWN thread, like
+* ``FakeGui`` replaces ``freecad.Oscar.project_gui.load_dispatch`` with a dispatcher that runs tasks on its OWN thread, like
   the real GUI thread, so the lock-discipline tests can observe what the GUI thread can do while a hook is waiting.
 * ``FakeDoc`` imitates the one FreeCAD behaviour the save code depends on (``saveCopy`` appends ``.FCStd``).
 """
@@ -22,8 +22,8 @@ isolation.isolate_process()
 
 from support.fakes import tiny_png_snapshot  # noqa: E402,F401  (re-export for the test modules)
 
-from oscar import project_gui as gui  # noqa: E402
-from oscar.project import Project  # noqa: E402
+from freecad.Oscar import project_gui as gui  # noqa: E402
+from freecad.Oscar.project import Project  # noqa: E402
 
 CHAT_ID = "20261001-000000-abc123"
 TURN = "T20261001-000001-0001"

@@ -34,8 +34,8 @@ if "FreeCADGui" not in sys.modules:
 
 import FreeCAD as App  # noqa: E402
 
-from oscar.cad import dispatch, engine as engine_module, get_engine  # noqa: E402
-from oscar.cad.properties import apply_properties  # noqa: E402
+from freecad.Oscar.cad import dispatch, engine as engine_module, get_engine  # noqa: E402
+from freecad.Oscar.cad.properties import apply_properties  # noqa: E402
 
 
 def _new_doc(name: str, undo: bool = True):
@@ -206,8 +206,8 @@ class DispatchTimeoutTest(_Drained):
         self._gui_less(emit)
         with mock.patch.object(dispatch, "_RUNNING_GRACE", 0.05):
             result, failed = dispatch.dispatch(
-                lambda: time.sleep(0.45), timeout=0.2, op="probe"
-            )
+                lambda: time.sleep(1.2), timeout=0.2, op="probe"   # wide margin: the task cannot
+            )                                                    # finish inside timeout+grace even under load
         for thread in threads:
             thread.join(5)
         self.assertTrue(failed)
@@ -221,7 +221,7 @@ class DispatchReentrancyTest(_DocTestCase):
 
     def setUp(self):
         super().setUp()
-        from oscar.cad import scripting
+        from freecad.Oscar.cad import scripting
 
         self.scripting = scripting
         self._empty()

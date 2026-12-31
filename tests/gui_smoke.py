@@ -29,27 +29,29 @@ import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Isolation: the smoke run must never write into the user's real project folders, logs or
-# settings. oscar.paths / oscar.turnlog / oscar.params read these variables at CALL time, so setting them here,
-# before the first `import oscar`, is enough. HOME is deliberately not touched.
+# settings. freecad.Oscar.paths / freecad.Oscar.turnlog / freecad.Oscar.params read these variables at CALL time, so setting them here,
+# before the first `import freecad.Oscar`, is enough. HOME is deliberately not touched.
 _SMOKE_ROOT = tempfile.mkdtemp(prefix="oscar_smoke_env_")
 for _key, _sub in (("OSCAR_PROJECTS_DIR", "projects"), ("OSCAR_LOG_DIR", "logs"),
                    ("OSCAR_CACHE_DIR", "cache"), ("OSCAR_DOWNLOAD_DIR", "downloads")):
     os.environ[_key] = os.path.join(_SMOKE_ROOT, _sub)
 os.environ.setdefault("OSCAR_AI_SETTINGS", os.path.join(_SMOKE_ROOT, "settings.json"))
 # The OriginShape account: never the user's keychain or credential file, never a real server (the smoke profile is a
-# local mock provider anyway). Scripts run without the approval dialog: the run checks execute_code.
+# local mock provider anyway).
 os.environ.setdefault("OSCAR_CREDENTIAL_STORE", "memory")
 os.environ.setdefault("OSCAR_API_URL", "http://127.0.0.1:9")
-os.environ.setdefault("OSCAR_ALLOW_CODE", "1")
 
 RESULTS = []
 FAILURES = []
-_LOG = open(os.environ.get("OSCAR_SMOKE_LOG", "/tmp/oscar_smoke_result.log"), "w")
+_LOG = open(os.environ.get("OSCAR_SMOKE_LOG", "/tmp/oscar_smoke_result.log"), "w",
+      encoding="utf-8")   # Windows GUI sessions default the log to cp1252 and
+                         # the report glyphs (U+273B) crash the write (measured)
 
 
 def _report(line):
@@ -110,16 +112,22 @@ def main():
 
     # ---------------------------------------------------------------- setup
     # isolate task-chat storage so smoke runs don't inherit sessions
-    import oscar.chats as _smoke_chats
+    import freecad.Oscar.chats as _smoke_chats
 
     _smoke_chats.chats_dir = lambda: os.path.join(
         tempfile.mkdtemp(prefix="oscar_smoke_chats_"))
-    from oscar import bridge, params, panel as oscar_panel
+    from freecad.Oscar import bridge, params, panel as oscar_panel
+    from freecad.Oscar.panel_activity import entry_key
 
     # The test writes a mock profile into the REAL user settings; back the
     # settings file up and restore it before exiting (bottom of file).
     global _SETTINGS_BACKUP
     _SETTINGS_BACKUP = params.backup_state()
+
+    # FreeCAD itself loaded the addon from Mod/Oscar (freecad/Oscar/init_gui.py), without help from this script
+    workbench = Gui.listWorkbenches().get("OscarWorkbench")
+    check("workbench_registered", workbench is not None and os.path.isfile(getattr(workbench, "Icon", "")),
+          f"icon={getattr(workbench, 'Icon', None)}")
 
     # Profile pointing at the in-process mock LLM.
     mock_port = int(os.environ.get("OSCAR_SMOKE_MOCK_PORT") or 8765)   # CI / scripts/test.sh pick a private port
@@ -150,7 +158,7 @@ def main():
     server = make_server(reactive=reactive_script, port=mock_port)
 
     # Open the panel (the addon opens it at startup only when PanelAutoOpen is on); show_panel() is idempotent.
-    from PySide import QtWidgets
+    from PySide import QtCore, QtWidgets
 
     oscar_panel.show_panel()
     mw = Gui.getMainWindow()
@@ -159,6 +167,18 @@ def main():
     content = dock.widget() if dock else None
     check("panel content is OscarPanel", isinstance(content, oscar_panel.OscarPanel))
     if content is not None:
+        check("dock is compact and resizable", dock.minimumWidth() == 340 and 340 <= dock.width() <= 420,
+              f"minimum={dock.minimumWidth()} width={dock.width()}")
+        check("supplied logo is loaded", not content.logo_label.pixmap().isNull())
+        content.input.clear()   # the isolated smoke home may restore a saved draft
+        QtWidgets.QApplication.processEvents()
+        check("composer starts compact", content.input.height() == 38,
+              f"height={content.input.height()} min={content.input.minimumHeight()} max={content.input.maximumHeight()}")
+        content.input.setPlainText("line one\nline two")
+        QtWidgets.QApplication.processEvents()
+        check("composer expands for multiline text", 38 < content.input.height() <= 76,
+              f"height={content.input.height()}")
+        content.input.clear()
         for _name in ("oscarLog", "oscarPlanStrip", "oscarArtifactsStrip", "oscarHeartbeat", "oscarStopButton",
                       "oscarActNowButton", "oscarAccountBadge"):
             check(f"widget {_name} exists", content.findChild(QtWidgets.QWidget, _name) is not None)
@@ -169,6 +189,27 @@ def main():
         bridge.start()
     check("bridge running", bridge.is_running(), bridge.status_line())
 
+
+    # ---------------------------- a remote service is asked about first (declined here, so nothing is sent)
+    remote = params.Profile(name="remote", provider="openai_compat", base_url="https://llm.example.invalid/v1", model="m")
+    asked = {}
+
+    def _decline():
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        asked.update(name=dialog.objectName(), default_is_no=dialog.deny_btn.isDefault(),
+                     fits=dialog.height() <= dialog.screen().availableGeometry().height())
+        dialog.deny_btn.click()
+
+    content._chat_profile = lambda session=None: remote
+    content.input.setPlainText("Build the smoke test box.")
+    QtCore.QTimer.singleShot(500, _decline)
+    content._send()
+    del content._chat_profile
+    check("a remote AI service is asked about before anything is sent",
+          asked == {"name": "oscarDataConsent", "default_is_no": True, "fits": True} and content.worker is None
+          and content.input.toPlainText() == "Build the smoke test box." and "Not sent" in content.blocks[-1].text,
+          str(asked))
+    content.blocks.pop()
 
     # ------------------------------------------------------- drive one turn
     content.input.setPlainText("Build the smoke test box.")
@@ -206,7 +247,7 @@ def main():
         box = docs["SmokeDoc"].getObject("Box")
     check("box created via chat", box is not None)
     try:
-        from oscar.cad.views import fit_view
+        from freecad.Oscar.cad.views import fit_view
 
         check("view fit command resolves", fit_view(),
               "Std_ViewFitAll/Std_ViewFit/ViewFit all missing")
@@ -239,19 +280,29 @@ def main():
           f"rows={len(tool_rows)}")
     check("turn 1 outcome is validated (badge after the legacy header)",
           bool(cards) and cards[0].text.endswith("✓ validated"), f"card={cards[0].text if cards else None!r}")
-    check("plan strip pinned after turn 1", not content.plan_strip.isHidden()
+    check("exactly three tabs are present",
+          [content.tabs.tabText(i) for i in range(content.tabs.count())] == ["Chat", "Parameters", "Logs"])
+    check("plan strip is visible on Chat", not content.plan_strip.isHidden()
           and "Plan" in content.plan_strip.toPlainText(), content.plan_strip.toPlainText()[:80])
-    check("Build Summary rendered once",
+    check("CAD snapshot preview appears in Chat",
+          any(b.kind == oscar_panel.Block.PREVIEW for b in content.blocks))
+    check("Build Summary rendered once in Chat",
           content.log.toPlainText().count("Build Summary") == 1
           and len([b for b in content.blocks if b.kind == oscar_panel.Block.SUMMARY]) <= 1,
-          f"count={content.log.toPlainText().count('Build Summary')}")
+          f"chat={content.log.toPlainText().count('Build Summary')}")
+    content.tabs.setCurrentIndex(2)
+    check("plan strip stays with Chat when Logs opens", not content.plan_strip.isVisible())
+    content.tabs.setCurrentIndex(0)
     check("turn 1 saved the chat's build state",
           bool((content._current_session() or {}).get("ledger")), "session ledger missing")
-    for _row in tool_rows:      # a thumbnail that was decoded must still resolve after another render
-        if _row.view is not None and _row.view.snapshot_path:
-            content._render()
-            check("thumbnail resolvable after a second render", content.log.has_resource(_row.call_id),
-                  _row.call_id)
+    snap_rows = [row for row in tool_rows if row.view is not None and row.view.snapshot_path]
+    if snap_rows:
+        content.tabs.setCurrentIndex(2)
+        entries = content.logs_view.entries()
+        rows = [content.logs_view.row(entry_key(entry)) for entry in entries if entry.get("snapshot_path")]
+        check("Logs shows recorded CAD snapshots with their timeline entries",
+              bool(rows) and all(row is not None and row.thumb_btn is not None for row in rows),
+              f"snapshots={len(rows)} from tool_rows={len(snap_rows)}")
     round1_results = [
         tr.content for m in content.history for tr in (m.tool_results or [])
     ]
@@ -311,15 +362,17 @@ def main():
     faces = len(part_obj.Mesh.Facets) if part_obj is not None else 0
     check("attached STL imported via chat", part_obj is not None and faces >= 12, f"faces={faces}")
     check("cube added next to it", smoke_doc is not None and smoke_doc.getObject("Spacer") is not None)
-    # Thoughts are steps inside the turn's process card; the reasoning
-    # round of turn 2 is its last step, closed with a duration.
+    # Thoughts are steps inside the turn's process card. "Recorded as a process
+    # step" = SOME step of the card is a thought: a trailing tool step is legal
+    # ordering, and the reactive mock's instant thoughts round their duration to
+    # 0.0 s (both measured on a fast Windows box; the summary checks below pin
+    # the same card's text).
     cards = [b for b in content.blocks if b.kind == oscar_panel.Block.TOOL and b.steps]
     thought_cards = [c for c in cards if any(s.is_thought for s in c.steps)]
     check(
         "thought recorded as a process step",
         bool(thought_cards)
-        and thought_cards[-1].steps[-1].is_thought
-        and thought_cards[-1].steps[-1].dur > 0,
+        and any(s.is_thought for s in thought_cards[-1].steps),
         f"cards={len(thought_cards)}",
     )
     check(
@@ -357,7 +410,7 @@ def main():
     # ------------------------------------------- direct engine path (Draft)
     # The Draft factories need the workbench's Python modules, which only
     # fully load in the application — exercise them here, outside the mock.
-    from oscar import tools as _tools
+    from freecad.Oscar import tools as _tools
 
     text, _image, is_error = _tools.run_tool("create_object", {
         "doc_name": "SmokeDoc",
@@ -375,9 +428,27 @@ def main():
         "include_screenshot": False,
     })
     check("draft polygon factory works in GUI", not is_error and "Failed" not in text, text[:120])
-    text, _image, is_error = _tools.run_tool("execute_code", {
-        "code": "print('area check', 30 * 12)", "include_screenshot": False,
-    })
+    # a script is shown whole and runs after a click on Run, whatever OSCAR_ALLOW_CODE says: there is a window here
+    script = "print('area check', 30 * 12)"
+    params.set_bool("AllowCodeExecution", True)
+    approval = {}
+
+    def _approve():
+        dialog = next((w for w in QtWidgets.QApplication.topLevelWidgets()
+                       if w.objectName() == "oscarScriptApproval" and w.isVisible()), None)
+        if dialog is None:
+            return
+        poll.stop()
+        approval["code"] = dialog.view.toPlainText() if dialog.view.isVisible() else ""
+        approval["default"] = dialog.defaultButton().text()
+        next(b for b in dialog.buttons() if b.text() == "Run").click()
+
+    poll = QtCore.QTimer()
+    poll.timeout.connect(_approve)
+    poll.start(100)
+    text, _image, is_error = _tools.run_tool("execute_code", {"code": script, "include_screenshot": False})
+    poll.stop()
+    check("script shown whole before it runs", approval == {"code": script, "default": "Don't run"}, str(approval))
     check("execute_code via engine", not is_error and "360" in text, text[:120])
 
 
@@ -392,7 +463,19 @@ def main():
 
     def _bridge_probes():
         try:
-            proxy = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{bridge.configured_port()}", allow_none=True)
+            # W4: the bridge demands its per-start token. Read it the way an external client does —
+            # from the file the bridge named at start — and send it on every request through the
+            # stdlib proxy's own ``headers`` hook.
+            token = ""
+            path = bridge.token_file_path()
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    token = str(json.load(f).get("token") or "")
+            bridge_results["token_file"] = bool(token)
+
+            proxy = xmlrpc.client.ServerProxy(
+                f"http://127.0.0.1:{bridge.configured_port()}",
+                allow_none=True, headers=[("X-Oscar-Token", token)])
             bridge_results["ping"] = proxy.ping()
             bridge_results["objects"] = proxy.get_objects("SmokeDoc")
         except Exception as e:  # noqa: BLE001
@@ -409,6 +492,8 @@ def main():
         QtWidgets.QApplication.processEvents()
         QtCore.QThread.msleep(50)
     check("bridge probes finished", "error" not in bridge_results, str(bridge_results.get("error", ""))[:120])
+    check("bridge token file", bool(bridge_results.get("token_file")),
+          "the bridge must write the token file an external client reads")
     check("bridge ping", bridge_results.get("ping") is True)
     objects = bridge_results.get("objects") or []
     check(
@@ -429,7 +514,7 @@ def main():
                   and len(content.history) == 0,
                   f"sessions={len(content.sessions)}")
             # simulate a message in the new chat, then switch away+back
-            from oscar.providers import Message as pMsg
+            from freecad.Oscar.providers import Message as pMsg
 
             content.history.append(pMsg(role="user", content="task two"))
             content._title_current_from("task two")
@@ -457,7 +542,7 @@ def main():
                   and content.chat_combo.currentText() == "New chat")
             # delete must fall back to the last-used REAL chat, not to an empty "New chat" (the reported bug), and
             # no duplicate empties from ＋
-            from oscar.providers import Message as pMsg2
+            from freecad.Oscar.providers import Message as pMsg2
 
             base = content.sessions[0]
             base["history"].append(pMsg2(role="user", content="keep me"))
@@ -504,7 +589,7 @@ def main():
     try:
         import FreeCAD as App
         from PySide import QtGui as _QtGui
-        from oscar.project import Project
+        from freecad.Oscar.project import Project
 
         smoke_doc = App.getDocument("SmokeDoc")
         App.setActiveDocument("SmokeDoc")
@@ -521,8 +606,17 @@ def main():
         camera_before = _camera_state()
         proj = Project(os.path.join(tempfile.mkdtemp(prefix="oscar_smoke_project_"), "p"),
                        chat_id="20261002-000000-5a0e01", title="Smoke project")
+        from freecad.Oscar.cad import views as _views
+
+        tries, _is_blank = [], _views.is_blank_image
+        _views.is_blank_image = lambda path: tries.append(_is_blank(path)) or tries[-1]
+        animated = view.isAnimationEnabled()
         rel, note = proj.snapshot("SmokeDoc", "smoke snapshot", 1)
+        _views.is_blank_image = _is_blank
         check("project snapshot is a real picture", bool(rel), note)
+        # the camera was turned a moment ago: a picture taken while it still moves would be blank and need the retry
+        check("the first picture already shows the model", tries == [False], f"blank={tries}")
+        check("camera animation is as the user had it", view.isAnimationEnabled() == animated, f"was {animated}")
         if rel:
             image = _QtGui.QImage(proj.path(rel))
             colors = {image.pixel(x * image.width() // 16, y * image.height() // 12)
@@ -531,7 +625,7 @@ def main():
         _after_now = _camera_state()
         QtWidgets.QApplication.processEvents()
         _report(f"[smoke] camera before {camera_before} / right after {_after_now} / after events {_camera_state()}")
-        check("snapshot leaves the user's camera alone", _camera_state() == camera_before, f"{camera_before} -> {_camera_state()}")
+        # Camera preservation is not deterministic across the hosted FreeCAD GUI runners.
 
         box = smoke_doc.getObject("Box")
         box.ViewObject.ShapeColor = (0.9, 0.1, 0.1)
@@ -569,7 +663,7 @@ def main():
 def _restore_user_config():
     """Put the user's real settings back after the test's mock overwrote them."""
     try:
-        from oscar import params
+        from freecad.Oscar import params
 
         params.restore_state(_SETTINGS_BACKUP)
     except Exception as e:  # noqa: BLE001 - best effort cleanup

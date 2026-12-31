@@ -15,7 +15,7 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 import FreeCAD as App  # noqa: E402
 
 import project_support as S  # noqa: E402
-from oscar.plan import builder  # noqa: E402
+from freecad.Oscar.plan import builder  # noqa: E402
 
 _MOD = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EXAMPLES = os.path.join(_MOD, "tests", "fixtures", "plans")
@@ -174,7 +174,7 @@ class ExportModelArgumentsTest(unittest.TestCase):
     """A model-supplied argument of the wrong type is a model-correctable tool error, never a crash."""
 
     def call(self, **args):
-        from oscar import tools
+        from freecad.Oscar import tools
 
         return tools.run_tool("export_model", {"doc_name": "NoSuchDoc", "directory": os.path.join(os.sep, "tmp"), **args})
 

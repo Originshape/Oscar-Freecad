@@ -1,4 +1,4 @@
-"""oscar.agent over a real socket: the wiring against the REAL providers (``support.server.ScriptedServer``).
+"""freecad.Oscar.agent over a real socket: the wiring against the REAL providers (``support.server.ScriptedServer``).
 
 The scripted-provider tests prove what the loop hands to ``provider.chat``; these prove what actually goes on the wire
 once the real request builder has seen it: the tools array per round, the static system message, the derived view
@@ -19,10 +19,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import agent, params, prompt, providers, tools  # noqa: E402
-from oscar.flow import AgentConfig  # noqa: E402
-from oscar.models import ModelCaps  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import agent, params, prompt, providers, tools  # noqa: E402
+from freecad.Oscar.flow import AgentConfig  # noqa: E402
+from freecad.Oscar.models import ModelCaps  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support import personas  # noqa: E402
 from support.scripted_llm import bad_json, call, calls, say  # noqa: E402
 from support.server import ScriptedServer  # noqa: E402
@@ -177,8 +177,9 @@ class WeakModelOnTheWireTest(WireCase):
     def test_the_view_that_shrank_still_alternates_roles_on_the_wire(self):
         script = [calls(call("create_object", obj_name=f"B{i}")) for i in range(7)] + [say("Done.")]
         server = self.serve(script)
+        # window 24000 (was 20000): the 003 prompt grew, and 20000 now trips the ultra-lite floor
         self.run_agent(server, "make a plate", fake=FakeTools(texts={"create_object": "z" * 9000}),
-                       caps=ModelCaps(context_window=20000, max_output=2048), validator=False)
+                       caps=ModelCaps(context_window=24000, max_output=2048), validator=False)
         last = server.requests[-1].json["messages"]
         roles = [m["role"] for m in last if m["role"] != "system"]
         self.assertEqual(roles[0], "user")

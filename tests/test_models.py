@@ -15,7 +15,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import models, params, provider_probe  # noqa: E402
+from freecad.Oscar import models, params, provider_probe  # noqa: E402
 
 
 def _profile(provider="openai_compat", base_url="", model=None, **extra):
@@ -163,7 +163,7 @@ class SeedTableTest(unittest.TestCase):
                 self.assertEqual(c.source, "table")
 
     def test_the_originshape_aliases_have_no_rows_of_their_own(self):
-        # Their capabilities come from the server's /v1/models (oscar.auth.account), never from this table.
+        # Their capabilities come from the server's /v1/models (freecad.Oscar.auth.account), never from this table.
         for alias in ("origin1", "origin1-super", "oscar-default", "oscar-fast", "oscar-unknown"):
             with self.subTest(alias=alias):
                 self.assertEqual(self.caps("originshape", "", alias).source, "default")

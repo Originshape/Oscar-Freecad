@@ -1,4 +1,4 @@
-"""oscar.flow: intent classification, requirements, template plans, the Ledger, the phase machine, the finish gate
+"""freecad.Oscar.flow: intent classification, requirements, template plans, the Ledger, the phase machine, the finish gate
 and the governor line (pure Python, runs without FreeCAD). The watchdog and the failure breaker are in
 test_flow_guard.py."""
 
@@ -13,10 +13,10 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar import flow, loopcore  # noqa: E402
-from oscar.flow import (AgentConfig, GateVerdict, Ledger, LedgerError, TurnState, derive_phase, finish_gate,  # noqa: E402
+from freecad.Oscar import flow, loopcore  # noqa: E402
+from freecad.Oscar.flow import (AgentConfig, GateVerdict, Ledger, LedgerError, TurnState, derive_phase, finish_gate,  # noqa: E402
                         format_governor, phase_exit_met, visible_phases)
-from oscar.toolctx import ToolOutcome  # noqa: E402
+from freecad.Oscar.toolctx import ToolOutcome  # noqa: E402
 
 PI = ("Build a housing for a Raspberry Pi 4. Bottom shell with cutouts for every I/O port, air vent slots, "
       "snap-fit lid, ABS.")
@@ -120,7 +120,7 @@ class IntentTest(unittest.TestCase):
 
 
 def _msg(content):
-    from oscar.providers import Message
+    from freecad.Oscar.providers import Message
 
     return Message(role="user", content=content)
 
@@ -1098,8 +1098,11 @@ class AgentConfigTest(unittest.TestCase):
         self.assertEqual(b.watchdog.silent_s, 90.0)
 
     def test_outcomes_constant(self):
+        # the verdict campaign (#58 / PR #67) added the three reconstruction
+        # outcomes; the pin tracks the branch's intentional constant
         self.assertEqual(flow.OUTCOMES, ("answered", "validated", "unverified", "failed", "capped", "stopped",
-                                         "needs_help", "needs_input"))
+                                         "needs_help", "needs_input", "verified_parametric",
+                                         "partially_verified_parametric", "refused"))
 
 
 class ReviewRegressionTest(unittest.TestCase):
@@ -1182,14 +1185,14 @@ class PhaseGuidanceWiringTest(unittest.TestCase):
     """The guidance of the ``[phase]`` line is ``prompt.PHASE_GUIDANCE``; the built-in text is only a fallback."""
 
     def test_every_phase_uses_the_prompt_text(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         for phase in flow.PHASES:
             self.assertEqual(flow.phase_guidance(phase), prompt.PHASE_GUIDANCE[phase])
             self.assertTrue(flow.phase_guidance(phase))
 
     def test_the_governor_phase_line_carries_the_prompt_text(self):
-        from oscar import prompt
+        from freecad.Oscar import prompt
 
         ledger = Ledger.from_request("make a plate")
         line = format_governor(ledger, round_no=1, cap=30, phase_changed=True)
@@ -1200,7 +1203,7 @@ class PhaseGuidanceWiringTest(unittest.TestCase):
         import importlib
         from unittest import mock
 
-        from oscar import flow_run
+        from freecad.Oscar import flow_run
 
         def missing(name, *args, **kwargs):
             raise ModuleNotFoundError(f"No module named '{name}'", name=name)
@@ -1253,6 +1256,45 @@ class PlanEvidenceTest(unittest.TestCase):
             ledger = Ledger.from_request(text)
             for sid in ids:
                 self.assertEqual(ledger.step(sid).hint_tools[0], "apply_feature_plan", (text, sid))
+
+
+class ReconstructionGateTest(unittest.TestCase):
+    """Issue 003 Area 5: a reconstruction turn with an imported reference is only validated
+    when the comparison rows were recorded (compare_to_reference ran last)."""
+
+    cfg = AgentConfig()
+
+    def reconstruction(self, status):
+        ledger = built_plate()
+        ledger.request = "Convert the imported STEP model into an editable parametric body"
+        ledger.intent = "generic_part"
+        ledger.reference_status = status
+        return ledger
+
+    def test_a_reference_without_comparison_rows_is_not_validated(self):
+        verdict = finish_gate(self.reconstruction("user-attached"), state(validation=good_validation()), self.cfg)
+        self.assertFalse(verdict.ok)
+        self.assertIn("RECONSTRUCTION_UNVERIFIED", verdict.codes)
+        self.assertIn("compare_to_reference", verdict.nudge)
+
+    def test_the_recorded_comparison_settles_it(self):
+        validation = good_validation(ran=["health", "reference.deviation"])
+        self.assertTrue(finish_gate(self.reconstruction("user-attached"), state(validation=validation), self.cfg).ok)
+
+    def test_no_reference_or_no_reconstruction_wording_no_code(self):
+        validation = good_validation()
+        self.assertTrue(finish_gate(self.reconstruction("none"), state(validation=validation), self.cfg).ok)
+        plate = built_plate()
+        plate.reference_status = "user-attached"
+        self.assertTrue(finish_gate(plate, state(validation=validation), self.cfg).ok)
+
+    def test_the_wording_matches_any_capitalisation(self):
+        for request in ("Reconstruct this imported model as an editable parametric part",
+                        "convert the stl into a parametric body"):
+            ledger = built_plate()
+            ledger.request, ledger.intent, ledger.reference_status = request, "generic_part", "step-imported"
+            verdict = finish_gate(ledger, state(validation=good_validation()), self.cfg)
+            self.assertIn("RECONSTRUCTION_UNVERIFIED", verdict.codes, request)
 
 
 if __name__ == "__main__":

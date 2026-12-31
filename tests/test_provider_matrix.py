@@ -30,8 +30,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import params, prompt, providers, tools  # noqa: E402
-from oscar.providers import Message  # noqa: E402
+from freecad.Oscar import params, prompt, providers, tools  # noqa: E402
+from freecad.Oscar.providers import Message  # noqa: E402
 from support.realflow import RealFlowCase  # noqa: E402
 from support.scripted_llm import Round, call, calls, say  # noqa: E402
 from support.server import ScriptedServer  # noqa: E402

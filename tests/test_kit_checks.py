@@ -1,4 +1,4 @@
-"""Tests for oscar.kit.checks.dfm_rows (pure: no FreeCAD, no document).
+"""Tests for freecad.Oscar.kit.checks.dfm_rows (pure: no FreeCAD, no document).
 
 One row per DFM id with PASS / WARN / FAIL / INFO, the thresholds at their boundaries, the FDM strain
 derate, the rim-web notch warning of the default Pi 4 (`usb3_pair` / `usb2_pair`), applicability for non-snap lids and
@@ -17,7 +17,7 @@ from support import isolation  # noqa: E402
 
 isolation.isolate_process()   # temp settings / projects / logs / cache / downloads BEFORE importing oscar (HOME is NOT touched)
 
-from oscar.kit import checks, spec  # noqa: E402
+from freecad.Oscar.kit import checks, spec  # noqa: E402
 
 _FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "enclosure")
 

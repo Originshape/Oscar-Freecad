@@ -22,8 +22,8 @@ isolation.isolate_process()   # temp settings / projects / logs / cache / downlo
 
 import FreeCAD as App  # noqa: E402
 
-from oscar import tools  # noqa: E402
-from oscar.plan import _buildcore, _featurebuild, builder, schema
+from freecad.Oscar import tools  # noqa: E402
+from freecad.Oscar.plan import _buildcore, _featurebuild, builder, schema
 
 _WORKBENCH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(_WORKBENCH, "tests", "fixtures", "plans")
@@ -218,6 +218,26 @@ class ProfileArcTest(_DocCase):
         # addresses "start"/"end" of the arc has to follow
         doc, _ = self._build(_dshape(False))
         self.assertVolume(doc, (600 - self.HALF_DISC) * 5)
+
+    def test_a_two_quarter_arc_dshape_builds_fully_constrained(self):
+        # the sanctioned spelling of the D-shape: two quarter arcs, each with
+        # a radius, build fully constrained to the same half-disc volume
+        plan = _dshape(True)
+        plan["id"] = "dshape_quarters"
+        plan["parameters"]["arc_r"] = {"value": 10.0,
+                                       "assumption": "test fixture dimension"}
+        plan["parameters"]["mid_x"] = {"expr": "lenx + arc_r"}
+        plan["features"][0]["profile"]["segments"][1] = {
+            "type": "arc", "to": ["mid_x", 10], "center": ["lenx", 10],
+            "ccw": True, "radius": "arc_r"}
+        insert = {"type": "arc", "to": ["lenx", "heit"],
+                  "center": ["lenx", 10], "ccw": True, "radius": "arc_r"}
+        plan["features"][0]["profile"]["segments"].insert(2, insert)
+        doc, report = self._build(plan)
+        info = report["features"][0]["info"]
+        self.assertTrue(info["fully_constrained"], info)
+        self.assertNotIn("redundant", info)
+        self.assertVolume(doc, (600 + self.HALF_DISC) * 5)
 
     def test_arc_profile_rides_the_spreadsheet(self):
         # minor arc segment: 20 mm chord, r = sqrt(125)
@@ -787,6 +807,10 @@ class SpreadsheetAliasTest(_DocCase):
         # failed before any feature ran); theirs lumped it under "build"
         self.assertEqual(report["stage"], "parameters")
         self.assertIn("A1", report["error"])
+        # N1: the failure also carries its machine-readable cause + what to try
+        self.assertEqual(report["cause"], "parameter_write")
+        self.assertEqual(report["alternatives"],
+                         list(_buildcore.RECOVERY_ALTERNATIVES["parameter_write"]))
         self.assertEqual([o.Name for o in doc.Objects], [])
 
     def test_a_refused_new_name_leaves_the_existing_sheet_untouched(self):
@@ -794,7 +818,7 @@ class SpreadsheetAliasTest(_DocCase):
         sheet = doc.getObject("Parameters")
         cells = sorted(sheet.getUsedCells())
         patched = _example("plate_4holes")
-        patched["parameters"]["A1"] = {"value": 6.0, "assumption": "x"}
+        patched["parameters"]["A1"] = {"value": 6.0, "assumption": "patched for this test"}
         patched["features"][-1]["diameter"] = "A1"
         original = schema._valid_param_name
         schema._valid_param_name = lambda name: True
@@ -802,7 +826,72 @@ class SpreadsheetAliasTest(_DocCase):
         result = builder.apply_feature(doc, patched, "hole_d")
         self.assertFalse(result["success"])
         self.assertIn("A1", result["error"])
+        self.assertEqual(result["cause"], "parameter_write")
         self.assertEqual(sorted(sheet.getUsedCells()), cells)
+
+
+class FailureCauseTest(_DocCase):
+    """N1 (2026-12-04 brief): every failed plan result carries a machine-readable
+    cause code a caller can count attempts against. The post-condition families
+    (no_solid, cut_nothing, ...) were already coded; these pin the argument /
+    reference families on the builder's own raise paths (validation-stage
+    rejects fire before the builder, so these are reached directly)."""
+
+    def test_every_cause_code_has_recovery_alternatives(self):
+        codes = [v for n, v in vars(_buildcore).items() if n.startswith("CAUSE_")]
+        self.assertGreaterEqual(len(codes), 14, codes)
+        for cause in codes:
+            self.assertIn(cause, _buildcore.RECOVERY_ALTERNATIVES, cause)
+            self.assertTrue(_buildcore.RECOVERY_ALTERNATIVES[cause],
+                            f"{cause} has no recovery alternative")
+
+    def test_an_unknown_op_fails_with_its_cause(self):
+        from freecad.Oscar.plan import _sketchbuild  # noqa: F401 - sibling import sanity
+
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        with self.assertRaises(builder.BuildError) as caught:
+            builder._build_one(doc, body, _slab({}), builder.Ctx(),
+                               {"id": "x", "op": "extrude"}, {})
+        self.assertIn("unknown", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "unknown_op")
+        self.assertEqual(caught.exception.alternatives,
+                         _buildcore.RECOVERY_ALTERNATIVES["unknown_op"])
+
+    def test_a_missing_sketch_reference_fails_with_its_cause(self):
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        with self.assertRaises(builder.BuildError) as caught:
+            builder._build_one(doc, body, _slab({}), builder.Ctx(),
+                               {"id": "p", "op": "pad", "sketch": "s",
+                                "length": "thk"}, {})
+        self.assertIn("not in the document", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "missing_reference")
+        self.assertEqual(caught.exception.alternatives,
+                         _buildcore.RECOVERY_ALTERNATIVES["missing_reference"])
+
+    def test_an_unsupported_profile_shape_fails_with_its_cause(self):
+        from freecad.Oscar.plan import _sketchbuild
+
+        doc = self._doc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        feat = {"id": "s", "op": "sketch", "plane": {"frame_plane": "base"},
+                "profile": {"shape": "blob", "start": [0, 0],
+                            "segments": []}}
+        with self.assertRaises(builder.BuildError) as caught:
+            _sketchbuild.build_sketch(doc, body, feat, _slab({}), builder.Ctx())
+        self.assertIn("not supported", str(caught.exception))
+        self.assertEqual(caught.exception.cause, "bad_argument")
+
+    def test_the_failure_text_renders_the_cause_and_alternatives(self):
+        result = _buildcore.failure(
+            "build", "op 'extrude' unknown", feature_id="x",
+            cause="unknown_op",
+            alternatives=list(_buildcore.RECOVERY_ALTERNATIVES["unknown_op"]))
+        text = builder.format_build_failure(result)
+        self.assertIn("Plan failed at 'x'", text)
+        self.assertIn("Cause: unknown_op", text)
+        self.assertIn("Try: fix the 'op' name", text)
 
 
 # ---------------------------------------------------------------------------
@@ -841,8 +930,9 @@ def _add_users_own_part(doc):
 def _run_tool(name: str, arguments: dict):
     """tools.run_tool without a 3D view to screenshot (console mode) and
     without appending to the on-disk activity log."""
-    with mock.patch.object(tools, "_screenshot", return_value=None), \
-            mock.patch("oscar.turnlog.log_event"):
+    with mock.patch.object(tools, "_screenshot_with_reason",
+                           return_value=(None, "no 3D view (patched by the test)")), \
+            mock.patch("freecad.Oscar.turnlog.log_event"):
         return tools.run_tool(name, arguments)
 
 
@@ -960,7 +1050,7 @@ class UndoCoversTheWholeApplyTest(_DocCase):
         self.assertVolume(doc, 100 * 60 * 12 - 4 * math.pi * 25 * 12, delta=2.0)
 
     def test_revert_turn_after_a_tool_reapply_is_refused_as_undo_unsafe(self):
-        from oscar.cad import get_engine
+        from freecad.Oscar.cad import get_engine
 
         doc = self._undo_doc()
         self._build(_example("plate_4holes"), doc=doc)
@@ -986,7 +1076,7 @@ class UndoCoversTheWholeApplyTest(_DocCase):
         depth = doc.UndoCount
         self._build(_example("plate_4holes"), doc=doc)
         self.assertEqual(_new_labels(doc, depth), PLATE_LABELS)
-        from oscar.cad.engine import is_undo_unsafe
+        from freecad.Oscar.cad.engine import is_undo_unsafe
 
         self.assertTrue(all(is_undo_unsafe(label) for label in PLATE_LABELS))
 
@@ -1117,7 +1207,10 @@ class ReplaceOnlyWhatWeBuiltTest(_DocCase):
         changed = _example("plate_4holes")
         changed["parameters"]["thickness"]["value"] = 12.0
         _doc, report = self._build(changed, doc=doc)
-        self.assertEqual(report["spreadsheet"], "Parameters001")
+        # M1 F1: the sheet is updated in place (never deleted, never duplicated),
+        # so the user's own cells survive inside the ONE sheet
+        self.assertEqual(report["spreadsheet"], "Parameters")
+        self.assertIsNone(doc.getObject("Parameters001"))
         self.assertEqual(doc.getObject("Parameters").getContents("D1").lstrip("'"),
                          "my own note")
         self.assertEqual(_types(doc, "PartDesign::Body"), ["Body"])
@@ -1199,7 +1292,7 @@ class PlanUndoCrashReproductionTest(unittest.TestCase):
     signal (``crashed``)."""
 
     def test_undoing_plan_builds_in_a_helper_process(self):
-        from oscar.cad import headless
+        from freecad.Oscar.cad import headless
 
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         code = (
@@ -1207,7 +1300,7 @@ class PlanUndoCrashReproductionTest(unittest.TestCase):
             "sys.dont_write_bytecode = True\n"
             f"sys.path.insert(0, {root!r})\n"
             "import FreeCAD as App\n"
-            "from oscar.plan import builder\n"
+            "from freecad.Oscar.plan import builder\n"
             f"plan = json.load(open({os.path.join(EXAMPLES, 'plate_4holes.json')!r}, encoding='utf-8'))\n"
             "for round_ in range(12):\n"
             "    doc = App.newDocument('Repro%d' % round_)\n"
