@@ -2,7 +2,7 @@
 """The question Oscar asks before it sends data to a remote AI service (``data_consent`` keeps the answers and enforces
 them): which service, and every kind of data that goes there. *Don't allow* is the default, and what closing the window
 means. A kind the user can leave out (``data_consent.OPTIONAL``: the copy of their chats) has a box of its own under the
-list. GUI thread only."""
+list, ticked only when the user ticked it before, here or in the settings. GUI thread only."""
 
 from typing import Any
 
@@ -16,9 +16,9 @@ OPTIONAL_TITLES = {data_consent.SHARED_CHATS: "Share a copy of my chats with Ori
 
 
 class DataConsentDialog(QtWidgets.QDialog):
-    """``exec_()`` is ``Accepted`` only for *Allow*."""
+    """``exec_()`` is ``Accepted`` only for *Allow*. ``ticked``: the optional kinds the user just switched on elsewhere."""
 
-    def __init__(self, service: Service, parent=None):
+    def __init__(self, service: Service, parent=None, ticked: tuple[str, ...] = ()):
         super().__init__(parent)
         self.setObjectName("oscarDataConsent")
         update_check = service.kinds == data_consent.UPDATE_KINDS
@@ -64,7 +64,7 @@ class DataConsentDialog(QtWidgets.QDialog):
         for kind in (k for k in service.kinds if k in data_consent.OPTIONAL):
             box = QtWidgets.QCheckBox(OPTIONAL_TITLES[kind])
             box.setObjectName(f"oscarDataConsent_{kind}")
-            box.setChecked(data_consent.box_starts_ticked(service, kind))
+            box.setChecked(kind in ticked or data_consent.box_starts_ticked(service, kind))
             box.setAccessibleDescription(data_consent.KINDS[kind])
             self._boxes[kind] = box
             layout.addWidget(box)
@@ -114,13 +114,14 @@ class DataConsentDialog(QtWidgets.QDialog):
         return label
 
 
-def ask(parent: Any, service: Service | None) -> bool:
-    """Whether Oscar may send ``service`` its data: asks the user unless they allowed it before."""
+def ask(parent: Any, service: Service | None, ticked: tuple[str, ...] = ()) -> bool:
+    """Whether Oscar may send ``service`` its data: asks the user unless they allowed it before (``ticked``: see
+    ``DataConsentDialog``)."""
     if data_consent.allowed(service):
         return True
     if service.account and service.kinds == data_consent.ACCOUNT_KINDS and _workspace_on():   # one question, not two
         service = data_consent.account_service(data_consent.WORKSPACE_KINDS)
-    dialog = DataConsentDialog(service, parent)
+    dialog = DataConsentDialog(service, parent, ticked)
     if dialog.exec_() != QtWidgets.QDialog.Accepted:
         return False
     try:
@@ -138,9 +139,9 @@ def ask_profile(parent: Any, profile: Any) -> bool:
     return ask(parent, data_consent.service_for(profile))
 
 
-def ask_account(parent: Any, kinds: tuple[str, ...] = data_consent.ACCOUNT_KINDS) -> bool:
+def ask_account(parent: Any, kinds: tuple[str, ...] = data_consent.ACCOUNT_KINDS, ticked: tuple[str, ...] = ()) -> bool:
     """``ask`` for OriginShape's server."""
-    return ask(parent, data_consent.account_service(kinds))
+    return ask(parent, data_consent.account_service(kinds), ticked)
 
 
 def _workspace_on() -> bool:

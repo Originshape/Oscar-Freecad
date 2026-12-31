@@ -841,10 +841,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self.share_check.setChecked(service is not None and _data_consent.allowed(service) and _data_consent.shares_chats())
 
     def _share_clicked(self, on: bool) -> None:
-        """Share the chats, or stop, at once. Without a yes to OriginShape yet, turning it on asks the whole question."""
+        """Share the chats, or stop, at once. Without a yes to OriginShape yet, turning it on asks the whole question,
+        with the box as the user just ticked it."""
         try:
             if on and not _data_consent.allowed(_data_consent.account_service()):
-                _data_consent_gui.ask_account(self)
+                _data_consent_gui.ask_account(self, ticked=(_data_consent.SHARED_CHATS,))
             else:
                 _data_consent.share_chats(on)
         except OSError as e:

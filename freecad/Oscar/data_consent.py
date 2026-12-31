@@ -8,8 +8,10 @@ later Oscar sends another kind, or a profile gets another address, the user is a
 (a loopback address) needs no answer, except for the models Ollama runs in its cloud.
 
 One kind is the user's choice within a yes (``OPTIONAL``): the copy of each chat that OriginShape keeps (``SHARED_CHATS``,
-``records``). The question has a box for it, ticked to start (``SHARE_BY_DEFAULT``); a yes with the box unticked is a full
-yes to the rest, stored with the kind under ``declined``, so nobody has to share their chats to use the account.
+``records``). The question has a box for it, not ticked to start: sharing is something the user does, never something they
+missed. A yes with the box unticked is a full yes to the rest, stored with the kind under ``declined``, so nobody has to
+share their chats to use the account. In 0.3.0 the box started ticked (``_SHARED_IN_0_3_0``): a yes from then doesn't count and
+is asked about again, a no does.
 ``shares_chats`` is what ``records`` asks before every request; no answer is no.
 
 Two places ask ``allowed``, so no caller can forget to: ``profile_gate.refusal``, in front of every request to an AI
@@ -42,7 +44,7 @@ KINDS: dict[str, str] = {
     "version": "The version of Oscar; like any website, the service also sees this computer's internet address",
     "system": "The version of FreeCAD and your operating system",
     "ai_settings": "Your AI model settings: the names, providers, addresses and models of your profiles, never an API key",
-    "chat_copies": "A copy of each chat you have in FreeCAD while you are signed in, whichever AI answers it: OriginShape's "
+    "shared_chats": "A copy of each chat you have in FreeCAD while you are signed in, whichever AI answers it: OriginShape's "
                    "models, your own provider or a model on this computer. It holds your messages, the answers, each step "
                    "with its script and result, the files you attached and the STEP, STL and FreeCAD files Oscar wrote. "
                    "OriginShape uses it only to understand what people ask Oscar and how it answers, so that it can support "
@@ -53,9 +55,9 @@ KINDS: dict[str, str] = {
 }
 _WORK = ("messages", "model", "pictures", "files", "paths", "scripts", "web")
 PROVIDER_KINDS = (*_WORK, "key")
-SHARED_CHATS = "chat_copies"
+SHARED_CHATS = "shared_chats"
+_SHARED_IN_0_3_0 = "chat_copies"   # the same kind, asked about with a box that started ticked
 OPTIONAL = (SHARED_CHATS,)   # the user can say no to these and yes to the rest
-SHARE_BY_DEFAULT = True      # how the box of an optional kind starts, the first time it is asked about
 ACCOUNT_KINDS = (*_WORK, "signin", "version", "system", "ai_settings", "ratings", SHARED_CHATS)
 WORKSPACE_KINDS = (*ACCOUNT_KINDS, "workspace")
 UPDATE_KINDS = ("version",)
@@ -144,9 +146,12 @@ def _answers() -> dict[str, dict]:
     try:
         from . import params
 
-        return params.get_data_consents()
+        answers = params.get_data_consents()
     except Exception:  # noqa: BLE001 - unreadable (or no FreeCAD): no answer
         return {}
+    return {key: {**answer, "declined": [*answer["declined"], SHARED_CHATS]}
+            if _SHARED_IN_0_3_0 in (answer.get("declined") or ()) and SHARED_CHATS not in (answer.get("kinds") or ())
+            else answer for key, answer in answers.items()}
 
 
 def missing(service: Service) -> tuple[str, ...]:
@@ -194,11 +199,8 @@ def share_chats(on: bool) -> None:
 
 
 def box_starts_ticked(service: Service, kind: str) -> bool:
-    """How the box of an ``OPTIONAL`` kind starts: as the user last answered, else ``SHARE_BY_DEFAULT``."""
-    answer = _answers().get(service.key) or {}
-    if kind in (answer.get("declined") or ()):
-        return False
-    return kind in (answer.get("kinds") or ()) or SHARE_BY_DEFAULT
+    """How the box of an ``OPTIONAL`` kind starts: ticked only when the user ticked it before."""
+    return kind in ((_answers().get(service.key) or {}).get("kinds") or ())
 
 
 def withdraw(key: str) -> bool:

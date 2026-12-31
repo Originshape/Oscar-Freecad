@@ -168,6 +168,19 @@ class AnswerTest(_Asking, unittest.TestCase):
         self.assertFalse(data_consent.shares_chats())
         self.assertEqual(data_consent.missing(service), (SHARED_CHATS,))         # asked again, about this only
 
+    def test_a_yes_from_the_box_that_started_ticked_does_not_count_and_a_no_does(self):
+        service = data_consent.account_service()
+        rest = tuple(k for k in ACCOUNT_KINDS if k != SHARED_CHATS)
+        params.add_data_consent(service.key, service.name, (*rest, "chat_copies"))      # as 0.3.0 stored Allow
+        self.assertFalse(data_consent.shares_chats())
+        self.assertEqual(data_consent.missing(service), (SHARED_CHATS,))                # asked again, about this only
+        self.assertFalse(data_consent.box_starts_ticked(service, SHARED_CHATS))
+        params.add_data_consent(service.key, service.name, rest, ("chat_copies",))      # the box was unticked by hand
+        self.assertEqual(data_consent.missing(service), ())                             # respected: not asked again
+        self.assertFalse(data_consent.shares_chats())
+        data_consent.share_chats(True)
+        self.assertTrue(data_consent.shares_chats())
+
     def test_taking_it_back(self):
         data_consent.allow(self.service)
         self.assertEqual([row["key"] for row in data_consent.granted()], [self.service.key])
@@ -297,9 +310,18 @@ class QuestionTest(_Asking, unittest.TestCase):
         self.assertIsNone(self.share_box(self.dialog(data_consent.service_for(_profile()))))
         self.assertIsNone(self.share_box(self.dialog(data_consent.account_service(UPDATE_KINDS))))
         box = self.share_box(self.dialog(data_consent.account_service()))
-        self.assertTrue(box.isChecked())                         # ticked to start ...
-        self.assertFalse(data_consent.shares_chats())            # ... which shares nothing before Allow
-        self.assertFalse(data_consent_gui.ask_account(None))     # Don't allow, the box still ticked
+        self.assertFalse(box.isChecked())                        # sharing is the user's own act
+        with mock.patch.object(data_consent_gui.DataConsentDialog, "exec_", lambda _dialog: QtWidgets.QDialog.Accepted):
+            self.assertTrue(data_consent_gui.ask_account(None))  # Allow, without touching the box
+        self.assertFalse(data_consent.shares_chats())
+        data_consent.withdraw(data_consent.account_service().key)
+
+        def tick_and_refuse(dialog):
+            self.share_box(dialog).setChecked(True)
+            return QtWidgets.QDialog.Rejected
+
+        with mock.patch.object(data_consent_gui.DataConsentDialog, "exec_", tick_and_refuse):
+            self.assertFalse(data_consent_gui.ask_account(None))   # Don't allow, with the box ticked: nothing is shared
         self.assertFalse(data_consent.shares_chats())
 
     def test_the_box_decides_and_a_no_is_remembered(self):

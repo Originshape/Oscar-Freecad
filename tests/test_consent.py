@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """OriginShape's Terms in Oscar (freecad/Oscar/auth/consent.py with the account snapshot and the session): what /v1/me says
-about them (a server from before the Terms asks nothing), the prompt's logic (the box ticked by default; Continue
+about them (a server from before the Terms asks nothing), the prompt's logic (the box starts unticked; ticked, Continue
 posts accept_terms, the current version and marketing_emails null; an unticked box sends nothing and keeps the account
 blocked for chat, never another provider), POST /v1/me/consent against the fake server (200 updates the snapshot with
 no second request; 409 fetches /v1/me again and prompts for the new version; other answers are errors), a 403
@@ -81,19 +81,22 @@ class PromptTest(unittest.TestCase):
     def setUp(self):
         self.prompt = consent.Prompt.of(account.parse_me(me(accepted=None)))
 
-    def test_the_box_is_ticked_by_default_and_continue_accepts_the_current_terms(self):
-        self.assertTrue(self.prompt.checked)
+    def test_the_box_starts_unticked_and_ticked_continue_accepts_the_current_terms(self):
+        self.assertFalse(self.prompt.checked)            # agreeing is the user's own act
+        self.assertIsNone(self.prompt.body())
+        self.prompt = consent.with_box(self.prompt, True)
         self.assertEqual(self.prompt.body(), {"accept_terms": True, "terms_version": "2026-11-02",
                                               "marketing_emails": None})
         self.assertEqual(self.prompt.note(), "")
 
     def test_unticked_sends_nothing_and_says_the_account_is_blocked(self):
-        unticked = consent.with_box(self.prompt, False)
+        ticked = consent.with_box(self.prompt, True)
+        unticked = consent.with_box(ticked, False)
         self.assertIsNone(unticked.body())
         self.assertEqual(unticked.note(), consent.BLOCKED)
         for words in ("can't be used for chat", "own API key", "Ollama"):
             self.assertIn(words, consent.BLOCKED)
-        self.assertTrue(self.prompt.checked)   # the prompt itself is unchanged
+        self.assertTrue(ticked.checked)   # the prompt itself is unchanged
 
     def test_the_words_and_the_links(self):
         self.assertEqual(consent.NOTICE, NOTICE)
@@ -135,7 +138,9 @@ class AcceptCase(unittest.TestCase):
         self.events.clear()
 
     def prompt(self, **kw):
-        return consent.Prompt.of(self.session.cached_snapshot(), **kw)
+        """The prompt with the box ticked by the user (None when there is nothing to ask)."""
+        prompt = consent.Prompt.of(self.session.cached_snapshot(), **kw)
+        return prompt and consent.with_box(prompt, True)
 
 
 class AcceptTest(AcceptCase):
@@ -168,9 +173,9 @@ class AcceptTest(AcceptCase):
         self.assertEqual(self.fake.counts["me"], before + 1)
         self.assertEqual(caught.exception.snapshot.legal_terms_version, "2026-12-01")
         again = consent.Prompt.of(caught.exception.snapshot, updated=True)
-        self.assertEqual((again.version, again.updated, again.checked), ("2026-12-01", True, True))
+        self.assertEqual((again.version, again.updated, again.checked), ("2026-12-01", True, False))
         self.assertEqual(self.session.cached_snapshot().legal_terms_version, "2026-12-01")
-        self.assertTrue(consent.recorded(consent.submit(again, self.session)))
+        self.assertTrue(consent.recorded(consent.submit(consent.with_box(again, True), self.session)))
         self.assertEqual([p["terms_version"] for p in self.fake.consent_posts], ["2026-11-02", "2026-12-01"])
 
     def test_a_refused_or_failed_answer_is_an_error(self):

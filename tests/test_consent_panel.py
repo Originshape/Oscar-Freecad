@@ -77,13 +77,13 @@ class _ConsentCase(_PanelCase):
 
 
 class PromptTest(_ConsentCase):
-    def test_after_a_sign_in_the_prompt_asks_once_with_the_box_ticked(self):
+    def test_after_a_sign_in_the_prompt_asks_once_with_the_box_unticked(self):
         self.fake.set_consent(accepted=None)
         self.dialogs()
         p = self.signed_in_panel()
         self.assertTrue(self.wait(lambda: len(self.shown) == 1))
         shown = self.shown[0]
-        self.assertEqual((shown["checked"], shown["version"], shown["updated"]), (True, "2026-11-02", False))
+        self.assertEqual((shown["checked"], shown["version"], shown["updated"]), (False, "2026-11-02", False))
         self.assertEqual(shown["notice"], NOTICE)
         self.assertIn(f"href='{self.fake.url}/terms'", shown["agree"])
         self.assertIn(f"href='{self.fake.url}/privacy'", shown["agree"])
