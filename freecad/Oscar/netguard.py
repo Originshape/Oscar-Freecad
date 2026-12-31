@@ -509,7 +509,8 @@ def ask_user(title: str, text: str, *, choices: Sequence[Choice], default: str, 
     # question the agent has already given up on.
     deadline = time.monotonic() + limit
     asked_at = _cancel_count()   # a Stop after this closes the question
-    info = {"id": next(_APPROVAL_IDS), "op": op, "title": title, "text": text, "detailed": detailed}
+    info = {"id": next(_APPROVAL_IDS), "op": op, "title": title, "text": text, "informative": informative,
+            "detailed": detailed}
 
     def ask() -> str:
         remaining = deadline - time.monotonic()

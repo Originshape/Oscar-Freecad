@@ -110,6 +110,10 @@ def _esc(value: Any) -> str:
     return html.escape(_text(value))
 
 
+def _lines(value: Any) -> str:
+    return _esc(value).replace("\n", "<br>")
+
+
 def _load(payload: Any) -> dict | None:
     """Decode a JSON signal payload (``str`` or already a ``dict``); ``None`` when it is neither."""
     if isinstance(payload, dict):
@@ -707,7 +711,7 @@ def question_card_html(block) -> str:
     t = _Q_TOKENS
     title, _, body = _text(block.text).partition("\n")
     title_html = f"<b>{_esc(title or 'Oscar needs your decision')}</b>"
-    body_html = f"<div style='color:{t['text_2']};margin-top:2px;'>{_esc(body)}</div>" if body else ""
+    body_html = f"<div style='color:{t['text_2']};margin-top:2px;'>{_lines(body)}</div>" if body else ""
     state = _text(block.detail) or "pending"
     clarification = any(str(target).startswith("oscar://clarify/") for target, _label in block.actions)
 

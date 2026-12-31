@@ -11,8 +11,10 @@ document tests build a small Params sheet with an expression-bound box and apply
 edits through the same undo-transaction path the panel uses.
 """
 
+import html
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -667,6 +669,33 @@ class QuestionCardTest(PanelTestCase):
         self.assertEqual(block.detail, "approved")
         self.assertIn("approved", block.html())
         self.assertNotIn("9", self.p._open_questions)
+
+    def test_the_card_shows_the_whole_question_about_a_file(self):
+        """The path and what a yes means, through the real ``fileguard`` and ``netguard``: the card is all the user sees."""
+        from PySide import QtCore
+
+        from freecad.Oscar import codeguard, fileguard
+        from freecad.Oscar.toolctx import ToolContext, use_context
+
+        shown: list[str] = []
+
+        def answer() -> None:
+            block = next(b for b in self.p.blocks if b.kind == Block.QUESTION and b.detail == "pending")
+            shown.append(block.html())
+            self.p._on_question_answer(f"{block.key}/allow")
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ), use_context(ToolContext(state={})):
+            os.environ.pop(codeguard.ENV_ALLOW, None)
+            target = os.path.join(os.path.realpath(folder), "a & b.FCStd")
+            with open(target, "w", encoding="utf-8"):
+                pass
+            QtCore.QTimer.singleShot(80, answer)
+            with mock.patch.object(netguard, "_human_can_answer", return_value=True):
+                self.assertEqual(fileguard.gate(target, fileguard.SAVE, "save_document"), "")
+        self.assertIn(html.escape(target), shown[0])
+        self.assertIn("This replaces the file that is there now.", shown[0])
+        self.assertIn("Save it", shown[0])
+        self.assertIn("Don&#x27;t save it", shown[0])
 
     def test_answer_settles_and_flips_the_card(self):
         block, settled = self.open_question()

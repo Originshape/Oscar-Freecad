@@ -2322,7 +2322,7 @@ class OscarPanel(SessionMixin, TurnMixin, AnchorMixin, RevertMixin, RewindMixin,
 
         qid = str(info.get("id"))
         title = str(info.get("title") or "Oscar needs your decision")
-        body = str(info.get("text") or "")
+        body = "\n".join(filter(None, (str(info.get("text") or ""), str(info.get("informative") or ""))))
         block = self._question_append(f"{title}\n{body}")
         block.actions = [(f"oscar://answer/{qid}/{choice.key}", choice.label) for choice in choices]
         block.key = qid

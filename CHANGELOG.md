@@ -25,6 +25,11 @@ question, with its box unticked. If you had turned sharing off, it stays off and
   came up. Now you tick it, or nothing is shared. A yes given while the box started ticked no longer counts.
 - **The box for OriginShape's Terms and Privacy Policy starts unticked too.**
 
+### Fixed
+
+- **A question in the panel shows all of its text.** The card left out the line under the question, such as why a tool
+  needs the network.
+
 ### Security
 
 - **Oscar asks before it opens or saves a file you didn't choose.** When the AI model names a file for `import_file`,
